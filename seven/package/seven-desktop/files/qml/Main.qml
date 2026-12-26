@@ -15,8 +15,8 @@ WaylandCompositor {
         sizeFollowsWindow: true
         window: Window {
             objectName: "sevenCompositorWindow"
-            width: 1536
-            height: 864
+            width: Screen.width
+            height: Screen.height
             visible: true
             visibility: Window.FullScreen
             color: "#0a1321"
