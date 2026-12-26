@@ -200,8 +200,16 @@ GlassPanel {
             contentItem: Item {
                 Column {
                     anchors.centerIn: parent
-                    Text { anchors.horizontalCenter: parent.horizontalCenter; text: Qt.formatTime(bar.host.now, "HH:mm"); color: bar.host.ink; font.pixelSize: 14; font.weight: Font.DemiBold }
-                    Text { visible: !bar.tiny; text: Qt.formatDate(bar.host.now, "dd/MM/yyyy"); color: bar.host.muted; font.pixelSize: 12 }
+                    Text {
+                        anchors.horizontalCenter: parent.horizontalCenter
+                        text: bar.host.locale.toString(bar.host.now, !bar.tiny && SevenSystem.regionalLocale === "en_US" ? "h:mm AP" : "HH:mm")
+                        color: bar.host.ink; font.pixelSize: 14; font.weight: Font.DemiBold
+                    }
+                    Text {
+                        visible: !bar.tiny
+                        text: bar.host.locale.toString(bar.host.now, SevenSystem.regionalLocale === "en_US" ? "MM/dd/yyyy" : "dd/MM/yyyy")
+                        color: bar.host.muted; font.pixelSize: 12
+                    }
                 }
             }
         }

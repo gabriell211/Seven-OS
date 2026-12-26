@@ -2,7 +2,7 @@ name: Seven OS Build Validation
 
 on:
   pull_request:
-    branches: [main, fix/seven-os-boot-build-validation, feat/seven-browser, feat/seven-desktop, feat/seven-android]
+    branches: [main, fix/seven-os-boot-build-validation, feat/seven-browser, feat/seven-desktop, feat/seven-android, feat/seven-apfs-root]
   push:
     branches: [main]
   workflow_dispatch:
@@ -36,7 +36,7 @@ jobs:
         run: |
           apt-get update -qq
           apt-get install -y --no-install-recommends ca-certificates git bash cmake make g++ \
-            libarchive-dev python3 pkg-config \
+            libarchive-dev python3 python3-dbus python3-gi dbus-daemon fonts-cantarell pkg-config \
             qt6-base-dev qt6-declarative-dev qt6-wayland-dev qt6-svg-plugins libwayland-dev libgl-dev libxkbcommon-dev \
             qml6-module-qtquick qml6-module-qtquick-window qml6-module-qtquick-layouts \
             qml6-module-qtquick-controls qml6-module-qtquick-dialogs qml6-module-qtquick-templates \
@@ -45,6 +45,12 @@ jobs:
         with:
           persist-credentials: false
       - run: bash seven/tests/test-seven-desktop.sh
+      - name: Test graphical installation and first boot
+        run: |
+          bash seven/tests/installer-service/run.sh
+          cmake -S seven/package/seven-setup/files -B "$RUNNER_TEMP/setup" -DSEVEN_SETUP_TESTS=ON
+          cmake --build "$RUNNER_TEMP/setup" --parallel 2
+          QT_QPA_PLATFORM=offscreen QT_QUICK_BACKEND=software "$RUNNER_TEMP/setup/setup-check"
       - name: Build Seven Android and test APK and Android userspace handling
         run: |
           cmake -S seven/package/seven-android/files -B "$RUNNER_TEMP/seven-android"

@@ -1,0 +1,20 @@
+[Unit]
+Description=Seven Live installation service
+ConditionKernelCommandLine=seven.live=1
+ConditionKernelCommandLine=!seven.recovery=1
+Requires=dbus.service
+After=dbus.service
+Before=seven-desktop.service
+
+[Service]
+Type=dbus
+BusName=org.seven.Installer
+User=root
+ExecStart=/usr/bin/python3 -I -B /usr/libexec/seven-installer
+NoNewPrivileges=yes
+LockPersonality=yes
+RestrictRealtime=yes
+UMask=0077
+
+[Install]
+WantedBy=multi-user.target

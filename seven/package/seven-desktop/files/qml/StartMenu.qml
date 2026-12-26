@@ -16,6 +16,7 @@ GlassPanel {
         androidApps[a].localeCompare(androidApps[b]))
     readonly property var results: Object.keys(host.catalog).filter(key =>
         normalized(key + " " + host.catalog[key].join(" ")).includes(query)).concat(
+            SevenSystem.liveSession && query && "instalar seven os instalador".includes(query) ? ["seven-setup"] : [],
             androidKeys.filter(key => normalized(key + " " + androidApps[key]).includes(query)))
     readonly property var shown: browsing ? results : SevenSystem.pinnedApps
     readonly property int columns: browsing ? 2 : Math.max(6, shown.length)
@@ -142,16 +143,17 @@ GlassPanel {
             required property string modelData
             required property int index
             readonly property bool android: modelData.startsWith("android:")
-            readonly property bool pinned: !android && SevenSystem.pinnedApps.includes(modelData)
+            readonly property bool pinnable: !android && modelData !== "seven-setup"
+            readonly property bool pinned: pinnable && SevenSystem.pinnedApps.includes(modelData)
             width: apps.cellWidth
             height: apps.cellHeight
             hoverEnabled: true
             text: android ? start.androidApps[modelData] || "" : start.host.label(modelData)
             Accessible.name: android ? text + ", Android" : text
             onClicked: start.host.launch(modelData)
-            onPressAndHold: if (!android) start.host.togglePin(modelData)
+            onPressAndHold: if (pinnable) start.host.togglePin(modelData)
             TapHandler {
-                enabled: !tile.android
+                enabled: tile.pinnable
                 acceptedButtons: Qt.RightButton
                 onTapped: start.host.togglePin(tile.modelData)
             }
@@ -195,7 +197,7 @@ GlassPanel {
                     }
                 }
                 SidebarButton {
-                    visible: start.browsing && !tile.android
+                    visible: start.browsing && tile.pinnable
                     anchors.right: parent.right; anchors.rightMargin: 12
                     anchors.verticalCenter: parent.verticalCenter
                     hint: tile.pinned ? "Desafixar" : "Fixar"
@@ -324,14 +326,51 @@ GlassPanel {
         Text {
             anchors.verticalCenter: parent.verticalCenter
             x: start.inset + 54
-            width: parent.width - 235
-            text: start.host.titleCase(SevenSystem.desktopUser)
+            width: Math.max(0, (installer.visible ? installer.x : footerActions.x) - x - 12)
+            text: SevenSystem.desktopUser
             textFormat: Text.PlainText
             elide: Text.ElideRight
             font.pixelSize: 15; font.weight: Font.DemiBold
             color: start.host.ink
         }
+        AbstractButton {
+            id: installer
+            objectName: "startInstaller"
+            visible: SevenSystem.liveSession
+            anchors.right: footerActions.left
+            anchors.rightMargin: start.inset
+            anchors.verticalCenter: parent.verticalCenter
+            width: 197; height: start.small ? 42 : 46
+            text: "Instalar Seven OS"
+            Accessible.name: text
+            hoverEnabled: true
+            onClicked: start.host.launch("seven-setup")
+            background: Rectangle {
+                color: installer.down ? Qt.darker(start.host.accent, 1.1)
+                     : installer.hovered ? Qt.lighter(start.host.accent, 1.12) : start.host.accent
+                radius: 13
+                border.width: installer.visualFocus ? 2 : 0
+                border.color: start.host.ink
+            }
+            contentItem: Item {
+                Row {
+                    anchors.centerIn: parent
+                    spacing: 9
+                    Image {
+                        width: 32; height: width; sourceSize: Qt.size(64,64)
+                        source: start.host.icon("seven-setup")
+                    }
+                    Text {
+                        anchors.verticalCenter: parent.verticalCenter
+                        text: installer.text
+                        font.pixelSize: 15; font.weight: Font.DemiBold
+                        color: "#102334"
+                    }
+                }
+            }
+        }
         Row {
+            id: footerActions
             anchors.right: parent.right; anchors.rightMargin: start.inset
             anchors.verticalCenter: parent.verticalCenter
             spacing: 8

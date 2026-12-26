@@ -5,6 +5,8 @@
 #include <QFont>
 #include <QKeyEvent>
 #include <QtWaylandCompositor/QWaylandCompositor>
+#include <QtWaylandCompositor/QWaylandKeymap>
+#include <QtWaylandCompositor/QWaylandSeat>
 #include <QQmlApplicationEngine>
 #include <QQmlContext>
 #include <QQuickWindow>
@@ -44,12 +46,13 @@ int main(int argc, char *argv[])
     QCoreApplication::setOrganizationName(QStringLiteral("Seven OS"));
     QCoreApplication::setApplicationName(QStringLiteral("Seven Desktop"));
 
+    const auto layout = SystemBridge::configureRegion();
     QGuiApplication app(argc, argv);
     app.setFont(QFont(QStringLiteral("Cantarell")));
 
     QQuickWindow::setGraphicsApi(QSGRendererInterface::OpenGL);
 
-    SystemBridge system;
+    SystemBridge system(nullptr, SystemBridge::desktopSession());
     QQmlApplicationEngine engine;
     engine.rootContext()->setContextProperty(QStringLiteral("SevenSystem"), &system);
 
@@ -72,6 +75,12 @@ int main(int argc, char *argv[])
         return EXIT_FAILURE;
     }
 
+    if (compositor->defaultSeat() && compositor->defaultSeat()->keymap()) {
+        auto *keymap = compositor->defaultSeat()->keymap();
+        if (!layout.isEmpty()) keymap->setLayout(QString::fromLatin1(layout));
+        QObject::connect(&system, &SystemBridge::keyboardLayoutChanged, keymap, &QWaylandKeymap::setLayout);
+    }
+
     const auto windows = QGuiApplication::allWindows();
     for (auto *window : windows) {
         auto *output = qobject_cast<QQuickWindow *>(window);
@@ -79,13 +88,14 @@ int main(int argc, char *argv[])
             continue;
         }
         output->installEventFilter(new StartKey(output));
-        QObject::connect(output, &QQuickWindow::frameSwapped, &app, [compositor, output]() {
+        QObject::connect(output, &QQuickWindow::frameSwapped, &app, [compositor, output, &system]() {
             if (!compositor->isCreated() || !output->isVisible() || !output->isExposed()) {
                 qCritical() << "Seven Desktop failed to expose a Wayland output";
                 QCoreApplication::exit(EXIT_FAILURE);
                 return;
             }
             qInfo() << "SEVEN_DESKTOP_FRAME_READY";
+            system.startSetup();
         }, Qt::SingleShotConnection);
         return app.exec();
     }

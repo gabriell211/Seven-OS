@@ -18,7 +18,9 @@ int main(int argc, char **argv)
     CHECK(config.isValid());
     qputenv("XDG_CONFIG_HOME", config.path().toUtf8());
     QGuiApplication app(argc, argv);
-    SystemBridge system;
+    CHECK(SystemBridge::desktopSession() == SystemBridge::Session::Normal);
+    const bool live = app.arguments().contains("--live");
+    SystemBridge system(nullptr, live ? SystemBridge::Session::Live : SystemBridge::Session::Normal);
     QQmlApplicationEngine engine;
     engine.rootContext()->setContextProperty("SevenSystem", &system);
     // Isolate the shell from the Wayland socket. The boot test exercises the
@@ -42,9 +44,10 @@ int main(int argc, char **argv)
     auto *theme = window->findChild<QQuickItem *>("startTheme");
     auto *search = window->findChild<QQuickItem *>("startSearch");
     auto *apps = window->findChild<QQuickItem *>("startApps");
-    CHECK(desk && bar && start && theme && search && apps);
+    auto *install = window->findChild<QQuickItem *>("startInstaller");
+    CHECK(desk && bar && start && theme && search && apps && install);
     for (const auto &asset : {"wallpapers/laguna.jpg", "wallpapers/horizonte.jpg",
-                              "wallpapers/aurora.svg", "icons/seven.svg", "icons/seven-settings.svg"}) {
+                              "wallpapers/aurora.svg", "icons/seven.svg", "icons/seven-settings.svg", "icons/seven-setup.svg"}) {
         CHECK(!QImage(QString(":/seven/") + asset).isNull());
     }
 
@@ -55,6 +58,16 @@ int main(int argc, char **argv)
         CHECK(QTest::qWaitFor([&] { return search->hasActiveFocus() && start->opacity() == 1; }));
         CHECK(start->x() >= 0 && start->y() >= 0 && start->x() + start->width() <= desk->width());
         CHECK(start->y() + start->height() < bar->y());
+        CHECK(install->isVisible() == live);
+        if (live) {
+            CHECK(install->isEnabled() && install->property("text") == "Instalar Seven OS");
+            CHECK(start->boundingRect().contains(install->mapRectToItem(start, install->boundingRect())));
+            CHECK(install->mapRectToScene(install->boundingRect()).right() < theme->mapToScene({}).x());
+        }
+        search->setProperty("text", "instalar");
+        CHECK(QTest::qWaitFor([&] { return apps->property("count").toInt() == int(live); }));
+        search->setProperty("text", "");
+        CHECK(QTest::qWaitFor([&] { return apps->property("count").toInt() == 6; }));
         for (const auto key : {Qt::Key_M, Qt::Key_O, Qt::Key_N})
             QTest::keyClick(window, key);
         CHECK(start->property("query").toString() == "mon");

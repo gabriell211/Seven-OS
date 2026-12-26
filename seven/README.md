@@ -217,14 +217,54 @@ imagens de validação e seus checksums. Confira também o resultado do job
   execução Win64 e instalação e execução Win32 via MSI. Consulte os
   [testes do Wine](windows/README.md).
 
-## Instalação
+## Instalação e primeiro acesso
 
-A ISO Live inclui `seven-os.img` e `seven-os.img.sha256`. O instalador deve
-ser executado como root no ambiente Live. `seven-install --list` lista os
-discos. A gravação exige um disco inteiro, gravável, sem montagens ou volumes
-ativos, com setor lógico de 512 bytes e capacidade suficiente. Uma imagem
-personalizada também precisa do arquivo adjacente `.sha256`.
+A opção padrão do GRUB continua sendo **Seven OS Live**. Para abrir o
+assistente, escolha **Instalar Seven OS** no GRUB ou no Iniciar da sessão
+Live. O modo de recuperação não permite usar o instalador gráfico.
 
-**A confirmação de gravação apaga os dados do disco escolhido.** Valide a
-imagem primeiro em uma máquina virtual com disco descartável. O checksum
-detecta corrupção da imagem e pressupõe uma mídia de origem confiável.
+1. Selecione um disco inteiro. Confira o modelo, o caminho, o número de série
+   quando disponível e a capacidade. Discos em uso, a mídia de origem e
+   destinos incompatíveis ficam indisponíveis.
+2. **A instalação apaga todos os dados do disco escolhido.** Faça uma cópia
+   de segurança. Confirme a seleção, marque a autorização, digite `APAGAR` e
+   clique em **Apagar e instalar**. Não há instalação lado a lado.
+3. O serviço confere novamente a identidade do disco e da mídia, valida o
+   SHA-256 da imagem, grava a GPT e as partições, expande o espaço gravável e
+   sincroniza. O percentual mede apenas os bytes copiados. Aguarde a conclusão
+   das etapas seguintes antes de desligar ou remover a mídia.
+4. Se a janela for interrompida, reabra o instalador no Iniciar para consultar
+   o serviço da mesma sessão. A desconexão do cliente não cancela a gravação.
+   Reinicie após a conclusão, retire o pendrive e inicie pelo disco instalado.
+
+No primeiro acesso, o assistente oferece português do Brasil e inglês dos
+Estados Unidos, teclado brasileiro ABNT2 ou americano, nome de exibição, tema e
+papel de parede. O idioma muda o assistente e define a região. Há aplicativos
+que continuam em português. Ao salvar o perfil, o desktop aplica o teclado e o formato
+regional. Aplicativos já abertos podem precisar ser reabertos. O nome personaliza a conta local `seven` sem criar outra conta ou
+alterar as credenciais. Fechar antes de salvar mantém o assistente para o
+próximo acesso. As preferências e o marcador `welcome-complete` ficam em
+`~/.config/seven/`.
+
+### Verificação e diagnóstico
+
+A ISO Live inclui `seven-os.img` e `seven-os.img.sha256`. O serviço de sistema
+`seven-installer.service` executa o auxiliar como root. A interface gráfica
+roda como usuário normal. No terminal de administração da sessão Live,
+`seven-install --list` lista os discos e `--image-size` e `--image-layout`
+consultam os metadados. A gravação exige um disco gravável, sem montagens ou
+volumes ativos, com setor lógico de 512 bytes e capacidade suficiente. Uma
+imagem personalizada também precisa do arquivo adjacente `.sha256`.
+O checksum detecta corrupção e pressupõe uma mídia de origem confiável.
+
+Os testes abaixo usam transporte de teste no Qt e um barramento privado no
+Python. Nenhum deles grava em dispositivos. Valide a ISO em uma máquina
+virtual com disco descartável antes de usar hardware físico.
+
+```sh
+bash seven/tests/test-seven-install.sh
+bash seven/tests/installer-service/run.sh
+cmake -S seven/package/seven-setup/files -B /tmp/seven-setup -DSEVEN_SETUP_TESTS=ON
+cmake --build /tmp/seven-setup --parallel 2
+QT_QPA_PLATFORM=offscreen QT_QUICK_BACKEND=software /tmp/seven-setup/setup-check
+```

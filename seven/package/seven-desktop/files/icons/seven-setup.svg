@@ -1,0 +1,17 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="128" height="128" viewBox="0 0 128 128">
+  <title>Instalar Seven OS</title>
+  <defs>
+    <linearGradient id="tray" x1="0" y1="0" x2=".6" y2="1">
+      <stop stop-color="#61caff"/><stop offset="1" stop-color="#4350cd"/>
+    </linearGradient>
+    <linearGradient id="arrow" x1="0" y1="0" x2=".7" y2="1">
+      <stop stop-color="#baffec"/><stop offset=".52" stop-color="#44e5c7"/><stop offset="1" stop-color="#16addc"/>
+    </linearGradient>
+  </defs>
+  <path fill="url(#tray)" d="M24 55q3-7 11-7h58q8 0 11 7l14 28v14q0 15-15 15H25Q10 112 10 97V83z"/>
+  <rect x="10" y="79" width="108" height="33" rx="13" fill="#203e89"/>
+  <path d="M25 95h40" stroke="#83bcff" stroke-width="6" stroke-linecap="round"/>
+  <circle cx="100" cy="95" r="5" fill="#6bffe2"/>
+  <path d="M51 18q0-5 5-5h16q5 0 5 5v26h15q6 0 3 6L68 76q-4 4-8 0L33 50q-3-6 3-6h15Z" fill="url(#arrow)" stroke="#137b9c" stroke-width="3" stroke-linejoin="round"/>
+  <path d="M56 21v23" stroke="white" stroke-opacity=".55" stroke-width="4" stroke-linecap="round"/>
+</svg>

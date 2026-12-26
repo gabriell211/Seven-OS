@@ -7,15 +7,20 @@ BOARD="$ROOT/board/seven"
 TEMP="$(mktemp -d)"
 trap 'rm -rf "$TEMP"' EXIT
 export TEMP
+unset SEVEN_EXPECTED_SHA256
 mkdir -p "$TEMP"/{bin,dev,sys}
+: > "$TEMP/cmdline"
 export PATH="$TEMP/bin:$PATH" SEVEN_ALLOW_INSTALL=1 SEVEN_INSTALL_IMAGE="$TEMP/seven-os.img"
 
 # Substitute regular files and a private device tree in a disposable script.
 # Every mutating command is a stub. No root privileges or real disks are used.
 sed -e "s@/sys/class/block/@$TEMP/sys/@g" -e "s@/dev/@$TEMP/dev/@g" \
+    -e "s@/proc/cmdline@$TEMP/cmdline@g" \
+    -e "s@/run/seven-install.lock@$TEMP/seven-install.lock@g" \
     -e "s|^DD_BIN=/usr/bin/dd$|DD_BIN=$TEMP/bin/dd|" \
     -e 's/\[ -b /[ -f /g' "$INSTALL" > "$TEMP/install"
 grep -Fxq "DD_BIN=$TEMP/bin/dd" "$TEMP/install"
+grep -Fxq "exec 5>> $TEMP/seven-install.lock" "$TEMP/install"
 sh -n "$TEMP/install"
 
 export UUID="4e34a8f4-7ef0-48c8-b16a-860bd251e70a"
@@ -31,7 +36,7 @@ cat > "$TEMP/bin/stub" <<'STUB'
 set -eu
 cmd="${0##*/}"
 case "$cmd" in
-    id) echo 0 ;;
+    id) if [ "${SCENARIO:-}" = unprivileged ]; then echo 1000; else echo 0; fi ;;
     uname)
         [ "$1" = -s ] || exit 1
         if [ "$SCENARIO" = unsupported ]; then echo Darwin; else echo Linux; fi ;;
@@ -53,6 +58,8 @@ case "$cmd" in
                     mounted) printf '8:0 disk\n8:1 part /home\n' ;;
                     swap) printf '8:0 disk\n8:1 part [SWAP]\n' ;;
                     holder) printf '8:0 disk\n8:1 part\n253:0 crypt\n' ;;
+                    ambiguous) printf '8:0 disk\n8:16 disk\n' ;;
+                    malformed) printf '8:0 disk\ninvalid part\n' ;;
                     *) printf '8:0 disk\n8:1 part\n' ;;
                 esac ;;
             *MODEL*)
@@ -66,6 +73,7 @@ case "$cmd" in
     findmnt)
         case "$SCENARIO" in
             onsource) echo "8:1" ;;
+            sources) printf '11:0\n8:1\n' ;;
             nosource) exit 1 ;;
             *) echo "11:0" ;;
         esac ;;
@@ -85,6 +93,9 @@ case "$cmd" in
             *) exit 1 ;;
         esac
         case "$source:$SCENARIO:$1:$3" in
+            image:replaced:--part-type:2) echo 2 > "$TEMP/sys/$DISK/diskseq" ;;
+            image:tampered:--part-type:2) echo changed >> "$SEVEN_INSTALL_IMAGE" ;;
+            image:lateholder:--part-type:2) : > "$TEMP/sys/$DISK/holders/dm-0" ;;
             image:badroot:--part-uuid:2|image:unknown:--part-type:2|\
             image:baddata:--part-uuid:3|image:badtype:--part-type:3|\
             disk:wronguuid:--part-uuid:2|disk:wrongdata:--part-uuid:3|disk:wrongtype:--part-type:3)
@@ -116,6 +127,18 @@ case "$cmd" in
             exit 0
         fi
         echo "$cmd $*" >> "$TEMP/calls"
+        if [ "$cmd" = dd ]; then
+            [ "$LC_ALL" = C ] || exit 2
+            [ "${*##* }" = status=progress ] || exit 2
+            printf '\r14 bytes (14 B) copied, 1 s, 14 B/s\n' >&2
+        fi
+        if [ "$cmd" = resize2fs ]; then echo 'resize output'; fi
+        if [ "$cmd" = e2fsck ] && [ "$SCENARIO" = swappedaftercheck ]; then
+            echo 3 > "$TEMP/sys/$DISK/diskseq"
+        fi
+        if [ "$cmd" = sync ] && [ "$SCENARIO" = lastsync ] && grep -q '^resize2fs ' "$TEMP/calls"; then
+            exit 1
+        fi
         [ "$cmd" != "$SCENARIO" ] || exit 2
         ;;
     *) exit 1 ;;
@@ -132,7 +155,8 @@ count=0
 run_case() {
     export SCENARIO="$1" DISK="${2:-vda}" FORMAT="${3:-ext4}"
     local target="$TEMP/dev/$DISK" confirmation="INSTALL SEVEN TO $TEMP/dev/$DISK" status=0
-    local prefix="$target" number=2 i
+    local prefix="$target" number=2 i mode="${4:-cli}" sequence=1 stage
+    local -a args stages
     [[ "$DISK" != *[0-9] ]] || prefix="${target}p"
     [[ "$FORMAT" != apfs ]] || number=3
     export EXPECTED_PARTITION="$prefix$number"
@@ -143,6 +167,8 @@ run_case() {
         : > "$prefix$i"
     done
     echo 1 > "$TEMP/sys/$DISK/diskseq"
+    mkdir -p "$TEMP/sys/$DISK/holders" "$TEMP/sys/$DISK/${EXPECTED_PARTITION##*/}/holders"
+    rm -f "$TEMP/sys/$DISK/holders/dm-0" "$TEMP/sys/$DISK/${EXPECTED_PARTITION##*/}/holders/dm-0"
     : > "$target"
     : > "$TEMP/calls"
     printf 'fixture image\n' > "$SEVEN_INSTALL_IMAGE"
@@ -150,14 +176,47 @@ run_case() {
     case "$SCENARIO" in
         nochecksum) rm "$SEVEN_INSTALL_IMAGE.sha256" ;;
         wrongfile) sed -i 's/seven-os.img/other.img/' "$SEVEN_INSTALL_IMAGE.sha256" ;;
+        switchedmedia)
+            # Same name and size, valid new checksum, different reviewed content.
+            printf 'changed image\n' > "$SEVEN_INSTALL_IMAGE"
+            (cd "$TEMP" && sha256sum seven-os.img > seven-os.img.sha256) ;;
         corrupt) echo x >> "$SEVEN_INSTALL_IMAGE" ;;
         declined) confirmation="NO" ;;
+        wrongconfirmation) confirmation="INSTALL SEVEN TO $target " ;;
+        stale) sequence=2 ;;
+        emptyseq) sequence= ;;
+        invalidseq) sequence='1 2' ;;
+        paddedseq) sequence=01 ;;
+        holderdisk) : > "$TEMP/sys/$DISK/holders/dm-0" ;;
+        holderpart) : > "$TEMP/sys/$DISK/${EXPECTED_PARTITION##*/}/holders/dm-0" ;;
+        linkedtarget) ln -sf "$target" "$TEMP/dev/link"; target="$TEMP/dev/link" ;;
         alias) ln -sf "$target" "$TEMP/dev/alias"; target="$TEMP/dev/alias" ;;
         wrongnumber) echo 2 > "$TEMP/sys/$DISK/${EXPECTED_PARTITION##*/}/partition" ;;
         missingnode) rm "$EXPECTED_PARTITION" ;;
         linkednode) ln -sf "${prefix}2" "$EXPECTED_PARTITION" ;;
     esac
-    sh "$TEMP/install" "$target" <<<"$confirmation" > "$TEMP/log" 2>&1 && status=0 || status=$?
+    args=("$target")
+    if [[ $mode == progress ]]; then args=(--progress "$target" "$sequence"); fi
+    sh "$TEMP/install" "${args[@]}" <<<"$confirmation" > "$TEMP/out" 2> "$TEMP/log" || status=$?
+    if [[ $mode == progress ]]; then
+        stages=()
+        case "$SCENARIO" in
+            ok|exact) stages=(verify write partition resize sync 'done') ;;
+            lastsync) stages=(verify write partition resize sync) ;;
+            e2fsck|swappedaftercheck|resize2fs) stages=(verify write partition resize) ;;
+            sgdisk|parted|blockdev|notext4) stages=(verify write partition) ;;
+            dd) stages=(verify write) ;;
+            corrupt|declined|wrongconfirmation|replaced|tampered|lateholder|badroot) stages=(verify) ;;
+        esac
+        for stage in "${stages[@]}"; do
+            printf 'SEVEN_PROGRESS %s\n' "$stage"
+        done > "$TEMP/stages"
+        diff -u "$TEMP/stages" "$TEMP/out"
+        if grep -q '^dd ' "$TEMP/calls"; then grep -q '14 bytes' "$TEMP/log"; fi
+    else
+        if grep -q 'SEVEN_PROGRESS' "$TEMP/out"; then exit 1; fi
+        if [[ $status == 0 ]]; then grep -Fq "Type exactly: INSTALL SEVEN TO $TEMP/dev/$DISK" "$TEMP/out"; fi
+    fi
     # Enforce the partition boundary on every failure path, too.
     while read -r tool args; do
         case "$tool" in
@@ -167,6 +226,12 @@ run_case() {
         esac
     done < "$TEMP/calls"
     case "$SCENARIO" in
+        locked)
+            [[ $status != 0 && ! -s "$TEMP/calls" ]]
+            grep -q 'another installation is in progress' "$TEMP/log" ;;
+        switchedmedia|badexpected)
+            [[ $status != 0 && ! -s "$TEMP/calls" ]]
+            grep -q 'differs from the reviewed SHA-256' "$TEMP/log" ;;
         ok|alias|exact)
             [[ $status == 0 ]] || { cat "$TEMP/log" >&2; exit 1; }
             grep -q "^dd .*of=$TEMP/dev/$DISK " "$TEMP/calls"
@@ -186,6 +251,13 @@ run_case() {
                     if grep -q '^parted ' "$TEMP/calls"; then exit 1; fi ;;
                 *) grep -q '^parted ' "$TEMP/calls" ;;
             esac ;;
+        swappedaftercheck)
+            [[ $status != 0 ]]
+            grep -q '^e2fsck ' "$TEMP/calls"
+            if grep -q '^resize2fs ' "$TEMP/calls"; then exit 1; fi ;;
+        resize2fs|lastsync)
+            [[ $status != 0 ]]
+            grep -q '^resize2fs ' "$TEMP/calls" ;;
         dd|sgdisk|parted|blockdev|e2fsck)
             [[ $status != 0 ]]
             grep -q "^$SCENARIO " "$TEMP/calls"
@@ -217,7 +289,76 @@ done
 run_case ok vda apfs
 run_case ok mmcblk0 apfs
 run_case alias sda apfs
+# A concurrent CLI or service installation must fail before reading the disk.
+exec 9>> "$TEMP/seven-install.lock"
+flock -n 9
+run_case locked
+run_case locked nvme0n1 apfs progress
+exec 9>&-
+echo 'quiet seven.live=1' > "$TEMP/cmdline"
+SEVEN_ALLOW_INSTALL=0 run_case ok nvme0n1 apfs progress
+: > "$TEMP/cmdline"
+for scenario in ok exact stale invalidseq emptyseq paddedseq unprivileged linkedtarget declined wrongconfirmation \
+                replaced tampered lateholder holderdisk holderpart malformed ambiguous sources onsource mounted swap \
+                holder small sectors readonly noinfo corrupt badroot dd sgdisk parted blockdev notext4 e2fsck \
+                swappedaftercheck resize2fs lastsync; do
+    run_case "$scenario" nvme0n1 apfs progress
+done
+run_case ok vda ext4 progress
+read -r reviewed_hash _ < "$SEVEN_INSTALL_IMAGE.sha256"
+SEVEN_EXPECTED_SHA256='' run_case ok vda ext4 progress
+SEVEN_EXPECTED_SHA256="$reviewed_hash" run_case ok nvme0n1 apfs progress
+SEVEN_EXPECTED_SHA256="$reviewed_hash" run_case corrupt nvme0n1 apfs progress
+SEVEN_EXPECTED_SHA256="$reviewed_hash" run_case switchedmedia nvme0n1 apfs progress
+SEVEN_EXPECTED_SHA256='*' run_case badexpected nvme0n1 apfs progress
 echo "Seven installer: $count cases passed for APFS and ext4."
+
+# A metadata query must never start hashing, listing disks or writing.
+mkdir "$TEMP/metadata"
+cat > "$TEMP/metadata/forbidden" <<'STUB'
+#!/bin/sh
+echo "$0" >> "$TEMP/calls"
+exit 1
+STUB
+chmod +x "$TEMP/metadata/forbidden"
+for command in lsblk findmnt sha256sum; do ln -s forbidden "$TEMP/metadata/$command"; done
+: > "$TEMP/calls"
+query() {
+    PATH="$TEMP/metadata:$PATH" sh "$TEMP/install" "$@" </dev/null 2> "$TEMP/log"
+}
+reject() {
+    if query "$@" > "$TEMP/out" || [[ -s "$TEMP/out" ]]; then
+        echo "Unexpected metadata or argument result for $*" >&2
+        exit 1
+    fi
+}
+reject --progress
+reject --progress "$TEMP/dev/vda"
+reject --progress "$TEMP/dev/vda" 1 extra
+reject --image-size extra
+reject --image-layout extra
+SEVEN_ALLOW_INSTALL=0 reject --image-size
+SEVEN_ALLOW_INSTALL=0 reject --progress "$TEMP/dev/vda" 1
+SCENARIO=unprivileged reject --image-layout
+for format in ext4 apfs; do
+    FORMAT="$format" query --image-layout > "$TEMP/out"
+    diff -u <(echo "$format") "$TEMP/out"
+done
+SCENARIO=badroot reject --image-layout
+FORMAT=apfs SCENARIO=missingdata reject --image-layout
+query --image-size > "$TEMP/out"
+diff -u <(stat -c %s "$SEVEN_INSTALL_IMAGE") "$TEMP/out"
+printf 'invalid\n' > "$SEVEN_INSTALL_IMAGE.sha256"
+reject --image-size
+reject --image-layout
+rm "$SEVEN_INSTALL_IMAGE.sha256"
+reject --image-size
+reject --image-layout
+rm "$SEVEN_INSTALL_IMAGE"
+reject --image-size
+reject --image-layout
+[[ ! -s "$TEMP/calls" ]]
+echo "Seven installer: metadata queries and argument checks passed."
 
 for layout in efi apfs; do
     config="$BOARD/genimage-$layout.cfg"

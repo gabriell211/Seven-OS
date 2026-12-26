@@ -1,0 +1,316 @@
+#!/usr/bin/python3
+# SPDX-License-Identifier: MIT
+"""Expose a single live installation job on the system bus."""
+
+import json
+import os
+from pathlib import Path
+import pwd
+import re
+import selectors
+import stat
+import subprocess
+import threading
+
+NAME = "org.seven.Installer"
+OBJECT = "/org/seven/Installer"
+HELPER = "/usr/bin/seven-install"
+ENV = {"PATH": "/usr/sbin:/usr/bin:/sbin:/bin", "LC_ALL": "C"}
+IMAGES = (Path("/seven/seven-os.img"), Path("/run/seven-install-media/seven/seven-os.img"))
+DISK = re.compile(r"(?:sd[a-z]+|hd[a-z]+|x?vd[a-z]+|nvme[0-9]+n[0-9]+|mmcblk[0-9]+)")
+STAGES = ("verify", "write", "partition", "resize", "sync")
+ERRORS = {
+    "verify": "Não foi possível validar o disco ou a integridade da imagem.",
+    "write": "A gravação da imagem falhou. O disco pode estar incompleto.",
+    "partition": "Não foi possível preparar a tabela de partições.",
+    "resize": "Não foi possível verificar ou expandir o sistema de arquivos.",
+    "sync": "Não foi possível concluir a sincronização do disco.",
+}
+
+
+class Rejected(Exception):
+    pass
+
+
+def live():
+    args = Path("/proc/cmdline").read_text().split()
+    return "seven.live=1" in args and "seven.recovery=1" not in args
+
+
+def query(*args):
+    result = subprocess.run(args, env=ENV, check=True, timeout=5, stdin=subprocess.DEVNULL,
+                            stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
+    return result.stdout.decode("utf-8", "replace").strip()
+
+
+def fingerprint(path):
+    info = path.stat()
+    if not stat.S_ISREG(info.st_mode) or info.st_size <= 0:
+        raise Rejected("A imagem ou o arquivo de verificação é inválido.")
+    return info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns, info.st_ctime_ns
+
+
+def media():
+    for candidate in IMAGES:
+        if candidate.is_file():
+            path = candidate.resolve(strict=True)
+            manifest = Path(str(path) + ".sha256")
+            image_info, manifest_info = fingerprint(path), fingerprint(manifest)
+            with manifest.open("rb") as source:
+                digest, _, filename = source.readline(512).partition(b"  ")
+            if not re.fullmatch(rb"[a-f0-9]{64}", digest) or filename != os.fsencode(path.name) + b"\n":
+                raise Rejected("O arquivo de verificação da imagem é inválido.")
+            return path, image_info, manifest_info, digest.decode("ascii")
+    raise Rejected("Não foi possível localizar a imagem do Seven OS.")
+
+
+def blocked(node, source):
+    device = node.get("maj:min", "")
+    if not re.fullmatch(r"[0-9]+:[0-9]+", device):
+        return "Não foi possível identificar o dispositivo."
+    if device == source:
+        return "Este disco contém a mídia de instalação."
+    try:
+        if os.listdir("/sys/dev/block/" + device + "/holders"):
+            return "Outro dispositivo está usando este disco."
+    except OSError:
+        return "Não foi possível verificar as dependências do disco."
+    mounts = node.get("mountpoints")
+    # libsmartcols represents an unmounted disk as [] or [null].
+    if not isinstance(mounts, list):
+        return "Não foi possível verificar os pontos de montagem."
+    if any(mounts):
+        return "Há partições montadas ou memória de troca ativa neste disco."
+    for child in node.get("children", []):
+        if child.get("type") != "part":
+            return "Outro dispositivo está usando este disco."
+        reason = blocked(child, source)
+        if reason:
+            return reason
+    return ""
+
+
+def disk_info(node, size, source):
+    name = node["name"]
+    path = "/dev/" + name
+    capacity = int(node.get("size") or 0)
+    seq = ""
+    reason = blocked(node, source)
+    try:
+        seq = Path("/sys/class/block", name, "diskseq").read_text().strip()
+        info = os.lstat(path)
+        dev = f"{os.major(info.st_rdev)}:{os.minor(info.st_rdev)}"
+        if not stat.S_ISBLK(info.st_mode) or dev != node["maj:min"]:
+            reason = "O dispositivo mudou. Atualize a lista."
+    except OSError:
+        reason = "Não foi possível confirmar a identidade do disco."
+    if not reason:
+        if not re.fullmatch(r"[1-9][0-9]{0,19}", seq):
+            reason = "O disco não tem um identificador de conexão válido."
+        elif node.get("ro") not in (False, 0, "0"):
+            reason = "O disco está protegido contra gravação."
+        elif str(node.get("log-sec")) != "512":
+            reason = "A imagem exige setores lógicos de 512 bytes."
+        elif capacity < size:
+            reason = "O disco é menor que a imagem de instalação."
+
+    return {"path": path, "model": (node.get("model") or "").strip(), "size": capacity,
+            "serial": (node.get("serial") or "").strip(), "seq": seq,
+            "transport": (node.get("tran") or "").strip(), "reason": reason}
+
+
+def probe():
+    if not live():
+        raise Rejected("Inicie o Seven OS pela mídia de instalação.")
+    try:
+        # This also locates and mounts the live media, before enumerating disks.
+        size = int(query(HELPER, "--image-size"))
+        identity = media()
+        layout = query(HELPER, "--image-layout")
+        if layout not in ("ext4", "apfs") or size != identity[1][2]:
+            raise Rejected("A imagem de instalação não é válida.")
+    except (OSError, ValueError, subprocess.SubprocessError) as exc:
+        raise Rejected("Verifique a mídia de instalação e o arquivo de verificação.") from exc
+
+    source = query("/usr/bin/findmnt", "-nr", "-o", "MAJ:MIN", "--target", str(identity[0]))
+    if not re.fullmatch(r"[0-9]+:[0-9]+", source):
+        raise Rejected("Não foi possível identificar a mídia de instalação.")
+    columns = "NAME,TYPE,MAJ:MIN,SIZE,RO,LOG-SEC,MODEL,SERIAL,TRAN,MOUNTPOINTS"
+    nodes = json.loads(query("/usr/bin/lsblk", "--tree", "--json", "--bytes", "-o", columns))
+    disks = [disk_info(node, size, source) for node in nodes["blockdevices"]
+             if node["type"] == "disk" and DISK.fullmatch(node["name"])]
+    if len({d["path"] for d in disks}) != len(disks):
+        raise Rejected("A lista de discos contém identificadores ambíguos.")
+    if identity != media():
+        raise Rejected("A mídia de instalação mudou. Atualize a lista.")
+    return {"size": size, "layout": layout, "disks": disks}, identity
+
+
+def progress(process):
+    # GNU dd updates one line with carriage returns. Never accept stage names
+    # from stderr, which also carries untrusted disk labels and diagnostics.
+    with selectors.DefaultSelector() as streams:
+        for stream in (process.stdout, process.stderr):
+            streams.register(stream, selectors.EVENT_READ, b"")
+        while streams.get_map():
+            for key, _ in streams.select():
+                chunk = os.read(key.fd, 4096)
+                lines = re.split(rb"[\r\n]", key.data + chunk)
+                if chunk:
+                    streams.modify(key.fileobj, selectors.EVENT_READ, lines.pop()[-4096:])
+                else:
+                    streams.unregister(key.fileobj)
+                for line in lines:
+                    if key.fileobj is process.stdout:
+                        marker = re.fullmatch(rb"SEVEN_PROGRESS ([a-z]+)", line)
+                        if marker:
+                            yield marker[1].decode("ascii")
+                    else:
+                        count = re.match(rb"([0-9]{1,20}) bytes?\b", line)
+                        if count:
+                            yield int(count[1])
+
+
+def status(stage, path="", size=0, written=0, error=""):
+    return dict(stage=stage, path=path, size=size, written=written, error=error)
+
+
+class Installer:
+    def __init__(self):
+        self.state = status("idle")
+        self.inspections = {}
+        self.lock = threading.Lock()
+
+    def inspect(self, sender):
+        with self.lock:
+            self.inspections.pop(sender, None)
+            if self.state["stage"] in STAGES:
+                return {"error": "Uma instalação já está em andamento."}
+            try:
+                result, identity = probe()
+            except Rejected as exc:
+                return {"error": str(exc)}
+            except (OSError, ValueError, TypeError, KeyError, subprocess.SubprocessError):
+                return {"error": "Não foi possível verificar os discos."}
+            if len(self.inspections) >= 16:
+                self.inspections.pop(next(iter(self.inspections)))
+            self.inspections[sender] = result, identity
+            return result
+
+    def start(self, sender, path, seq, confirmation):
+        with self.lock:
+            if self.state["stage"] in STAGES:
+                return status("failed", error="Uma instalação já está em andamento.")
+            previous, identity = self.inspections.pop(sender, ({"disks": []}, None))
+            disk = next((d for d in previous["disks"] if d["path"] == path), None)
+            if not disk or disk["reason"] or disk["seq"] != seq:
+                return status("failed", error="Atualize a lista e selecione um disco disponível.")
+            if confirmation != "INSTALL SEVEN TO " + path:
+                return status("failed", error="A confirmação não corresponde ao disco selecionado.")
+            try:
+                current, current_id = probe()
+            except Rejected as exc:
+                return status("failed", error=str(exc))
+            except (OSError, ValueError, TypeError, KeyError, subprocess.SubprocessError):
+                return status("failed", error="Não foi possível verificar o disco novamente.")
+            if (identity != current_id or previous["layout"] != current["layout"]
+                    or previous["size"] != current["size"] or disk not in current["disks"]):
+                return status("failed", error="O disco ou a mídia mudou. Atualize a lista.")
+            self.inspections.clear()
+            self.state = status("verify", path, current["size"])
+            worker = threading.Thread(target=self.install, args=(path, seq, confirmation, identity[3]))
+            try:
+                worker.start()
+            except RuntimeError:
+                self.state = status("failed", error="Não foi possível iniciar a instalação.")
+            return self.state.copy()
+
+    def install(self, path, seq, confirmation, digest):
+        success = False
+        try:
+            # The helper matches this to its newly opened manifest, then hashes
+            # the pinned image descriptor before writing any bytes.
+            env = dict(ENV, SEVEN_EXPECTED_SHA256=digest)
+            with subprocess.Popen([HELPER, "--progress", path, seq], env=env,
+                                  stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                                  stderr=subprocess.PIPE) as process:
+                process.stdin.write((confirmation + "\n").encode("ascii"))
+                process.stdin.close()
+                for update in progress(process):
+                    with self.lock:
+                        stage = self.state["stage"]
+                        if isinstance(update, int) and stage == "write":
+                            self.state["written"] = min(self.state["size"], max(self.state["written"], update))
+                        elif update in STAGES and STAGES.index(update) > STAGES.index(stage):
+                            self.state["stage"] = update
+                            if update != "write":
+                                self.state["written"] = self.state["size"]
+                success = process.wait() == 0
+        except OSError:
+            pass
+        finally:
+            with self.lock:
+                if success:
+                    self.state.update(stage="done", written=self.state["size"])
+                else:
+                    self.state.update(stage="failed", error=ERRORS[self.state["stage"]])
+
+    def status(self):
+        with self.lock:
+            return self.state.copy()
+
+    def reboot(self):
+        with self.lock:
+            if self.state["stage"] != "done":
+                return {"error": "Conclua a instalação antes de reiniciar."}
+            try:
+                if not live():
+                    return {"error": "Esta sessão não é do Seven Live."}
+                query("/usr/bin/systemctl", "--no-block", "reboot")
+            except (OSError, subprocess.SubprocessError):
+                return {"error": "Não foi possível reiniciar o computador."}
+            return {"stage": "done"}
+
+
+def serve(bus):
+    import dbus.service
+    from gi.repository import GLib
+
+    allowed = {0, pwd.getpwnam("seven").pw_uid}
+    installer = Installer()
+
+    class Service(dbus.service.Object):
+        def call(self, sender, method, *args):
+            if not sender or bus.get_unix_user(sender) not in allowed:
+                raise dbus.exceptions.DBusException("Acesso negado.",
+                                                   name="org.freedesktop.DBus.Error.AccessDenied")
+            return json.dumps(method(*args), ensure_ascii=False)
+
+        @dbus.service.method(NAME, in_signature="", out_signature="s", sender_keyword="sender")
+        def Inspect(self, sender=None):
+            return self.call(sender, installer.inspect, sender)
+
+        @dbus.service.method(NAME, in_signature="sss", out_signature="s", sender_keyword="sender")
+        def Start(self, path, diskseq, confirmation, sender=None):
+            return self.call(sender, installer.start, sender, path, diskseq, confirmation)
+
+        @dbus.service.method(NAME, in_signature="", out_signature="s", sender_keyword="sender")
+        def Status(self, sender=None):
+            return self.call(sender, installer.status)
+
+        @dbus.service.method(NAME, in_signature="", out_signature="s", sender_keyword="sender")
+        def Reboot(self, sender=None):
+            return self.call(sender, installer.reboot)
+
+    service = Service(bus, OBJECT)
+    name = dbus.service.BusName(NAME, bus, do_not_queue=True)
+    GLib.MainLoop().run()
+
+
+if __name__ == "__main__":
+    if os.geteuid() != 0 or not live():
+        raise SystemExit("Este serviço exige uma sessão Seven Live.")
+    import dbus
+    from dbus.mainloop.glib import DBusGMainLoop
+    DBusGMainLoop(set_as_default=True)
+    serve(dbus.SystemBus())

@@ -2,6 +2,11 @@
 # Host test (Qt 6.5+). The full compositor is exercised by the graphical VM boot.
 set -Eeuo pipefail
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+grub="$root/board/seven/grub-live.cfg"
+grep -qx 'set default=0' "$grub"
+[[ "$(grep -m1 '^menuentry ' "$grub")" == 'menuentry "Seven OS Live" {' ]]
+[[ "$(grep -c 'seven.setup=1' "$grub")" == 1 ]]
+grep -A1 '^menuentry "Instalar Seven OS" {' "$grub" | grep -Fq 'seven.live=1 seven.setup=1'
 temp="$(mktemp -d)"
 trap 'rm -rf -- "$temp"' EXIT
 export HOME="$temp/home"
@@ -22,6 +27,7 @@ sh "$root/tests/check-app-frames.sh" "$temp/core-apps"
 cmake -S "$root/tests/desktop" -B "$temp/shell-test"
 cmake --build "$temp/shell-test" --parallel "${JOBS:-2}"
 "$temp/shell-test/shell-test" 2>&1 | tee "$temp/shell.log"
+"$temp/shell-test/shell-test" --live 2>&1 | tee -a "$temp/shell.log"
 if grep -Eq 'ReferenceError|TypeError|failed to load|Binding loop|Unable to assign|Cannot open' "$temp/shell.log"; then
     exit 1
 fi

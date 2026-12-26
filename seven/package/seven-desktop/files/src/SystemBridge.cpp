@@ -9,6 +9,7 @@
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
+#include <QLocale>
 #include <QLockFile>
 #include <QProcessEnvironment>
 #include <QProcess>
@@ -26,6 +27,7 @@ const QStringList defaultPins = {"seven-browser", "seven-files", "seven-terminal
                                  "seven-store", "seven-monitor", "seven-settings"};
 const QStringList programs = defaultPins + QStringList{"seven-android"};
 const QString androidPrefix = QStringLiteral("android:");
+const QString setupProgram = QStringLiteral("/usr/bin/seven-setup");
 const QStringList wallpapers = {"laguna", "horizonte", "aurora"};
 const QStringList accents = {"#58d6c7", "#73aaff", "#ac94ff", "#ffad7c"};
 
@@ -45,10 +47,73 @@ QStringList knownPrograms(const QStringList &items)
     }
     return result;
 }
+
+QByteArray readValue(const QString &path)
+{
+    QFile file(path);
+    if (!file.open(QIODevice::ReadOnly)) return {};
+    return file.readAll().trimmed();
+}
+
+QByteArray regionalSetting(const QString &key)
+{
+    const QFileInfo info(QDir::home().filePath(".config/seven/" + key));
+    if (!info.isFile() || info.isSymLink() || info.size() > 16) return {};
+    QFile file(info.filePath());
+    if (!file.open(QIODevice::ReadOnly)) return {};
+    auto value = file.read(17);
+    if (value.endsWith('\n')) value.chop(1);
+    return value;
+}
 } // namespace
 
-SystemBridge::SystemBridge(QObject *parent)
-    : QObject(parent)
+QByteArray SystemBridge::configureRegion()
+{
+    const auto locale = regionalSetting("locale");
+    if (locale == "pt_BR.UTF-8" || locale == "en_US.UTF-8") {
+        qputenv("LANG", locale);
+        qputenv("LC_ALL", locale);
+    }
+    const auto layout = regionalSetting("keymap");
+    if (layout != "br" && layout != "us") return {};
+    qputenv("XKB_DEFAULT_LAYOUT", layout);
+    return layout;
+}
+
+QString SystemBridge::regionalLocale() const
+{
+    return qgetenv("LANG") == "en_US.UTF-8" ? "en_US" : "pt_BR";
+}
+
+SystemBridge::Session SystemBridge::desktopSession()
+{
+    // SystemBridge is also used by standalone apps. Only the installed
+    // compositor in Seven's own session can start setup.
+    if (QCoreApplication::applicationFilePath() != "/usr/bin/seven-desktop"
+        || qgetenv("XDG_CURRENT_DESKTOP") != "Seven" || qgetenv("XDG_SESSION_TYPE") != "wayland")
+        return Session::Normal;
+    const auto args = readValue("/proc/cmdline").simplified().split(' ');
+    if (args.contains("seven.recovery=1") || args.contains("systemd.unit=rescue.target"))
+        return Session::Normal;
+    const bool validation = readValue("/sys/class/dmi/id/product_name") == "SevenOS-Validation";
+    if (args.contains("seven.live=1"))
+        return !validation && args.contains("seven.setup=1") ? Session::Install : Session::Live;
+    if (!validation && args.contains("root=PARTUUID=4e34a8f4-7ef0-48c8-b16a-860bd251e70a")
+        && QFileInfo("/var/lib/seven/first-boot").isFile()
+        && !QFileInfo::exists(QDir::home().filePath(".config/seven/welcome-complete")))
+        return Session::Welcome;
+    return Session::Normal;
+}
+
+void SystemBridge::startSetup()
+{
+    if (m_session == Session::Install) launch("seven-setup");
+    else if (m_session == Session::Welcome && !startClient(setupProgram, {"--welcome"}))
+        emit operationFailed(tr("Não foi possível abrir as boas-vindas do Seven OS."));
+}
+
+SystemBridge::SystemBridge(QObject *parent, Session session)
+    : QObject(parent), m_session(session)
 {
     QDesktopServices::setUrlHandler(QStringLiteral("http"), this, "handleWebAddress");
     QDesktopServices::setUrlHandler(QStringLiteral("https"), this, "handleWebAddress");
@@ -83,6 +148,7 @@ SystemBridge::SystemBridge(QObject *parent)
 
 QString SystemBridge::desktopUser() const
 {
+    if (!m_displayName.isEmpty()) return m_displayName;
     const QString user = qEnvironmentVariable("USER").trimmed();
     return user.isEmpty() ? QDir::home().dirName() : user;
 }
@@ -97,6 +163,18 @@ void SystemBridge::reloadPreferences()
     }
     if (file.exists() && !m_settingsWatcher.files().contains(m_settingsPath)) {
         m_settingsWatcher.addPath(m_settingsPath);
+    }
+
+    // Setup commits the marker last. Ignore intermediate writes of desktop.ini,
+    // locale and keymap until the complete profile is available.
+    if (m_session == Session::Welcome && !m_profileApplied
+        && QFileInfo(QDir::home().filePath(".config/seven/welcome-complete")).isFile()) {
+        m_profileApplied = true;
+        const auto previous = regionalLocale();
+        const auto layout = configureRegion();
+        QLocale::setDefault(QLocale(regionalLocale()));
+        if (previous != regionalLocale()) emit regionalLocaleChanged();
+        if (!layout.isEmpty()) emit keyboardLayoutChanged(QString::fromLatin1(layout));
     }
 
     QSettings settings(m_settingsPath, QSettings::IniFormat);
@@ -120,6 +198,11 @@ void SystemBridge::reloadPreferences()
             (this->*notify)();
         }
     };
+    static const QRegularExpression validName(
+        QStringLiteral(R"(\A(?=.*[\p{L}\p{N}])[\p{L}\p{M}\p{N} .’'_-]{1,40}\z)"));
+    const auto storedName = settings.value("displayName").toString();
+    const auto name = storedName.size() <= 40 ? storedName.simplified() : QString{};
+    update(m_displayName, validName.match(name).hasMatch() ? name : QString{}, &SystemBridge::desktopUserChanged);
     update(m_lightTheme, flag("lightTheme", false), &SystemBridge::lightThemeChanged);
     update(m_showClock, flag("showClock", true), &SystemBridge::showClockChanged);
     update(m_showShortcuts, flag("showShortcuts", true), &SystemBridge::showShortcutsChanged);
@@ -373,6 +456,11 @@ QVariantMap SystemBridge::androidApps() const
 
 bool SystemBridge::launch(const QString &program)
 {
+    if (program == "seven-setup") {
+        if (liveSession() && startClient(setupProgram, {"--install"})) return true;
+        emit operationFailed(tr("Não foi possível abrir o instalador do Seven OS."));
+        return false;
+    }
     if (program.startsWith(androidPrefix)) {
         // The menu may still contain a shortcut removed in another process.
         if (androidApps().contains(program) && isInstalled("seven-android")

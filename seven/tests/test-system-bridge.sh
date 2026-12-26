@@ -10,7 +10,10 @@ mkdir -m 700 "$HOME" "$XDG_CONFIG_HOME" "$XDG_RUNTIME_DIR" "$tmp/bin"
 
 # No real network, audio or application commands are allowed during this test.
 cp "$src/SystemBridge.hpp" "$tests/test-system-bridge.cpp" "$tmp/"
-sed "s|/usr/bin/|$tmp/bin/|g" "$src/SystemBridge.cpp" > "$tmp/SystemBridge.cpp"
+sed -e "s|/usr/bin/|$tmp/bin/|g" -e "s|/proc/cmdline|$tmp/home/cmdline|g" \
+    -e "s|/sys/class/dmi/id/product_name|$tmp/home/product|g" \
+    -e "s|/var/lib/seven/first-boot|$tmp/home/first-boot|g" \
+    "$src/SystemBridge.cpp" > "$tmp/SystemBridge.cpp"
 cat > "$tmp/bin/tool" <<'TOOL'
 #!/bin/sh
 set -eu
@@ -37,12 +40,15 @@ case "${0##*/}" in
     seven-android)
         [ "$#" = 2 ] && [ "$1" = --launch ] || exit 1
         printf '%s\n' "$2" > "$HOME/android-package" ;;
+    seven-setup)
+        [ "$#" = 1 ] && [ "$QT_QPA_PLATFORM" = wayland ] && [ "$WAYLAND_DISPLAY" = wayland-0 ] || exit 1
+        printf '%s\n' "$1" > "$HOME/setup-request" ;;
     seven-browser|seven-files) exit 0 ;;
     *) exit 1 ;;
 esac
 TOOL
 chmod +x "$tmp/bin/tool"
-for command in nmcli wpctl seven-browser seven-files seven-android; do
+for command in nmcli wpctl seven-browser seven-files seven-android seven-setup; do
     ln -s tool "$tmp/bin/$command"
 done
 echo enabled > "$HOME/wifi"
@@ -60,3 +66,5 @@ CMAKE
 cmake -S "$tmp" -B "$tmp/build"
 cmake --build "$tmp/build" --parallel "${JOBS:-2}"
 "$tmp/build/bridge-test"
+cp "$tmp/build/bridge-test" "$tmp/bin/seven-desktop"
+XDG_CONFIG_HOME="$HOME/.config" XDG_CURRENT_DESKTOP=Seven XDG_SESSION_TYPE=wayland "$tmp/bin/seven-desktop" session

@@ -23,11 +23,12 @@ GlassPanel {
         x: 18; y: 67
         columns: 7
         Repeater {
-            model: ["Dom", "Seg", "Ter", "Qua", "Qui", "Sex", "Sáb"]
+            model: [0, 1, 2, 3, 4, 5, 6]
             delegate: Text {
-                required property string modelData
+                required property int modelData
                 width: 46; height: 30
-                text: modelData; color: calendar.host.muted
+                text: calendar.host.titleCase(calendar.host.locale.dayName(modelData, Locale.ShortFormat).replace(".", ""))
+                color: calendar.host.muted
                 font.pixelSize: 13
                 horizontalAlignment: Text.AlignHCenter
             }

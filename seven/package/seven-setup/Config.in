@@ -1,0 +1,6 @@
+config BR2_PACKAGE_SEVEN_SETUP
+	bool "Seven graphical installer and welcome"
+	depends on BR2_PACKAGE_SEVEN_DESKTOP && BR2_PACKAGE_SEVEN_SYSTEM_TOOLS
+	depends on BR2_INIT_SYSTEMD && BR2_PACKAGE_DBUS_PYTHON && BR2_PACKAGE_PYTHON_GOBJECT
+	help
+	  Graphical disk installation from Seven Live and first boot settings.

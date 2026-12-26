@@ -4,6 +4,7 @@
 #include <QElapsedTimer>
 #include <QFile>
 #include <QGuiApplication>
+#include <QLocale>
 #include <QProcess>
 #include <QSettings>
 #include <QStandardPaths>
@@ -22,12 +23,103 @@ static bool waitUntil(auto predicate)
     return predicate();
 }
 
+static void checkSession()
+{
+    using Session = SystemBridge::Session;
+    const auto write = [](const QString &name, const QByteArray &value) {
+        QFile file(QDir::home().filePath(name));
+        CHECK(file.open(QIODevice::WriteOnly | QIODevice::Truncate));
+        CHECK(file.write(value) == value.size());
+    };
+    const auto request = [](const QByteArray &expected) {
+        QFile file(QDir::home().filePath("setup-request"));
+        CHECK(waitUntil([&] {
+            if (!file.open(QIODevice::ReadOnly)) return false;
+            const auto contents = file.readAll();
+            file.close();
+            return contents == expected + '\n';
+        }));
+        CHECK(file.remove());
+    };
+    CHECK(QDir::home().mkpath(".config/seven"));
+    const QByteArray disk = "root=PARTUUID=4e34a8f4-7ef0-48c8-b16a-860bd251e70a rootwait ro";
+    write("cmdline", "seven.live=10 seven.setup=1");
+    CHECK(SystemBridge::desktopSession() == Session::Normal);
+    write("cmdline", "seven.live=1 seven.setup=1 seven.recovery=1");
+    CHECK(SystemBridge::desktopSession() == Session::Normal);
+    write("cmdline", "rdinit=/init seven.live=1 quiet\n");
+    CHECK(SystemBridge::desktopSession() == Session::Live);
+    SystemBridge live(nullptr, SystemBridge::desktopSession());
+    CHECK(live.liveSession() && live.launch("seven-setup"));
+    request("--install");
+    CHECK(!live.recentApps().contains("seven-setup"));
+    write("cmdline", "seven.live=1 seven.setup=1");
+    CHECK(SystemBridge::desktopSession() == Session::Install);
+    SystemBridge installer(nullptr, SystemBridge::desktopSession());
+    installer.startSetup();
+    request("--install");
+    write("product", "SevenOS-Validation\n");
+    CHECK(SystemBridge::desktopSession() == Session::Live);
+    write("cmdline", disk);
+    write("first-boot", "");
+    CHECK(SystemBridge::desktopSession() == Session::Normal);
+    write("product", "Seven\n");
+    CHECK(SystemBridge::desktopSession() == Session::Welcome);
+    SystemBridge welcome(nullptr, SystemBridge::desktopSession());
+    CHECK(!welcome.liveSession() && !welcome.launch("seven-setup"));
+    welcome.startSetup();
+    request("--welcome");
+    write("cmdline", disk + " seven.recovery=1");
+    CHECK(SystemBridge::desktopSession() == Session::Normal);
+    write("cmdline", disk);
+    int localeChanges = 0;
+    QStringList layouts;
+    QObject::connect(&welcome, &SystemBridge::regionalLocaleChanged, [&] { ++localeChanges; });
+    QObject::connect(&welcome, &SystemBridge::keyboardLayoutChanged, [&](const QString &key) { layouts << key; });
+    qputenv("LANG", "pt_BR.UTF-8");
+    qputenv("XKB_DEFAULT_LAYOUT", "br");
+    write(".config/seven/locale", "en_US.UTF-8\n");
+    write(".config/seven/keymap", "us\n");
+    write(".config/seven/desktop.ini", "[General]\ndisplayName=Ana\n");
+    CHECK(waitUntil([&] { return welcome.desktopUser() == "Ana"; }));
+    CHECK(welcome.regionalLocale() == "pt_BR" && layouts.isEmpty() && localeChanges == 0);
+    write(".config/seven/welcome-complete", "1\n");
+    CHECK(waitUntil([&] { return welcome.regionalLocale() == "en_US" && layouts == QStringList{"us"}; }));
+    CHECK(QLocale().name() == "en_US" && qgetenv("XKB_DEFAULT_LAYOUT") == "us");
+    write(".config/seven/desktop.ini", "[General]\ndisplayName=Alice\n");
+    CHECK(waitUntil([&] { return welcome.desktopUser() == "Alice"; }));
+    CHECK(layouts.size() == 1 && localeChanges == 1);
+    CHECK(SystemBridge::desktopSession() == Session::Normal);
+    CHECK(QFile::remove(QDir::home().filePath(".config/seven/welcome-complete")));
+    CHECK(QFile::remove(QDir::home().filePath("first-boot")));
+    CHECK(SystemBridge::desktopSession() == Session::Normal);
+
+    write(".config/seven/keymap", "br\n");
+    write(".config/seven/locale", "pt_BR.UTF-8\n");
+    CHECK(SystemBridge::configureRegion() == "br");
+    CHECK(qgetenv("XKB_DEFAULT_LAYOUT") == "br" && qgetenv("LC_ALL") == "pt_BR.UTF-8");
+    write(".config/seven/keymap", "us");
+    write(".config/seven/locale", "en_US.UTF-8\n");
+    CHECK(SystemBridge::configureRegion() == "us");
+    CHECK(qgetenv("XKB_DEFAULT_LAYOUT") == "us" && qgetenv("LANG") == "en_US.UTF-8");
+    write(".config/seven/keymap", "br\nus\n");
+    write(".config/seven/locale", "pt_BR.UTF-8;id");
+    CHECK(SystemBridge::configureRegion().isEmpty());
+    CHECK(qgetenv("XKB_DEFAULT_LAYOUT") == "us" && qgetenv("LANG") == "en_US.UTF-8");
+    qInfo("Seven live installer, first boot, regional settings and Wayland launch passed.");
+}
+
 int main(int argc, char **argv)
 {
     QGuiApplication app(argc, argv);
     const QString mode = app.arguments().value(1);
+    if (mode == "session") {
+        checkSession();
+        return 0;
+    }
     app.setApplicationName(mode.isEmpty() ? "bridge-observer" : "bridge-writer");
     SystemBridge bridge;
+    CHECK(!bridge.liveSession() && !bridge.launch("seven-setup"));
     if (mode == "write") {
         CHECK(bridge.setProperty("lightTheme", true));
         CHECK(bridge.setProperty("showClock", false));
@@ -121,6 +213,22 @@ int main(int argc, char **argv)
     const auto path = QDir(QStandardPaths::writableLocation(QStandardPaths::GenericConfigLocation))
                           .filePath("seven/desktop.ini");
     QSettings persisted(path, QSettings::IniFormat);
+    const QString fallback = bridge.desktopUser();
+    int profileChanges = 0;
+    QObject::connect(&bridge, &SystemBridge::desktopUserChanged, [&] { ++profileChanges; });
+    persisted.setValue("displayName", "  João   D’Ávila  ");
+    persisted.sync();
+    CHECK(waitUntil([&] { return bridge.desktopUser() == "João D’Ávila"; }));
+    persisted.setValue("displayName", "<b>João</b>");
+    persisted.sync();
+    CHECK(waitUntil([&] { return bridge.desktopUser() == fallback; }));
+    persisted.setValue("displayName", QString(40, 'A'));
+    persisted.sync();
+    CHECK(waitUntil([&] { return bridge.desktopUser() == QString(40, 'A'); }));
+    persisted.setValue("displayName", QString(41, 'A'));
+    persisted.sync();
+    CHECK(waitUntil([&] { return bridge.desktopUser() == fallback; }));
+    CHECK(profileChanges == 4);
     CHECK(!persisted.contains("recentApps") && !persisted.value("rememberApps", true).toBool());
     bridge.setRememberApps(true);
     CHECK(bridge.recentApps().isEmpty() && bridge.launch("seven-files"));

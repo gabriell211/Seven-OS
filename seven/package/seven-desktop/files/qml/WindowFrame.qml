@@ -24,6 +24,7 @@ Item {
         if (key.startsWith("waydroid.")) return "android:" + key.slice(9)
         if (key === "foot") return "seven-terminal"
         if (key === "os.seven.browser") return "seven-browser"
+        if (key === "os.seven.setup") return "seven-setup"
         return Object.keys(host.catalog).includes(key) ? key : ""
     }
     signal destroyedByClient()

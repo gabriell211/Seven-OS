@@ -200,7 +200,7 @@ case "$stage" in
     llvm) br llvm clang; exit ;;
     graphics) br mesa3d; exit ;;
     qt-tools) br host-qt6declarative qt6base; exit ;;
-    desktop) br seven-desktop seven-core-apps seven-system-tools seven-android; exit ;;
+    desktop) br seven-desktop seven-core-apps seven-system-tools seven-android seven-setup; exit ;;
     web-deps)
         br webkitgtk-depends librsvg glib-networking ca-certificates bubblewrap xdg-dbus-proxy \
             gst1-plugins-good pipewire adwaita-icon-theme hicolor-icon-theme cantarell shared-mime-info
@@ -245,14 +245,14 @@ elif [[ -e "$target/usr/libexec/seven-guest-smoke" ]]; then
 fi
 
 # Local Buildroot packages use stamp files. Refresh these after source edits.
-for pkg in seven-win seven-system-tools seven-core-apps seven-desktop seven-browser seven-android; do
+for pkg in seven-win seven-system-tools seven-core-apps seven-desktop seven-browser seven-android seven-setup; do
     if compgen -G "$BUILDROOT_OUT/build/$pkg-[0-9]*" >/dev/null; then br "$pkg-dirclean"; fi
 done
 br
 for executable in wine wineserver seven-winexec seven-wininstall seven-desktop seven-session \
-    seven-files seven-settings seven-monitor seven-store seven-terminal seven-install \
+    seven-files seven-settings seven-monitor seven-store seven-terminal seven-install seven-setup \
     seven-doctor seven-recovery seven-image-install seven-image-verify dbus-run-session dbus-daemon \
-    nmcli wpctl dd lsblk blkid findmnt sfdisk blockdev sgdisk parted e2fsck resize2fs setpriv journalctl; do
+    nmcli wpctl dd flock lsblk blkid findmnt sfdisk blockdev sgdisk parted e2fsck resize2fs setpriv journalctl; do
     [[ -x "$target/usr/bin/$executable" || -x "$target/usr/sbin/$executable" ]] ||
         die "Required runtime command missing: $executable"
 done
@@ -278,7 +278,8 @@ done
 compgen -G "$target/usr/lib/python3.*/site-packages/gbinder*.so" >/dev/null || die "Missing Python Binder module."
 [[ -x "$target/usr/bin/dd" && ! -L "$target/usr/bin/dd" ]] ||
     die "The installer requires the individual coreutils dd binary in /usr/bin."
-for unit in seven-session-runtime seven-desktop; do
+[[ -x "$target/usr/libexec/seven-installer" && -f "$target/usr/share/dbus-1/system.d/org.seven.Installer.conf" && -f "$target/var/lib/seven/first-boot" ]] || die "Missing graphical installer files."
+for unit in seven-session-runtime seven-desktop seven-installer; do
     [[ -s "$target/usr/lib/systemd/system/$unit.service" ]] || die "Missing $unit.service"
 done
 [[ -s "$target/usr/lib/modules/$release/modules.dep" ]] || die "Missing module index."

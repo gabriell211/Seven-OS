@@ -11,4 +11,5 @@ source "$BR2_EXTERNAL_SEVEN_PATH/package/waydroid/Config.in"
 source "$BR2_EXTERNAL_SEVEN_PATH/package/seven-android/Config.in"
 source "$BR2_EXTERNAL_SEVEN_PATH/package/seven-win/Config.in"
 source "$BR2_EXTERNAL_SEVEN_PATH/package/seven-system-tools/Config.in"
+source "$BR2_EXTERNAL_SEVEN_PATH/package/seven-setup/Config.in"
 endmenu

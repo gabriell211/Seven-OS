@@ -27,13 +27,19 @@ class SystemBridge : public QObject
     Q_PROPERTY(QStringList pinnedApps READ pinnedApps WRITE setPinnedApps NOTIFY pinnedAppsChanged)
     Q_PROPERTY(bool rememberApps READ rememberApps WRITE setRememberApps NOTIFY rememberAppsChanged)
     Q_PROPERTY(QStringList recentApps READ recentApps NOTIFY recentAppsChanged)
-    Q_PROPERTY(QString desktopUser READ desktopUser CONSTANT)
+    Q_PROPERTY(QString desktopUser READ desktopUser NOTIFY desktopUserChanged)
+    Q_PROPERTY(bool liveSession READ liveSession CONSTANT)
+    Q_PROPERTY(QString regionalLocale READ regionalLocale NOTIFY regionalLocaleChanged)
     Q_PROPERTY(int desktopWifi READ desktopWifi NOTIFY desktopDevicesChanged)
     Q_PROPERTY(int desktopVolume READ desktopVolume NOTIFY desktopDevicesChanged)
     Q_PROPERTY(bool desktopMuted READ desktopMuted NOTIFY desktopDevicesChanged)
 
 public:
-    explicit SystemBridge(QObject *parent = nullptr);
+    enum class Session { Normal, Live, Install, Welcome };
+    explicit SystemBridge(QObject *parent = nullptr, Session session = Session::Normal);
+    static Session desktopSession();
+    static QByteArray configureRegion();
+    void startSetup();
 
     [[nodiscard]] QString hostname() const;
     [[nodiscard]] QString osName() const;
@@ -53,6 +59,8 @@ public:
     [[nodiscard]] bool rememberApps() const { return m_rememberApps; }
     [[nodiscard]] QStringList recentApps() const { return m_recentApps; }
     [[nodiscard]] QString desktopUser() const;
+    [[nodiscard]] bool liveSession() const { return m_session == Session::Live || m_session == Session::Install; }
+    [[nodiscard]] QString regionalLocale() const;
     [[nodiscard]] int desktopWifi() const { return m_desktopWifi; }
     [[nodiscard]] int desktopVolume() const { return m_desktopVolume; }
     [[nodiscard]] bool desktopMuted() const { return m_desktopMuted; }
@@ -96,6 +104,9 @@ signals:
     void pinnedAppsChanged();
     void rememberAppsChanged();
     void recentAppsChanged();
+    void desktopUserChanged();
+    void regionalLocaleChanged();
+    void keyboardLayoutChanged(const QString &layout);
     void desktopDevicesChanged();
 
 private slots:
@@ -109,6 +120,9 @@ private:
     void changeHistory(HistoryChange change, const QString &program = {}, int retries = 0);
 
     QString m_settingsPath;
+    QString m_displayName;
+    const Session m_session;
+    bool m_profileApplied{false};
     QFileSystemWatcher m_settingsWatcher;
     bool m_lightTheme{false};
     bool m_showClock{true};

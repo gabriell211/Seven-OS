@@ -13,7 +13,7 @@ FocusScope {
     readonly property bool compact: width < 1020 || height < 700
     readonly property int gap: compact ? 8 : 14
     readonly property int floorY: bar.y - gap
-    readonly property var locale: Qt.locale("pt_BR")
+    readonly property var locale: Qt.locale(SevenSystem.regionalLocale)
     readonly property var catalog: ({
         "seven-android": ["Android", "seven android apk celular smartphone aplicativos móveis"],
         "seven-files": ["Arquivos", "pastas documentos pessoal downloads"],
@@ -45,8 +45,14 @@ FocusScope {
     }
 
     function glyph(name) { return "qrc:/seven/icons/" + name + (light ? "-dark" : "") + ".svg" }
-    function icon(key) { return "qrc:/seven/icons/" + (catalog[key] ? key : String(key).startsWith("android:") ? "seven-android" : "seven") + ".svg" }
-    function label(key) { return catalog[key] ? catalog[key][0] : "Aplicativo" }
+    function icon(key) {
+        const name = catalog[key] || key === "seven-setup" ? key : String(key).startsWith("android:") ? "seven-android" : "seven"
+        return "qrc:/seven/icons/" + name + ".svg"
+    }
+    function label(key) {
+        if (key === "seven-setup") return SevenSystem.liveSession ? "Instalar Seven OS" : "Boas-vindas"
+        return catalog[key] ? catalog[key][0] : "Aplicativo"
+    }
     function titleCase(name) { return name.charAt(0).toUpperCase() + name.slice(1) }
     function togglePin(key) {
         if (!catalog[key]) return
@@ -58,6 +64,16 @@ FocusScope {
     }
     function toggle(name) { panel = panel === name ? "" : name }
     function launch(key) {
+        if (key === "seven-setup") {
+            for (let i = 0; i < frames.count; ++i) {
+                const frame = frames.itemAt(i)
+                if (frame && frame.appKey === key) {
+                    activate(frame)
+                    return
+                }
+            }
+            if (!SevenSystem.liveSession) return
+        }
         if (SevenSystem.launch(key)) panel = ""
     }
     function addWindow(surface) {
@@ -191,7 +207,7 @@ FocusScope {
         Behavior on opacity { NumberAnimation { duration: 120 } }
         spacing: -6
         Text {
-            text: Qt.formatTime(desk.now, "HH:mm")
+            text: desk.locale.toString(desk.now, SevenSystem.regionalLocale === "en_US" ? "h:mm AP" : "HH:mm")
             color: "white"
             font.pixelSize: desk.compact ? 62 : 86
             font.weight: Font.Light
@@ -201,7 +217,8 @@ FocusScope {
         }
         Text {
             leftPadding: 3
-            text: desk.titleCase(desk.locale.toString(desk.now, "dddd, d 'de' MMMM"))
+            text: desk.titleCase(desk.locale.toString(desk.now,
+                  SevenSystem.regionalLocale === "en_US" ? "dddd, MMMM d" : "dddd, d 'de' MMMM"))
             color: "#f2f8ff"
             font.pixelSize: desk.compact ? 15 : 18
             style: Text.Raised
@@ -342,7 +359,7 @@ FocusScope {
             Rectangle { width: 222; height: 1; color: desk.edge }
             SidebarButton {
                 width: 222; glyph: "plus"; text: "Nova janela"
-                visible: !!appActions.key
+                visible: !!appActions.key && appActions.key !== "seven-setup"
                 onClicked: {
                     if (appActions.key === "seven-browser") {
                         if (SevenSystem.openBrowser("", true)) desk.panel = ""
@@ -357,7 +374,7 @@ FocusScope {
             SidebarButton {
                 width: 222; glyph: "pin"
                 text: appActions.pinned ? "Desafixar da barra" : "Fixar na barra"
-                visible: !!appActions.key
+                visible: !!appActions.key && appActions.key !== "seven-setup"
                 onClicked: { desk.panel = ""; desk.togglePin(appActions.key) }
             }
             SidebarButton {

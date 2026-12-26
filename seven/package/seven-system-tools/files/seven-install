@@ -1,5 +1,6 @@
 #!/bin/sh
 set -eu
+export LC_ALL=C
 
 MEDIA_MOUNT="/run/seven-install-media"
 ROOT_PARTUUID="4e34a8f4-7ef0-48c8-b16a-860bd251e70a"
@@ -14,6 +15,12 @@ DD_BIN=/usr/bin/dd
 die() {
 	printf 'seven-install: %s\n' "$*" >&2
 	exit 1
+}
+
+progress() {
+	if [ "$report" = 1 ]; then
+		printf 'SEVEN_PROGRESS %s\n' "$1" >&4
+	fi
 }
 
 find_image() {
@@ -42,6 +49,29 @@ find_image() {
 		fi
 	done
 	return 1
+}
+
+open_image() {
+	path="$(find_image)" || die "Seven installation image was not found."
+	image="$(readlink -f -- "$path")" || die "invalid image path."
+	[ -f "$image" ] || die "missing image."
+	[ -s "$image" ] || die "empty image."
+	# Pin the image through checksum verification, GPT inspection and writing.
+	exec 3< "$image"
+	image_fd=/proc/self/fd/3
+	original_image="$(stat -Lc '%d:%i:%s:%y:%z' "$image_fd")" || die "cannot identify image."
+	bytes="$(stat -Lc %s "$image_fd")" || die "cannot measure image."
+	[ "$bytes" -gt 0 ] || die "invalid image size."
+	checksum_file="$image.sha256"
+	[ -f "$checksum_file" ] || die "missing checksum: $checksum_file"
+	IFS= read -r checksum_line < "$checksum_file" || die "invalid checksum file."
+	expected="${checksum_line%% *}"
+	[ "$checksum_line" = "$expected  ${image##*/}" ] || die "checksum does not name this image."
+	printf '%s\n' "$expected" | grep -Eq '^[a-f0-9]{64}$' || die "invalid SHA-256."
+	# Bind the installation to the digest reviewed by the Live service.
+	if [ -n "${SEVEN_EXPECTED_SHA256:-}" ]; then
+		[ "$expected" = "$SEVEN_EXPECTED_SHA256" ] || die "installation image differs from the reviewed SHA-256."
+	fi
 }
 
 list_disks() {
@@ -77,16 +107,20 @@ check_written_layout() {
 	[ "$written" = "$expand_number" ] || die "installed partition layout differs from image."
 }
 
-check_target() {
+check_identity() {
 	current_image="$(stat -Lc '%d:%i:%s:%y:%z' "$image")" || die "cannot identify image."
 	[ "$current_image" = "$original_image" ] || die "installation image changed."
 	[ -b "$target" ] || die "not a block device: $target"
+	[ ! -L "$target" ] || die "target disk changed."
 	[ ! -e "/sys/class/block/$name/partition" ] || die "target must be a whole disk."
 	# The sequence changes when a removable disk is replaced at the same path.
 	sequence="$(cat "/sys/class/block/$name/diskseq")" || die "cannot identify disk."
 	[ -n "$sequence" ] || die "missing disk sequence."
 	[ "$sequence" = "$original_sequence" ] || die "target disk changed."
+}
 
+check_target() {
+	check_identity
 	info="$(lsblk -dnbr -o TYPE,RO,SIZE,LOG-SEC "$target")" || die "cannot inspect target."
 	read -r kind readonly capacity sector <<END_INFO
 $info
@@ -97,17 +131,18 @@ END_INFO
 	[ "$capacity" -ge "$bytes" ] || die "target is smaller than the installation image."
 
 	source_id="$(findmnt -nr -o MAJ:MIN --target "$image")" || die "cannot identify source mount."
+	case "$source_id" in *[!0-9:]*) die "invalid source mount." ;; esac
 	printf '%s\n' "$source_id" | grep -Eq '^[0-9]+:[0-9]+$' || die "invalid source mount."
 	# Check the entire device tree, including swap and active holders. A failed
 	# lsblk must never be mistaken for an empty list of mount points.
 	tree="$(lsblk -nr -o MAJ:MIN,TYPE,MOUNTPOINTS "$target")" || die "cannot inspect mounts."
 	seen_disk=0
 	while read -r dev kind mounts; do
-		[ -n "$dev" ] || die "incomplete disk information."
+		printf '%s\n' "$dev" | grep -Eq '^[0-9]+:[0-9]+$' || die "incomplete disk information."
 		[ "$dev" != "$source_id" ] || die "target contains the installation source."
 		[ -z "$mounts" ] || die "target is mounted or in use as swap."
 		case "$kind" in
-			disk) seen_disk=1 ;;
+			disk) [ "$seen_disk" = 0 ] || die "ambiguous target disk."; seen_disk=1 ;;
 			part) ;;
 			*) die "target has active dependent devices." ;;
 		esac
@@ -115,14 +150,46 @@ END_INFO
 $tree
 END_TREE
 	[ "$seen_disk" = 1 ] || die "target disk not found."
+	# Check direct kernel dependencies too, even if lsblk omitted a holder.
+	for holder in "/sys/class/block/$name"/holders/* "/sys/class/block/$name"/*/holders/*; do
+		if [ -e "$holder" ] || [ -L "$holder" ]; then
+			die "target has active dependent devices."
+		fi
+	done
+	check_identity
 }
 
+report=0
 [ "$(id -u)" -eq 0 ] || die "must run as root."
 if ! grep -Eq '(^|[[:space:]])seven\.live=1([[:space:]]|$)' /proc/cmdline && [ "${SEVEN_ALLOW_INSTALL:-0}" != "1" ]; then
 	die "installation is only enabled from Seven Live media."
 fi
 
 case "${1:-}" in
+	--image-size|--image-layout)
+		[ "$#" -eq 1 ] || die "usage: seven-install $1"
+		open_image
+		if [ "$1" = --image-size ]; then
+			printf '%s\n' "$bytes"
+		else
+			expand_number="$(writable_partition "$image_fd" image)" || exit 1
+			case "$expand_number" in
+				2) echo ext4 ;;
+				3) echo apfs ;;
+				*) die "unknown image layout." ;;
+			esac
+		fi
+		exit 0
+		;;
+	--progress)
+		[ "$#" -eq 3 ] || die "usage: seven-install --progress /dev/DISK DISKSEQ"
+		case "$3" in ''|0*|*[!0-9]*) die "invalid disk sequence." ;; esac
+		report=1
+		requested_sequence=$3
+		set -- "$2"
+		# Only progress records reach stdout. Keep tool output and dd on stderr.
+		exec 4>&1 >&2
+		;;
 	--list)
 		list_disks
 		exit 0
@@ -131,10 +198,16 @@ case "${1:-}" in
 		cat <<'HELP'
 Usage:
   seven-install --list
+  seven-install --image-size
+  seven-install --image-layout
+  seven-install --progress /dev/sdX DISKSEQ
   seven-install /dev/sdX
   SEVEN_INSTALL_IMAGE=/path/to/seven-os.img seven-install /dev/nvme0n1
 
 Include the matching .sha256 file alongside the image.
+--image-size checks the manifest and reports bytes without hashing the image.
+--image-layout checks the manifest and reports apfs or ext4 from the GPT.
+--progress requires the selected disk sequence and the same confirmation on stdin.
 The target must be a whole disk, not a partition.
 On APFS images the system stays read-only and only the ext4 data partition grows.
 On ext4 images the root partition grows.
@@ -146,7 +219,7 @@ esac
 
 [ "$#" -eq 1 ] || die "specify exactly one target disk."
 [ "$(uname -s)" = Linux ] || die "installation requires Linux."
-for tool in lsblk findmnt stat sha256sum sfdisk sync sgdisk parted blockdev blkid e2fsck resize2fs; do
+for tool in flock lsblk findmnt stat sha256sum sfdisk sync sgdisk parted blockdev blkid e2fsck resize2fs; do
 	command -v "$tool" >/dev/null 2>&1 || die "missing required tool: $tool"
 done
 if ! "$DD_BIN" --help 2>/dev/null | grep -Fq nocreat; then
@@ -157,60 +230,63 @@ if ! env blkid --help 2>/dev/null | grep -Fq -- '--probe'; then
 	die "util-linux blkid with low-level probing is required."
 fi
 
+# The Live service and a manual install share one lock through the final sync.
+# Keep the inode in /run so a new opener cannot bypass a still-held lock.
+umask 077
+exec 5>> /run/seven-install.lock
+flock -n 5 || die "another installation is in progress or the lock is unavailable."
+
 target="$(readlink -f -- "$1")" || die "invalid destination."
 name="${target##*/}"
 [ "$target" = "/dev/$name" ] || die "invalid destination: $target"
+if [ "$report" = 1 ]; then
+	[ "$target" = "$1" ] || die "use the canonical disk path."
+fi
 [ -b "$target" ] || die "invalid destination: $target"
 case "$name" in
 	sr*|loop*|ram*|zram*|mmcblk*boot*|mmcblk*rpmb) die "refusing unsafe target type: $target" ;;
 esac
 original_sequence="$(cat "/sys/class/block/$name/diskseq")" || die "cannot identify target disk."
+if [ "$report" = 1 ]; then
+	[ "$requested_sequence" = "$original_sequence" ] || die "target disk changed."
+fi
 
-path="$(find_image)" || die "Seven installation image was not found."
-image="$(readlink -f -- "$path")" || die "invalid image path."
-[ -f "$image" ] || die "missing image."
-[ -s "$image" ] || die "empty image."
-# Keep the same file open through validation and writing.
-exec 3< "$image"
-image_fd=/proc/self/fd/3
-original_image="$(stat -Lc '%d:%i:%s:%y:%z' "$image_fd")" || die "cannot identify image."
-bytes="$(stat -Lc %s "$image_fd")" || die "cannot measure image."
-[ "$bytes" -gt 0 ] || die "invalid image size."
+open_image
 check_target
 
-checksum_file="$image.sha256"
-[ -f "$checksum_file" ] || die "missing checksum: $checksum_file"
-IFS= read -r checksum_line < "$checksum_file" || die "invalid checksum file."
-expected="${checksum_line%% *}"
-[ "$checksum_line" = "$expected  ${image##*/}" ] || die "checksum does not name this image."
-printf '%s\n' "$expected" | grep -Eq '^[a-f0-9]{64}$' || die "invalid SHA-256."
+progress verify
 echo "[Seven Installer] Verifying image checksum..."
 printf '%s  %s\n' "$expected" "$image_fd" | sha256sum -c - || die "installation image checksum failed."
 expand_number="$(writable_partition "$image_fd" image)" || exit 1
 
-list_disks
-printf 'Image:  %s\n' "$image"
-if [ "$expand_number" = 3 ]; then
-	echo "System: read-only APFS (partition 2) with persistent ext4 data (partition 3)"
-else
-	echo "System: ext4 (partition 2)"
+if [ "$report" = 0 ]; then
+	list_disks
+	printf 'Image:  %s\n' "$image"
+	if [ "$expand_number" = 3 ]; then
+		echo "System: read-only APFS (partition 2) with persistent ext4 data (partition 3)"
+	else
+		echo "System: ext4 (partition 2)"
+	fi
+	printf 'Target: %s\n\n' "$target"
+	printf 'THIS WILL DESTROY ALL DATA ON %s.\n' "$target"
+	printf 'Type exactly: INSTALL SEVEN TO %s\n> ' "$target"
 fi
-printf 'Target: %s\n\n' "$target"
-printf 'THIS WILL DESTROY ALL DATA ON %s.\n' "$target"
-printf 'Type exactly: INSTALL SEVEN TO %s\n> ' "$target"
 IFS= read -r confirmation || die "installation cancelled."
 [ "$confirmation" = "INSTALL SEVEN TO $target" ] || die "confirmation did not match; installation cancelled."
 
 check_target
+progress write
 echo "[Seven Installer] Writing system image..."
 "$DD_BIN" if="$image_fd" of="$target" bs=16M conv=nocreat,notrunc,fsync status=progress || die "image write failed."
 sync
 
 check_target
+progress partition
 echo "[Seven Installer] Relocating GPT backup header..."
 sgdisk -e "$target" >/dev/null || die "cannot relocate GPT backup header."
 check_written_layout
 if [ "$capacity" -gt "$bytes" ]; then
+	check_target
 	echo "[Seven Installer] Expanding partition $expand_number..."
 	parted -s "$target" resizepart "$expand_number" 100% || die "cannot resize writable partition."
 fi
@@ -233,13 +309,18 @@ partno="$(cat "/sys/class/block/$name/${partition##*/}/partition")" || die "cann
 filesystem="$(env blkid -p -s TYPE -o value "$partition")" || die "cannot identify filesystem on $partition."
 [ "$filesystem" = ext4 ] || die "expected ext4 on $partition."
 
+check_target
+progress resize
 echo "[Seven Installer] Expanding ext4 filesystem on $partition..."
 e2fsck -fy "$partition" >/dev/null || {
 	status=$?
 	[ "$status" -le 1 ] || die "filesystem check failed with status $status"
 }
+check_target
 resize2fs "$partition" || die "cannot resize ext4 filesystem."
+progress sync
 sync
+progress 'done'
 
 echo
 echo "Seven OS was written successfully to $target."
