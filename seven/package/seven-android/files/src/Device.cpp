@@ -4,6 +4,7 @@
 #include <QProcess>
 #include <QRegularExpression>
 #include <QThread>
+#include <QUuid>
 
 bool Device::validId(const QString &id)
 {
@@ -97,8 +98,7 @@ QString installError(const QString &message)
 QString Device::install(const QString &package, const QString &apk, bool known,
                         const std::function<void(QString)> &status) const
 {
-    // Only package identifiers reach the guest shell. The APK is copied by
-    // adb from a fixed basename and never interpreted as a command.
+    // Only validated package IDs and internally generated names reach the guest shell.
     const bool bootOnly = package.isEmpty() && apk.isEmpty();
     const bool launchOnly = known && apk.isEmpty() && validId(package);
     if (!transport || !server || (!bootOnly && !launchOnly
@@ -111,8 +111,13 @@ QString Device::install(const QString &package, const QString &apk, bool known,
     QElapsedTimer elapsed;
     elapsed.start();
     bool booted = false;
-    while (elapsed.elapsed() < (accelerated ? 240000 : 1800000)) {
+    bool warned = false;
+    while (elapsed.elapsed() < (accelerated ? 300000 : 3600000)) {
         if (QThread::currentThread()->isInterruptionRequested()) return "Instalação cancelada.";
+        if (!accelerated && !warned && elapsed.elapsed() >= 60000) {
+            warned = true;
+            status("Sem aceleração, o Android pode levar dezenas de minutos para iniciar pela primeira vez.");
+        }
         auto state = run(adbArguments({"get-state"}), 3000);
         if (!state.ok || state.text != "device") {
             run({"-P", QString::number(server), "connect", serial()}, 5000);
@@ -139,13 +144,22 @@ QString Device::install(const QString &package, const QString &apk, bool known,
         if (launchOnly)
             return "O aplicativo não foi encontrado neste Android. Abra o APK novamente para reinstalá-lo.";
         status("Instalando o aplicativo no Android…");
-        const auto result = run(adbArguments({"install", "-r", apk}), 240000);
+        // Buildroot's adb install reads the entire APK into RAM. Stream it
+        // instead, and let Android's package manager validate the signed APK.
+        const auto remote = "/data/local/tmp/seven-" + QUuid::createUuid().toString(QUuid::Id128) + ".apk";
+        const auto pushed = run(adbArguments({"push", apk, remote}), 300000);
+        if (!pushed.ok) {
+            shell({"rm", "-f", remote});
+            return "Falha ao enviar o aplicativo. Verifique o espaço disponível no Android.";
+        }
+        const auto result = shell({"pm", "install", "-r", remote}, 300000);
+        shell({"rm", "-f", remote});
         if (!result.ok || !result.text.split('\n').contains("Success") || !installed())
             return installError(result.text);
     }
     status("Abrindo o aplicativo…");
     const auto start = shell({"am", "start", "-W", "-a", "android.intent.action.MAIN",
-                              "-c", "android.intent.category.LAUNCHER", "-p", package}, 90000);
+                              "-c", "android.intent.category.LAUNCHER", "-p", package}, accelerated ? 90000 : 240000);
     if (!start.ok || !start.text.contains("Status: ok") || start.text.contains("Error:"))
         return "O aplicativo está instalado, mas o Android não confirmou a abertura. Alguns pacotes não têm tela inicial.";
     return {};
