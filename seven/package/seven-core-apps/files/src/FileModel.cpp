@@ -2,7 +2,7 @@
 
 #include <QDir>
 #include <QFileInfo>
-#include <QProcess>
+#include "SystemBridge.hpp"
 
 FileModel::FileModel(QObject *parent)
     : QAbstractListModel(parent),
@@ -119,18 +119,15 @@ bool FileModel::activate(int row)
         return false;
     }
 
-    const bool started = QProcess::startDetached(
-        QStringLiteral("/usr/bin/env"),
-        {
-            QStringLiteral("XDG_RUNTIME_DIR=/run/seven"),
-            QStringLiteral("WAYLAND_DISPLAY=wayland-0"),
-            QStringLiteral("QT_QPA_PLATFORM=wayland"),
-            program,
-            extension == QStringLiteral("exe") || extension == QStringLiteral("msi")
-                ? entry.absoluteFilePath()
-                : QString{}
+    QStringList arguments;
+    if (extension == QStringLiteral("exe") || extension == QStringLiteral("msi")) {
+        if (!QFileInfo(QStringLiteral("/usr/bin/wine")).isExecutable()) {
+            emit error(tr("Wine não está instalado nesta imagem."));
+            return false;
         }
-    );
+        arguments << entry.absoluteFilePath();
+    }
+    const bool started = SystemBridge::startClient(program, arguments);
 
     if (!started) {
         emit error(QStringLiteral("Não foi possível abrir %1").arg(entry.fileName()));

@@ -1,6 +1,8 @@
 #include "SystemBridge.hpp"
 
+#include <QDebug>
 #include <QGuiApplication>
+#include <QtWaylandCompositor/QWaylandCompositor>
 #include <QQmlApplicationEngine>
 #include <QQmlContext>
 #include <QQuickWindow>
@@ -28,5 +30,31 @@ int main(int argc, char *argv[])
 
     engine.loadFromModule(QStringLiteral("Seven.Desktop"), QStringLiteral("Main"));
 
-    return app.exec();
+    if (engine.rootObjects().isEmpty()) {
+        return EXIT_FAILURE;
+    }
+    auto *compositor = qobject_cast<QWaylandCompositor *>(engine.rootObjects().constFirst());
+    if (!compositor) {
+        qCritical() << "Seven Desktop could not create the Wayland compositor";
+        return EXIT_FAILURE;
+    }
+
+    const auto windows = QGuiApplication::allWindows();
+    for (auto *window : windows) {
+        auto *output = qobject_cast<QQuickWindow *>(window);
+        if (!output || output->objectName() != QStringLiteral("sevenCompositorWindow")) {
+            continue;
+        }
+        QObject::connect(output, &QQuickWindow::frameSwapped, &app, [compositor, output]() {
+            if (!compositor->isCreated() || !output->isVisible() || !output->isExposed()) {
+                qCritical() << "Seven Desktop failed to expose a Wayland output";
+                QCoreApplication::exit(EXIT_FAILURE);
+                return;
+            }
+            qInfo() << "SEVEN_DESKTOP_FRAME_READY";
+        }, Qt::SingleShotConnection);
+        return app.exec();
+    }
+    qCritical() << "Seven Desktop has no graphical output";
+    return EXIT_FAILURE;
 }

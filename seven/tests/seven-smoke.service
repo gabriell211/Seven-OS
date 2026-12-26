@@ -1,0 +1,11 @@
+[Unit]
+Description=Seven OS validation in a dedicated QEMU guest
+ConditionVirtualization=vm
+After=seven-desktop.service
+
+[Service]
+Type=simple
+ExecStart=/usr/libexec/seven-guest-smoke
+
+[Install]
+WantedBy=graphical.target

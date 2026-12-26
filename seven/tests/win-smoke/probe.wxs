@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="utf-8"?>
+<Wix xmlns="http://schemas.microsoft.com/wix/2006/wi">
+  <Product Id="98ADAAF9-A9A6-408D-BDB6-0B35651AC443" Name="Seven Win32 Probe"
+           Language="1033" Version="1.0.0" Manufacturer="Seven OS"
+           UpgradeCode="640A5AF5-AFE8-4727-92BE-E0E8655DE457">
+    <Package InstallerVersion="200" Compressed="yes"/>
+    <Media Id="1" Cabinet="probe.cab" EmbedCab="yes"/>
+    <Directory Id="TARGETDIR" Name="SourceDir">
+      <Directory Id="WindowsVolume">
+        <Directory Id="INSTALLDIR" Name="SevenSmoke">
+          <Component Id="Probe" Guid="57152DFE-3437-4615-ABF0-47D68855C0AF">
+            <File Id="ProbeFile" Name="probe32.exe" Source="probe32.exe" KeyPath="yes"/>
+          </Component>
+        </Directory>
+      </Directory>
+    </Directory>
+    <Feature Id="Main" Title="Probe" Level="1">
+      <ComponentRef Id="Probe"/>
+    </Feature>
+  </Product>
+</Wix>

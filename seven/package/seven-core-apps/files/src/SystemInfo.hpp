@@ -1,50 +1,41 @@
 #pragma once
 
-#include <QObject>
-#include <QString>
+#include "SystemBridge.hpp"
+#include <QUrl>
 
-class SystemInfo final : public QObject
+class SystemInfo final : public SystemBridge
 {
     Q_OBJECT
-    Q_PROPERTY(QString hostname READ hostname CONSTANT)
-    Q_PROPERTY(QString osName READ osName CONSTANT)
-    Q_PROPERTY(QString kernel READ kernel CONSTANT)
     Q_PROPERTY(QString uptime READ uptime NOTIFY changed)
-    Q_PROPERTY(double cpuPercent READ cpuPercent NOTIFY changed)
-    Q_PROPERTY(double memoryPercent READ memoryPercent NOTIFY changed)
-    Q_PROPERTY(double diskPercent READ diskPercent NOTIFY changed)
-    Q_PROPERTY(bool windowsRuntimeAvailable READ windowsRuntimeAvailable NOTIFY changed)
-    Q_PROPERTY(QString networkState READ networkState NOTIFY changed)
+    Q_PROPERTY(QString deviceStatus READ deviceStatus NOTIFY changed)
+    Q_PROPERTY(bool deviceBusy READ deviceBusy NOTIFY changed)
+    Q_PROPERTY(QString platform READ platform CONSTANT)
+    Q_PROPERTY(QString account READ account CONSTANT)
 
 public:
     explicit SystemInfo(QObject *parent = nullptr);
 
-    [[nodiscard]] QString hostname() const;
-    [[nodiscard]] QString osName() const;
-    [[nodiscard]] QString kernel() const;
-    [[nodiscard]] QString uptime() const;
-    [[nodiscard]] double cpuPercent() const;
-    [[nodiscard]] double memoryPercent() const;
-    [[nodiscard]] double diskPercent() const;
-    [[nodiscard]] bool windowsRuntimeAvailable() const;
-    [[nodiscard]] QString networkState() const;
+    QString uptime() const { return m_uptime; }
+    QString deviceStatus() const { return m_deviceStatus; }
+    bool deviceBusy() const { return m_deviceBusy; }
+    QString platform() const;
+    QString account() const;
 
     Q_INVOKABLE void refresh();
-    Q_INVOKABLE bool launch(const QString &program);
-    Q_INVOKABLE void powerOff();
-    Q_INVOKABLE void reboot();
+    Q_INVOKABLE void checkAudio();
+    Q_INVOKABLE void adjustVolume(int direction);
+    Q_INVOKABLE void checkNetwork();
+    Q_INVOKABLE void setWifi(bool enabled);
+    Q_INVOKABLE bool installWindows(const QUrl &url);
 
 signals:
     void changed();
-    void launchFailed(const QString &program);
 
 private:
-    quint64 m_previousCpuTotal{0};
-    quint64 m_previousCpuIdle{0};
+    enum class Device { Audio, Network };
+    void query(Device device, const QStringList &arguments, bool modifying = false);
     QString m_uptime;
-    double m_cpuPercent{0.0};
-    double m_memoryPercent{0.0};
-    double m_diskPercent{0.0};
-    bool m_windowsRuntimeAvailable{false};
-    QString m_networkState;
+    QString m_deviceStatus;
+    bool m_deviceBusy{false};
+    Device m_requestedDevice{Device::Audio};
 };

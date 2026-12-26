@@ -1,7 +1,7 @@
 #include "FileModel.hpp"
 #include "SystemInfo.hpp"
 
-#include <QFileInfo>
+#include <QDebug>
 #include <QGuiApplication>
 #include <QQmlApplicationEngine>
 #include <QQmlContext>
@@ -40,5 +40,16 @@ int main(int argc, char *argv[])
     );
 
     engine.load(QUrl(QStringLiteral(SEVEN_QML_URL)));
+    const auto roots = engine.rootObjects();
+    auto *window = roots.isEmpty() ? nullptr : qobject_cast<QQuickWindow *>(roots.constFirst());
+    if (!window) {
+        qCritical() << "Could not load Seven application window";
+        return EXIT_FAILURE;
+    }
+    QObject::connect(window, &QQuickWindow::frameSwapped, &app, [window]() {
+        if (window->isVisible() && window->isExposed()) {
+            qInfo().noquote() << "SEVEN_APP_FRAME_READY" << QCoreApplication::applicationName();
+        }
+    }, Qt::SingleShotConnection);
     return app.exec();
 }

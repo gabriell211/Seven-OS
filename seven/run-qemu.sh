@@ -28,7 +28,7 @@ COMMON_ARGS=(
     -smp 4
     -kernel "$KERNEL"
     -initrd "$INITRAMFS"
-    -append "console=tty0 console=ttyS0 rdinit=/sbin/init"
+    -append "console=tty0 console=ttyS0 rdinit=/init"
     -nic user,model=virtio-net-pci
     -device virtio-keyboard-pci
     -device virtio-tablet-pci
@@ -43,7 +43,7 @@ case "$MODE" in
         exec qemu-system-x86_64             "${COMMON_ARGS[@]}"             -device virtio-vga             -display "$DISPLAY_BACKEND"             -serial mon:stdio
         ;;
     --serial|serial)
-        exec qemu-system-x86_64             "${COMMON_ARGS[@]}"             -display none             -nographic
+        exec qemu-system-x86_64             "${COMMON_ARGS[@]}"             -display none             -serial mon:stdio
         ;;
     *)
         cat >&2 <<'EOF'

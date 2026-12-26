@@ -32,6 +32,12 @@ WaylandCompositor {
 
         window: Window {
             id: rootWindow
+            objectName: "sevenCompositorWindow"
+
+            function showHome() {
+                for (let i = 0; i < shellSurfaces.count; ++i)
+                    shellSurfaces.setProperty(i, "minimized", true)
+            }
 
             width: 1536
             height: 864
@@ -74,9 +80,11 @@ WaylandCompositor {
 
             Item {
                 id: clientArea
+                z: 1
+                property int stackingOrder: 0
                 anchors.fill: parent
                 anchors.leftMargin: 182
-                anchors.rightMargin: 272
+                anchors.rightMargin: 12
                 anchors.topMargin: 48
                 anchors.bottomMargin: 92
 
@@ -91,11 +99,21 @@ WaylandCompositor {
                         required property int index
 
                         property bool maximized: false
-                        property real restoreX: 44 + (index % 5) * 28
-                        property real restoreY: 74 + (index % 4) * 24
-                        property real restoreWidth: Math.min(820, clientArea.width - 80)
-                        property real restoreHeight: Math.min(560, clientArea.height - 100)
+                        property real restoreX: Math.min(24 + (index % 5) * 20, clientArea.width - width)
+                        property real restoreY: Math.min(20 + (index % 4) * 20, clientArea.height - height)
+                        property real restoreWidth: Math.min(820, clientArea.width)
+                        property real restoreHeight: Math.min(614, clientArea.height)
 
+                        Component.onCompleted: {
+                            z = ++clientArea.stackingOrder
+                            surface.toplevel.sendUnmaximized(Qt.size(width - 2, height - titleBar.height - 2))
+                        }
+                        onMinimizedChanged: {
+                            if (!minimized) z = ++clientArea.stackingOrder
+                        }
+                        TapHandler {
+                            onPressedChanged: if (pressed) windowFrame.z = ++clientArea.stackingOrder
+                        }
                         visible: !minimized
                         x: restoreX
                         y: restoreY
@@ -189,6 +207,10 @@ WaylandCompositor {
                             DragHandler {
                                 target: windowFrame
                                 enabled: !windowFrame.maximized
+                                xAxis.minimum: 0
+                                xAxis.maximum: Math.max(0, clientArea.width - windowFrame.width)
+                                yAxis.minimum: 0
+                                yAxis.maximum: Math.max(0, clientArea.height - windowFrame.height)
                             }
                         }
 
@@ -298,13 +320,12 @@ WaylandCompositor {
                         }
                     }
 
-                    SidebarButton { text: "Início"; glyph: "⌂"; selected: true }
-                    SidebarButton { text: "Aplicativos"; glyph: "▦" }
+                    SidebarButton { text: "Início"; glyph: "⌂"; selected: shellSurfaces.count === 0; onClicked: rootWindow.showHome() }
                     SidebarButton { text: "Arquivos"; glyph: "▰"; onClicked: SevenSystem.launch("seven-files") }
                     SidebarButton { text: "Configurações"; glyph: "⚙"; onClicked: SevenSystem.launch("seven-settings") }
                     SidebarButton { text: "Loja"; glyph: "▣"; onClicked: SevenSystem.launch("seven-store") }
                     SidebarButton { text: "Terminal"; glyph: "▤"; onClicked: SevenSystem.launch("seven-terminal") }
-                    SidebarButton { text: "Monitor do Sistema"; glyph: "▥"; onClicked: SevenSystem.launch("seven-monitor") }
+                    SidebarButton { text: "Monitor"; glyph: "▥"; onClicked: SevenSystem.launch("seven-monitor") }
 
                     Rectangle {
                         width: parent.width
@@ -313,20 +334,7 @@ WaylandCompositor {
                         opacity: 0.8
                     }
 
-                    Text {
-                        text: "Favoritos"
-                        color: "#8997b5"
-                        font.pixelSize: 11
-                        leftPadding: 9
-                        topPadding: 8
-                    }
-
-                    SidebarButton { text: "Navegador"; glyph: "◉" }
-                    SidebarButton { text: "E-mail"; glyph: "✉" }
-                    SidebarButton { text: "Mídia"; glyph: "▶" }
-                    SidebarButton { text: "Editor"; glyph: "{ }" }
-
-                    Item { width: 1; height: Math.max(4, sidebar.height - 690) }
+                    Item { width: 1; height: Math.max(0, sidebar.height - 490) }
 
                     Row {
                         width: parent.width
@@ -346,7 +354,7 @@ WaylandCompositor {
 
                         Column {
                             anchors.verticalCenter: parent.verticalCenter
-                            Text { text: "Administrador"; color: "#ffffff"; font.pixelSize: 12 }
+                            Text { text: "seven"; color: "#ffffff"; font.pixelSize: 12 }
                             Text { text: "Seven OS"; color: "#8798b8"; font.pixelSize: 10 }
                         }
                     }
@@ -355,11 +363,14 @@ WaylandCompositor {
                         width: 44
                         height: 44
                         anchors.horizontalCenter: parent.horizontalCenter
-                        onClicked: SevenSystem.powerOff()
+                        id: shutdownButton
+                        enabled: !SevenSystem.powerPending
+                        Accessible.name: "Desligar o computador"
+                        onClicked: powerDialog.open()
 
                         background: Rectangle {
                             radius: 22
-                            color: parent.hovered ? "#26365c" : "#101a32"
+                            color: shutdownButton.hovered ? "#26365c" : "#101a32"
                         }
 
                         contentItem: Text {
@@ -371,6 +382,16 @@ WaylandCompositor {
                         }
                     }
                 }
+            }
+
+            Dialog {
+                id: powerDialog
+                title: "Desligar o computador?"
+                modal: true
+                anchors.centerIn: parent
+                standardButtons: Dialog.Yes | Dialog.Cancel
+                onAccepted: SevenSystem.powerOff()
+                Label { text: "Salve os arquivos abertos antes de continuar." }
             }
 
             Column {
@@ -403,6 +424,8 @@ WaylandCompositor {
 
                 Rectangle {
                     width: 395
+                    TapHandler { onTapped: SevenSystem.launch("seven-store") }
+                    Shortcut { sequence: "Ctrl+K"; onActivated: SevenSystem.launch("seven-store") }
                     height: 46
                     radius: 23
                     color: "#7a162344"
@@ -424,7 +447,7 @@ WaylandCompositor {
 
                         Text {
                             anchors.verticalCenter: parent.verticalCenter
-                            text: "Pesquisar no Seven OS..."
+                            text: "Pesquisar aplicativos"
                             color: "#c7bdd8"
                             font.pixelSize: 14
                         }
@@ -454,6 +477,7 @@ WaylandCompositor {
             Column {
                 id: rightRail
                 width: 248
+                visible: rootWindow.width >= 990 && rootWindow.height >= 560
                 anchors.right: parent.right
                 anchors.rightMargin: 14
                 anchors.top: topBar.bottom
@@ -462,7 +486,7 @@ WaylandCompositor {
 
                 GlassPanel {
                     width: parent.width
-                    height: 138
+                    height: 88
 
                     Column {
                         anchors.fill: parent
@@ -476,14 +500,10 @@ WaylandCompositor {
                             font.bold: true
                         }
 
-                        Row {
-                            spacing: 12
-                            Text { text: "☁"; color: "#d9ebff"; font.pixelSize: 43 }
-                            Column {
-                                Text { text: "--°C"; color: "#ffffff"; font.pixelSize: 28; font.bold: true }
-                                Text { text: "Clima indisponível"; color: "#b2bfd8"; font.pixelSize: 11 }
-                                Text { text: "Aguardando Seven Weather"; color: "#71809d"; font.pixelSize: 9 }
-                            }
+                        Text {
+                            text: rootWindow.width + " × " + rootWindow.height + "  •  Wayland"
+                            color: "#b2bfd8"
+                            font.pixelSize: 12
                         }
                     }
                 }
@@ -509,7 +529,7 @@ WaylandCompositor {
 
                             MetricCard { title: "CPU"; value: SevenSystem.cpuPercent; accent: "#19a7ff" }
                             MetricCard { title: "RAM"; value: SevenSystem.memoryPercent; accent: "#8b5cff" }
-                            MetricCard { title: "SSD"; value: SevenSystem.diskPercent; accent: "#34d5ad" }
+                            MetricCard { title: "Disco"; value: SevenSystem.diskPercent; accent: "#34d5ad" }
                         }
                     }
                 }
@@ -534,7 +554,7 @@ WaylandCompositor {
                         Text { text: SevenSystem.kernel; color: "#8fa1c2"; font.pixelSize: 10; wrapMode: Text.Wrap }
                         Rectangle { width: parent.width; height: 1; color: "#263856" }
                         Text { text: "Compatibilidade Windows"; color: "#dce6f8"; font.pixelSize: 11 }
-                        Text { text: SevenSystem.windowsRuntimeAvailable ? "Wine 11 • Win32/Win64 • NTSYNC" : "Runtime Windows indisponível"; color: SevenSystem.windowsRuntimeAvailable ? "#64b5ff" : "#ff7c87"; font.pixelSize: 10 }
+                        Text { text: SevenSystem.wineInstalled ? "Wine detectado • Experimental" : "Wine indisponível"; color: SevenSystem.wineInstalled ? "#64b5ff" : "#ff7c87"; font.pixelSize: 10 }
                     }
                 }
             }
@@ -584,6 +604,8 @@ WaylandCompositor {
                                 onClicked: {
                                     if (modelData.command !== "") {
                                         SevenSystem.launch(modelData.command)
+                                    } else {
+                                        rootWindow.showHome()
                                     }
                                 }
                             }
@@ -648,8 +670,8 @@ WaylandCompositor {
             Connections {
                 target: SevenSystem
 
-                function onLaunchFailed(program) {
-                    launchToast.text = "Aplicativo ainda não disponível: " + program
+                function onOperationFailed(message) {
+                    launchToast.text = message
                     launchToast.visible = true
                     toastTimer.restart()
                 }
@@ -657,11 +679,12 @@ WaylandCompositor {
 
             Rectangle {
                 id: launchToast
+                z: 3
                 property alias text: toastText.text
 
                 visible: false
                 width: 350
-                height: 50
+                height: Math.max(50, toastText.implicitHeight + 18)
                 radius: 12
                 color: "#ed101a31"
                 border.width: 1
@@ -672,6 +695,9 @@ WaylandCompositor {
 
                 Text {
                     id: toastText
+                    width: parent.width - 18
+                    wrapMode: Text.Wrap
+                    textFormat: Text.PlainText
                     anchors.centerIn: parent
                     color: "#dbe8ff"
                     font.pixelSize: 12
@@ -679,7 +705,7 @@ WaylandCompositor {
 
                 Timer {
                     id: toastTimer
-                    interval: 2500
+                    interval: 5000
                     onTriggered: launchToast.visible = false
                 }
             }

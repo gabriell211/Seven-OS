@@ -4,10 +4,11 @@ set -Eeuo pipefail
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 SEVEN_DIR="$ROOT_DIR/seven"
 BUILD_ROOT="${SEVEN_BUILD_DIR:-${ROOT_DIR}-build}"
-KERNEL_OUT="$BUILD_ROOT/kernel"
+KERNEL_INSTALL="$BUILD_ROOT/kernel-install"
 BUILDROOT_SRC="$BUILD_ROOT/buildroot"
 BUILDROOT_OUT="$BUILD_ROOT/rootfs"
-BUILDROOT_VERSION="${BUILDROOT_VERSION:-2026.08}"
+BUILDROOT_VERSION=2026.08
+BUILDROOT_COMMIT=d5180309b1b66ef3b8eaccca70ad69be8e0729a1
 JOBS="${JOBS:-$(getconf _NPROCESSORS_ONLN 2>/dev/null || nproc 2>/dev/null || echo 2)}"
 SEVEN_BUILD_ISO="${SEVEN_BUILD_ISO:-1}"
 
@@ -136,258 +137,115 @@ prepare_llvm_mingw() {
         die "LLVM-MinGW x86_64 compiler not found in $LLVM_MINGW_DIR"
 
     export SEVEN_LLVM_MINGW_DIR="$LLVM_MINGW_DIR"
-    export PATH="$LLVM_MINGW_DIR/bin:$PATH"
 }
+
+stage="${1:-all}"
+case "$stage" in
+    all|kernel|configure|base|tools|llvm|graphics|qt-tools|desktop|wine|image) ;;
+    *) die "Unknown build stage: $stage" ;;
+esac
+[[ "$JOBS" =~ ^[1-9][0-9]*$ ]] || die "JOBS must be a positive integer."
+[[ "$BUILD_ROOT" = /* && "$BUILD_ROOT" != / ]] || die "Use an absolute SEVEN_BUILD_DIR."
+export JOBS SEVEN_BUILD_DIR="$BUILD_ROOT"
+mkdir -p "$BUILD_ROOT"
 
 for cmd in git make gcc g++ bc bison flex perl python3 rsync cpio gzip patch tar wget file sha256sum xz; do
     require "$cmd"
 done
 
-mkdir -p "$BUILD_ROOT" "$KERNEL_OUT" "$BUILDROOT_OUT"
+if [[ "$stage" == kernel || "$stage" == all ]]; then
+    repair_kernel_source_tree
+    restore_source_executable_bits
+    bash "$SEVEN_DIR/scripts/build-kernel.sh"
+    if [[ "$stage" == kernel ]]; then exit 0; fi
+fi
 
-repair_kernel_source_tree
-restore_source_executable_bits
-
-echo "[Seven] Configuring kernel..."
-make -C "$ROOT_DIR" O="$KERNEL_OUT" x86_64_defconfig
-
-"$ROOT_DIR/scripts/config" --file "$KERNEL_OUT/.config" \
-    -e BLK_DEV_INITRD \
-    -e DEVTMPFS \
-    -e DEVTMPFS_MOUNT \
-    -e TMPFS \
-    -e PROC_FS \
-    -e SYSFS \
-    -e TTY \
-    -e SERIAL_8250 \
-    -e SERIAL_8250_CONSOLE \
-    -e UNIX \
-    -e INET \
-    -e PACKET \
-    -e VIRTIO \
-    -e VIRTIO_PCI \
-    -e VIRTIO_NET \
-    -e VIRTIO_BLK \
-    -e VIRTIO_INPUT \
-    -e INPUT_EVDEV \
-    -e DRM \
-    -e DRM_VIRTIO_GPU \
-    -m DRM_I915 \
-    -m DRM_XE \
-    -m DRM_AMDGPU \
-    -m DRM_NOUVEAU \
-    -e CFG80211 \
-    -e MAC80211 \
-    -m IWLWIFI \
-    -m RTW88_8821CE \
-    -m RTW88_8821CU \
-    -m RTW88_8822CE \
-    -m RTW88_8822CU \
-    -m RTW89_8851BE \
-    -m RTW89_8852AE \
-    -m RTW89_8852BE \
-    -m RTW89_8852BU \
-    -m RTW89_8852CE \
-    -m RTW89_8852CU \
-    -m RTW89_8922AE \
-    -e RFKILL \
-    -e BT \
-    -e BT_HCIBTUSB \
-    -e SND \
-    -m SND_HDA_INTEL \
-    -m SND_HDA_CODEC_GENERIC \
-    -m SND_HDA_CODEC_HDMI \
-    -m SND_USB_AUDIO \
-    -e EXT4_FS \
-    -e ACPI \
-    -e ACPI_AC \
-    -e ACPI_BATTERY \
-    -e ACPI_BUTTON \
-    -e ACPI_VIDEO \
-    -e CPU_FREQ \
-    -e CPU_FREQ_STAT \
-    -e X86_INTEL_PSTATE \
-    -e X86_AMD_PSTATE \
-    -e PM \
-    -e SUSPEND \
-    -e HIBERNATION \
-    -e CGROUPS \
-    -e CGROUP_PIDS \
-    -e CGROUP_SCHED \
-    -e CGROUP_CPUACCT \
-    -e INOTIFY_USER \
-    -e FHANDLE \
-    -e NET_NS \
-    -e USER_NS \
-    -e AUTOFS_FS \
-    -e TMPFS_POSIX_ACL \
-    -e TMPFS_XATTR \
-    -e VT \
-    -e VT_CONSOLE \
-    -e FRAMEBUFFER_CONSOLE \
-    -e BINFMT_SCRIPT \
-    -e BINFMT_MISC \
-    -e NTSYNC
-
-make -C "$ROOT_DIR" O="$KERNEL_OUT" olddefconfig
-
-for required in \
-    CONFIG_BINFMT_MISC=y \
-    CONFIG_NTSYNC=y \
-    CONFIG_DRM=y \
-    CONFIG_DRM_VIRTIO_GPU=y \
-    CONFIG_CGROUPS=y \
-    CONFIG_INOTIFY_USER=y \
-    CONFIG_FHANDLE=y \
-    CONFIG_VIRTIO_INPUT=y; do
-    grep -qx "$required" "$KERNEL_OUT/.config" || \
-        die "Required kernel feature missing: $required"
-done
-
-echo "[Seven] Building Seven Kernel and modules..."
-make -C "$ROOT_DIR" O="$KERNEL_OUT" -j"$JOBS" bzImage modules
-
-if [ ! -d "$BUILDROOT_SRC/.git" ]; then
-    echo "[Seven] Fetching Buildroot $BUILDROOT_VERSION..."
+if [[ ! -d "$BUILDROOT_SRC/.git" ]]; then
     git clone --depth 1 --branch "$BUILDROOT_VERSION" \
         https://github.com/buildroot/buildroot.git "$BUILDROOT_SRC"
-else
-    echo "[Seven] Using existing Buildroot checkout."
 fi
+[[ "$(git -C "$BUILDROOT_SRC" rev-parse HEAD)" == "$BUILDROOT_COMMIT" ]] ||
+    die "Buildroot checkout does not match $BUILDROOT_VERSION. Use a fresh SEVEN_BUILD_DIR."
+
+# Buildroot reads its own parallelism setting. Keep the outer make serial:
+# package-level parallel builds require per-package directories.
+br() {
+    make -C "$BUILDROOT_SRC" O="$BUILDROOT_OUT" BR2_EXTERNAL="$SEVEN_DIR" BR2_JLEVEL="$JOBS" "$@"
+}
+
+python3 "$SEVEN_DIR/scripts/patch-buildroot-wine.py" "$BUILDROOT_SRC"
+br seven_x86_64_defconfig
+config="$BUILDROOT_OUT/.config"
+while IFS= read -r setting; do
+    [[ "$setting" == BR2_*=* ]] || continue
+    grep -Fxq "$setting" "$config" || die "Buildroot did not retain: $setting"
+done < "$SEVEN_DIR/configs/seven_x86_64_defconfig"
+if [[ "$stage" == configure ]]; then exit 0; fi
+
+# Each phase can resume from the preceding Buildroot output in the same path.
+case "$stage" in
+    base) br toolchain host-cmake host-kmod host-genimage host-dosfstools host-mtools systemd; exit ;;
+    tools) br host-llvm host-clang; exit ;;
+    llvm) br llvm clang; exit ;;
+    graphics) br mesa3d; exit ;;
+    qt-tools) br host-qt6declarative qt6base; exit ;;
+    desktop) br seven-desktop seven-core-apps seven-system-tools; exit ;;
+esac
 
 prepare_llvm_mingw
-
-echo "[Seven] Enabling Wine 11 new WoW64 support..."
-python3 "$SEVEN_DIR/scripts/patch-buildroot-wine.py" "$BUILDROOT_SRC"
-
-echo "[Seven] Configuring Seven userspace..."
-make -C "$BUILDROOT_SRC" \
-    O="$BUILDROOT_OUT" \
-    BR2_EXTERNAL="$SEVEN_DIR" \
-    seven_x86_64_defconfig
-
-for required in \
-    BR2_PACKAGE_SEVEN_WIN=y \
-    BR2_PACKAGE_WINE=y \
-    BR2_PACKAGE_SEVEN_DESKTOP=y \
-    BR2_PACKAGE_SEVEN_CORE_APPS=y \
-    BR2_PACKAGE_SEVEN_SYSTEM_TOOLS=y \
-    BR2_PACKAGE_FOOT=y \
-    BR2_PACKAGE_NETWORK_MANAGER=y \
-    BR2_PACKAGE_BLUEZ5_UTILS=y \
-    BR2_PACKAGE_SBC=y \
-    BR2_PACKAGE_PIPEWIRE=y \
-    BR2_PACKAGE_WIREPLUMBER=y \
-    BR2_PACKAGE_KMOD_TOOLS=y \
-    BR2_PACKAGE_QT6WAYLAND_COMPOSITOR=y \
-    BR2_INIT_SYSTEMD=y \
-    BR2_PACKAGE_SYSTEMD_BINFMT=y \
-    BR2_TARGET_GRUB2_X86_64_EFI=y \
-    BR2_TARGET_ROOTFS_EXT2_4=y; do
-    grep -qx "$required" "$BUILDROOT_OUT/.config" || \
-        die "Required userspace feature missing: $required"
-done
-
-echo "[Seven] Building Seven userspace..."
-make -C "$BUILDROOT_SRC" O="$BUILDROOT_OUT" -j"$JOBS"
-
-echo "[Seven] Installing Seven Kernel into rootfs..."
-install -D -m 0644 "$KERNEL_OUT/arch/x86/boot/bzImage" \
-    "$BUILDROOT_OUT/target/boot/seven-kernel"
-
-echo "[Seven] Installing Seven Kernel modules into rootfs..."
-make -C "$ROOT_DIR" O="$KERNEL_OUT" \
-    INSTALL_MOD_PATH="$BUILDROOT_OUT/target" \
-    DEPMOD=true \
-    modules_install
-
-echo "[Seven] Building host depmod..."
-make -C "$BUILDROOT_SRC" O="$BUILDROOT_OUT" host-kmod
-
-KERNEL_RELEASE="$(make -s -C "$ROOT_DIR" O="$KERNEL_OUT" kernelrelease)"
-DEPMOD=""
-for candidate in \
-    "$BUILDROOT_OUT/host/sbin/depmod" \
-    "$BUILDROOT_OUT/host/bin/depmod"; do
-    if [ -x "$candidate" ]; then
-        DEPMOD="$candidate"
-        break
-    fi
-done
-
-[ -n "$DEPMOD" ] || die "Buildroot host depmod was not generated."
-
-echo "[Seven] Generating module dependency database for $KERNEL_RELEASE..."
-"$DEPMOD" -b "$BUILDROOT_OUT/target" "$KERNEL_RELEASE"
-
-echo "[Seven] Regenerating root filesystems with Seven Kernel modules..."
-make -C "$BUILDROOT_SRC" O="$BUILDROOT_OUT" rootfs-cpio rootfs-ext2
-
-for required_file in \
-    "$BUILDROOT_OUT/target/usr/bin/wine" \
-    "$BUILDROOT_OUT/target/usr/bin/seven-winexec" \
-    "$BUILDROOT_OUT/target/usr/bin/seven-wininstall" \
-    "$BUILDROOT_OUT/target/usr/bin/seven-desktop" \
-    "$BUILDROOT_OUT/target/usr/bin/seven-session" \
-    "$BUILDROOT_OUT/target/usr/bin/seven-files" \
-    "$BUILDROOT_OUT/target/usr/bin/seven-settings" \
-    "$BUILDROOT_OUT/target/usr/bin/seven-monitor" \
-    "$BUILDROOT_OUT/target/usr/bin/seven-store" \
-    "$BUILDROOT_OUT/target/usr/bin/seven-terminal" \
-    "$BUILDROOT_OUT/target/usr/bin/seven-install" \
-    "$BUILDROOT_OUT/target/usr/bin/seven-doctor" \
-    "$BUILDROOT_OUT/target/usr/bin/seven-recovery" \
-    "$BUILDROOT_OUT/target/usr/bin/seven-image-install" \
-    "$BUILDROOT_OUT/target/usr/bin/seven-image-verify" \
-    "$BUILDROOT_OUT/target/usr/lib/systemd/system/seven-session-runtime.service" \
-    "$BUILDROOT_OUT/target/usr/lib/systemd/system/seven-desktop.service"; do
-    case "$required_file" in
-        *.service)
-            [ -f "$required_file" ] || die "Required systemd unit missing: $required_file"
-            ;;
-        *)
-            [ -x "$required_file" ] || die "Required runtime file missing: $required_file"
-            ;;
-    esac
-done
-
-echo "[Seven] Creating UEFI/GPT system image..."
-bash "$SEVEN_DIR/scripts/create-uefi-image.sh" \
-    "$BUILDROOT_OUT" \
-    "$KERNEL_OUT/arch/x86/boot/bzImage" \
-    "$SEVEN_DIR"
-
-IMAGES="$BUILD_ROOT/images"
-mkdir -p "$IMAGES"
-
-cp "$KERNEL_OUT/arch/x86/boot/bzImage" "$IMAGES/seven-kernel"
-cp "$BUILDROOT_OUT/images/rootfs.cpio.gz" "$IMAGES/seven-initramfs.cpio.gz"
-cp "$BUILDROOT_OUT/images/rootfs.ext2" "$IMAGES/rootfs.ext2"
-cp "$BUILDROOT_OUT/images/seven-os.img" "$IMAGES/seven-os.img"
-
-if [ "$SEVEN_BUILD_ISO" = "1" ]; then
-    echo "[Seven] Creating self-contained Live ISO..."
-    bash "$SEVEN_DIR/make-iso.sh"
+if [[ "$stage" == wine ]]; then
+    br wine seven-win
+    exit
 fi
 
-echo
-echo "Seven OS artifacts:"
-echo "  Kernel:     $IMAGES/seven-kernel"
-echo "  Initramfs:  $IMAGES/seven-initramfs.cpio.gz"
-echo "  Root FS:    $IMAGES/rootfs.ext2"
-echo "  UEFI image: $IMAGES/seven-os.img"
-if [ "$SEVEN_BUILD_ISO" = "1" ]; then
-    echo "  Live ISO:   $IMAGES/seven-os-live.iso"
+# Package the separately built kernel before the first filesystem is generated.
+release="$(cat "$KERNEL_INSTALL/kernel.release")"
+[[ "$release" =~ ^[0-9][a-zA-Z0-9._+-]*$ ]] || die "Invalid kernel release."
+[[ -s "$KERNEL_INSTALL/seven-kernel" && -d "$KERNEL_INSTALL/lib/modules/$release" ]] ||
+    die "Kernel artifact is missing."
+br host-kmod
+target="$BUILDROOT_OUT/target"
+install -D -m 0644 "$KERNEL_INSTALL/seven-kernel" "$target/boot/seven-kernel"
+mkdir -p "$target/usr/lib/modules/$release"
+rsync -a --delete "$KERNEL_INSTALL/lib/modules/$release/" "$target/usr/lib/modules/$release/"
+depmod="$BUILDROOT_OUT/host/sbin/depmod"
+if [[ ! -x "$depmod" ]]; then depmod="$BUILDROOT_OUT/host/bin/depmod"; fi
+[[ -x "$depmod" ]] || die "Missing host depmod."
+"$depmod" -b "$target/usr" "$release"
+
+if [[ "${SEVEN_VALIDATE_VM:-0}" == 1 ]]; then
+    bash "$SEVEN_DIR/tests/build-win-smoke.sh" "$LLVM_MINGW_DIR" "$target/usr/libexec/seven-win-smoke"
+    install -D -m 0755 "$SEVEN_DIR/tests/guest-smoke.sh" "$target/usr/libexec/seven-guest-smoke"
+    install -D -m 0644 "$SEVEN_DIR/tests/seven-smoke.service" "$target/usr/lib/systemd/system/seven-smoke.service"
+    mkdir -p "$target/etc/systemd/system/graphical.target.wants"
+    ln -sfn /usr/lib/systemd/system/seven-smoke.service "$target/etc/systemd/system/graphical.target.wants/seven-smoke.service"
+elif [[ -e "$target/usr/libexec/seven-guest-smoke" ]]; then
+    die "Use a fresh SEVEN_BUILD_DIR for a build without test fixtures."
 fi
-echo
-echo "Windows compatibility:"
-echo "  Wine:       $BUILDROOT_OUT/target/usr/bin/wine"
-echo "  WinExec:    $BUILDROOT_OUT/target/usr/bin/seven-winexec"
-echo "  WinInstall: $BUILDROOT_OUT/target/usr/bin/seven-wininstall"
-echo "Desktop:"
-echo "  Desktop:    $BUILDROOT_OUT/target/usr/bin/seven-desktop"
-echo
-echo "Run:"
-echo "  Console: bash seven/run-qemu.sh --serial"
-echo "  Desktop: bash seven/run-qemu-gui.sh"
-echo "  UEFI:    bash seven/run-qemu-uefi.sh"
+
+# Local Buildroot packages use stamp files. Refresh these after source edits.
+for pkg in seven-win seven-system-tools seven-core-apps seven-desktop; do
+    if [[ -d "$BUILDROOT_OUT/build/$pkg-0.1.0" ]]; then br "$pkg-dirclean"; fi
+done
+br
+for executable in wine wineserver seven-winexec seven-wininstall seven-desktop seven-session \
+    seven-files seven-settings seven-monitor seven-store seven-terminal seven-install \
+    seven-doctor seven-recovery seven-image-install seven-image-verify dbus-run-session dbus-daemon \
+    nmcli wpctl dd lsblk findmnt sfdisk blockdev sgdisk parted e2fsck resize2fs setpriv journalctl; do
+    [[ -x "$target/usr/bin/$executable" || -x "$target/usr/sbin/$executable" ]] ||
+        die "Required runtime command missing: $executable"
+done
+for unit in seven-session-runtime seven-desktop; do
+    [[ -s "$target/usr/lib/systemd/system/$unit.service" ]] || die "Missing $unit.service"
+done
+[[ -s "$target/usr/lib/modules/$release/modules.dep" ]] || die "Missing module index."
+
+bash "$SEVEN_DIR/scripts/create-uefi-image.sh" "$BUILDROOT_OUT" "$KERNEL_INSTALL/seven-kernel" "$SEVEN_DIR"
+images="$BUILD_ROOT/images"
+mkdir -p "$images"
+cp "$KERNEL_INSTALL/seven-kernel" "$images/"
+cp "$BUILDROOT_OUT/images/rootfs.cpio.gz" "$images/seven-initramfs.cpio.gz"
+cp --sparse=always "$BUILDROOT_OUT/images/"{rootfs.ext2,seven-os.img} "$images/"
+(cd "$images" && sha256sum seven-os.img > seven-os.img.sha256)
+if [[ "$SEVEN_BUILD_ISO" == 1 ]]; then bash "$SEVEN_DIR/make-iso.sh"; fi
+echo "[Seven] Images: $images"

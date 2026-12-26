@@ -1,199 +1,219 @@
-# Validation revision 8
 name: Seven OS Build Validation
 
 on:
+  pull_request:
+    branches: [main]
   push:
-    branches:
-      - main
-    paths:
-      - "seven/**"
-      - "Makefile"
-      - "Kconfig"
-      - "include/linux/uts.h"
-      - "init/version-timestamp.c"
-      - "scripts/**"
-      - "arch/x86/**"
-      - "usr/**"
-      - "certs/**"
-      - ".github/workflows/seven-build.yml"
+    branches: [main]
   workflow_dispatch:
-
-concurrency:
-  group: seven-os-main-build-v4
-  cancel-in-progress: true
 
 permissions:
   contents: read
 
+concurrency:
+  group: seven-os-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
-  build:
-    name: Build and boot Seven OS
+  preflight:
     runs-on: ubuntu-24.04
-    timeout-minutes: 360
-
+    timeout-minutes: 20
     steps:
-      - name: Checkout Seven OS
-        uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
-          fetch-depth: 1
+          persist-credentials: false
+      - run: bash seven/tests/check-source.sh
+      - uses: ./.github/actions/seven-stage
+        with:
+          stage: configure
 
-      - name: Free runner disk space
-        shell: bash
+  qt-test:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    container: debian:trixie-slim
+    steps:
+      - name: Install native Qt dependencies
         run: |
-          set -euxo pipefail
-          sudo rm -rf /usr/local/lib/android || true
-          sudo rm -rf /opt/ghc || true
-          sudo rm -rf /usr/share/dotnet || true
-          sudo rm -rf /opt/hostedtoolcache/CodeQL || true
-          sudo apt-get clean
-          df -h
+          apt-get update -qq
+          apt-get install -y --no-install-recommends ca-certificates git bash cmake make g++ \
+            qt6-base-dev qt6-declarative-dev qt6-wayland-dev libwayland-dev libgl-dev libxkbcommon-dev \
+            qml6-module-qtquick qml6-module-qtquick-window qml6-module-qtquick-layouts \
+            qml6-module-qtquick-controls qml6-module-qtquick-dialogs qml6-module-qtquick-templates \
+            qml6-module-qtqml-workerscript qml6-module-qtwayland-compositor
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - run: bash seven/tests/test-seven-desktop.sh
 
-      - name: Install host build dependencies
-        shell: bash
+  kernel:
+    needs: preflight
+    runs-on: ubuntu-24.04
+    timeout-minutes: 350
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/seven-stage
+        with:
+          stage: kernel
+
+  base:
+    needs: [preflight, qt-test]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 350
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+          sparse-checkout: |
+            .github
+            seven
+      - uses: ./.github/actions/seven-stage
+        with:
+          stage: base
+
+  tools:
+    needs: base
+    runs-on: ubuntu-24.04
+    timeout-minutes: 350
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+          sparse-checkout: |
+            .github
+            seven
+      - uses: ./.github/actions/seven-stage
+        with:
+          stage: tools
+          previous: base
+
+  llvm:
+    needs: tools
+    runs-on: ubuntu-24.04
+    timeout-minutes: 350
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+          sparse-checkout: |
+            .github
+            seven
+      - uses: ./.github/actions/seven-stage
+        with:
+          stage: llvm
+          previous: tools
+
+  graphics:
+    needs: llvm
+    runs-on: ubuntu-24.04
+    timeout-minutes: 350
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+          sparse-checkout: |
+            .github
+            seven
+      - uses: ./.github/actions/seven-stage
+        with:
+          stage: graphics
+          previous: llvm
+
+  qt-tools:
+    needs: graphics
+    runs-on: ubuntu-24.04
+    timeout-minutes: 350
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+          sparse-checkout: |
+            .github
+            seven
+      - uses: ./.github/actions/seven-stage
+        with:
+          stage: qt-tools
+          previous: graphics
+
+  desktop:
+    needs: qt-tools
+    runs-on: ubuntu-24.04
+    timeout-minutes: 350
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+          sparse-checkout: |
+            .github
+            seven
+      - uses: ./.github/actions/seven-stage
+        with:
+          stage: desktop
+          previous: qt-tools
+
+  wine:
+    needs: desktop
+    runs-on: ubuntu-24.04
+    timeout-minutes: 350
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+          sparse-checkout: |
+            .github
+            seven
+      - uses: ./.github/actions/seven-stage
+        with:
+          stage: wine
+          previous: desktop
+
+  image:
+    needs: [kernel, wine]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 350
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+          sparse-checkout: |
+            .github
+            seven
+      - uses: ./.github/actions/seven-stage
+        with:
+          stage: image
+          previous: wine
+
+  boot:
+    needs: image
+    runs-on: ubuntu-24.04
+    timeout-minutes: 75
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+          sparse-checkout: seven
+      - name: Install UEFI emulator
         run: |
-          set -euxo pipefail
-          sudo apt-get update
-          sudo apt-get install -y --no-install-recommends \
-            autoconf \
-            automake \
-            bc \
-            bison \
-            build-essential \
-            ca-certificates \
-            cmake \
-            cpio \
-            device-tree-compiler \
-            file \
-            flex \
-            gawk \
-            git \
-            gzip \
-            libelf-dev \
-            libssl-dev \
-            make \
-            meson \
-            ninja-build \
-            ovmf \
-            patch \
-            perl \
-            pkg-config \
-            python3 \
-            qemu-system-x86 \
-            rsync \
-            tar \
-            unzip \
-            wget \
-            xz-utils
-
-      - name: Preflight scripts
-        shell: bash
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends acl ovmf qemu-system-x86 zstd
+          if [[ -e /dev/kvm ]]; then sudo setfacl -m u:"$USER":rw /dev/kvm; fi
+      - uses: actions/download-artifact@v8
+        with:
+          name: seven-stage-image
+      - name: Boot the NVMe disk and Live ISO through OVMF
         run: |
-          set -euxo pipefail
-
-          python3 - <<'PY'
-          from pathlib import Path
-          import subprocess
-
-          root = Path("seven")
-          for path in root.rglob("*"):
-              if not path.is_file():
-                  continue
-
-              try:
-                  first = path.read_bytes()[:128]
-              except OSError:
-                  continue
-
-              if first.startswith(b"#!/bin/sh") or first.startswith(b"#!/usr/bin/env bash") or first.startswith(b"#!/bin/bash"):
-                  subprocess.run(["bash", "-n", str(path)], check=True)
-          PY
-
-          while IFS= read -r -d '' script; do
-            python3 -m py_compile "$script"
-          done < <(find seven -type f -name '*.py' -print0)
-
-      - name: Seven Windows compatibility tests
-        shell: bash
-        run: |
-          set -euxo pipefail
-          bash seven/tests/test-seven-win.sh
-
-      - name: Build Seven OS
-        shell: bash
-        env:
-          JOBS: "4"
-          SEVEN_BUILD_ISO: "1"
-        run: |
-          set -euxo pipefail
-          bash seven/build.sh
-
-      - name: Validate generated artifacts
-        shell: bash
-        run: |
-          set -euxo pipefail
-          BUILD_ROOT="../Seven-OS-build"
-          test -s "$BUILD_ROOT/images/seven-kernel"
-          test -s "$BUILD_ROOT/images/seven-initramfs.cpio.gz"
-          test -s "$BUILD_ROOT/images/rootfs.ext2"
-          test -s "$BUILD_ROOT/images/seven-os.img"
-          test -s "$BUILD_ROOT/images/seven-os-live.iso"
-
-          {
-            echo "Seven OS build manifest"
-            echo "Commit: $GITHUB_SHA"
-            echo
-            ls -lh "$BUILD_ROOT/images"
-            echo
-            sha256sum \
-              "$BUILD_ROOT/images/seven-kernel" \
-              "$BUILD_ROOT/images/seven-initramfs.cpio.gz" \
-              "$BUILD_ROOT/images/rootfs.ext2" \
-              "$BUILD_ROOT/images/seven-os.img" \
-              "$BUILD_ROOT/images/seven-os-live.iso"
-          } | tee seven-build-manifest.txt
-
-      - name: Boot smoke test
-        shell: bash
-        run: |
-          set -euxo pipefail
-          BUILD_ROOT="../Seven-OS-build"
-          LOG="$RUNNER_TEMP/seven-qemu.log"
-
-          set +e
-          timeout 90s qemu-system-x86_64 \
-            -m 2048 \
-            -smp 2 \
-            -kernel "$BUILD_ROOT/images/seven-kernel" \
-            -initrd "$BUILD_ROOT/images/seven-initramfs.cpio.gz" \
-            -append "console=ttyS0 rdinit=/sbin/init systemd.unit=multi-user.target loglevel=6" \
-            -nic user,model=virtio-net-pci \
-            -nographic \
-            -no-reboot >"$LOG" 2>&1
-          status=$?
-          set -e
-
-          cat "$LOG"
-
-          if grep -Eqi "Kernel panic|not syncing|VFS: Unable to mount root|Failed to execute /sbin/init" "$LOG"; then
-            echo "Seven OS smoke boot detected a fatal boot failure." >&2
-            exit 1
-          fi
-
-          if ! grep -Eqi "Seven version|Seven OS|systemd|Reached target.*Multi-User" "$LOG"; then
-            echo "Seven OS smoke boot did not reach a recognizable userspace state." >&2
-            exit 1
-          fi
-
-          if [ "$status" -ne 0 ] && [ "$status" -ne 124 ]; then
-            echo "QEMU exited unexpectedly with status $status." >&2
-            exit "$status"
-          fi
-
-      - name: Upload build manifest
+          mkdir -p ../Seven-OS-build/images
+          tar --zstd -xf image.tar.zst -C ../Seven-OS-build/images
+          (cd ../Seven-OS-build/images && sha256sum -c SHA256SUMS)
+          bash seven/tests/test-boot.sh
+      - name: Save QEMU logs and checksums
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
-          name: seven-build-manifest
-          path: seven-build-manifest.txt
-          if-no-files-found: ignore
+          name: seven-boot-results
+          overwrite: true
+          path: |
+            ../Seven-OS-build/logs/*.log
+            ../Seven-OS-build/images/SHA256SUMS
           retention-days: 7

@@ -44,6 +44,7 @@ Window {
                     anchors.fill: parent
                     anchors.leftMargin: 12
                     verticalAlignment: Text.AlignVCenter
+                    textFormat: Text.PlainText
                     text: SevenFiles.currentPath
                     color: "#d7e4fa"
                     elide: Text.ElideMiddle
@@ -87,6 +88,7 @@ Window {
                     Text {
                         width: 110
                         anchors.horizontalCenter: parent.horizontalCenter
+                        textFormat: Text.PlainText
                         text: name
                         color: "#f2f6ff"
                         font.pixelSize: 11
@@ -129,6 +131,7 @@ Window {
 
         Text {
             id: errorText
+            textFormat: Text.PlainText
             anchors.centerIn: parent
             width: parent.width - 24
             color: "#e2ecff"
