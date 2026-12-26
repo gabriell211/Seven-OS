@@ -20,6 +20,9 @@ int main(int argc, char **argv)
     CHECK(device.arguments("/run/seven/test.sock", false).contains("unix:/run/seven/test.sock,connections=1"));
     CHECK(device.arguments("/run/seven/test.sock", false).contains(
         "user,id=net0,hostfwd=tcp:127.0.0.1:14555-:5555"));
+    const auto soft = Device{14555, 15037, false}.arguments("/run/seven/test.sock", false);
+    CHECK(soft.contains("virtio-vga,xres=480,yres=854") && soft.contains("4096")
+        && soft.contains("tcg") && soft.last().endsWith("DPI=213"));
     CHECK(!device.install("org.example.bad name", apk, false, silent).isEmpty());
     CHECK(!device.install(id, "/tmp/bad.apk", false, silent).isEmpty());
     CHECK(device.install({}, {}, false, silent).isEmpty());
@@ -32,10 +35,12 @@ int main(int argc, char **argv)
     CHECK(run("signature").contains("assinatura"));
     CHECK(!run("unconfirmed").isEmpty());
     CHECK(!run("no-launcher").isEmpty());
+    CHECK(!run("other-package").isEmpty() && !run("invalid-component").isEmpty());
+    CHECK(!run("denied").isEmpty() && run("slow").isEmpty());
     QFile journal(qEnvironmentVariable("DEVICE_LOG"));
     CHECK(journal.open(QIODevice::ReadOnly));
     const auto commands = journal.readAll();
-    CHECK(!commands.contains("invalid"));
+    CHECK(!commands.split('\n').contains("invalid"));
     CHECK(!commands.contains("failed-push install") && commands.contains("failed-push cleanup"));
     CHECK(commands.contains("signature cleanup") && commands.contains("fresh cleanup"));
     CHECK(commands.count("fresh install") == 1 && commands.count("fresh launch") == 1);

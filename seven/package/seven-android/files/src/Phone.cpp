@@ -322,8 +322,8 @@ void Phone::download()
 {
     const QStorageInfo disk(m_directory);
     const auto ram = availableRam();
-    if (volatileStorage() && ram >= 0 && ram < imageBytes + 4 * GiB) {
-        emit notify("A sessão usa a RAM. Selecione uma pasta em disco ou libere 6,5 GiB de memória.");
+    if (volatileStorage() && ram >= 0 && ram < imageBytes + (accelerated() ? 4 : 5) * GiB) {
+        emit notify("A sessão usa a RAM. Selecione uma pasta em disco ou libere mais memória.");
         return;
     }
     if (disk.isValid() && disk.bytesTotal() > 0 && disk.bytesAvailable() < imageBytes + GiB) {
@@ -402,7 +402,7 @@ void Phone::download()
 void Phone::provision(const QString &path)
 {
     const auto ram = availableRam();
-    if (volatileStorage() && path != m_directory + "/android.download" && ram >= 0 && ram < imageBytes + 4 * GiB) {
+    if (volatileStorage() && path != m_directory + "/android.download" && ram >= 0 && ram < imageBytes + (accelerated() ? 4 : 5) * GiB) {
         emit notify("Selecione um disco para importar a ISO. Falta memória livre na sessão Live.");
         return;
     }
@@ -428,8 +428,9 @@ void Phone::launch()
         return;
     }
     const auto ram = availableRam();
-    if (ram >= 0 && ram < 7 * GiB / 2) {
-        show("error", "Libere pelo menos 3,5 GiB de memória para iniciar o Android.");
+    if (ram >= 0 && ram < (accelerated() ? 7 : 9) * GiB / 2) {
+        show("error", accelerated() ? "Libere pelo menos 3,5 GiB de memória para iniciar o Android."
+                                    : "Sem KVM, libere pelo menos 4,5 GiB de memória para iniciar o Android.");
         return;
     }
     QTcpServer transport, server;
@@ -482,7 +483,7 @@ void Phone::install()
 
 void Phone::key(int code)
 {
-    if (!running() || m_closing || !QList<int>{3, 4, 24, 25, 26, 187}.contains(code)) return;
+    if (!running() || m_closing || !QList<int>{3, 4, 24, 25, 187, 224}.contains(code)) return;
     m_adbUsed = true;
     QProcess::startDetached("/usr/bin/adb", m_device.adbArguments({"shell", "input", "keyevent", QString::number(code)}));
 }

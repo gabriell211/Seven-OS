@@ -14,7 +14,7 @@ qt_add_executable(seven-android
     src/Device.cpp src/Device.hpp)
 qt_add_resources(seven-android android_qml PREFIX "/seven" BASE "qml" FILES qml/Android.qml)
 set(artwork)
-foreach(icon seven-android back home apps power plus minus file download close)
+foreach(icon seven-android back home apps sun power plus minus file download close)
     list(APPEND artwork "${icons}/${icon}.svg")
 endforeach()
 qt_add_resources(seven-android android_icons PREFIX "/seven/icons" BASE "${icons}" FILES ${artwork})

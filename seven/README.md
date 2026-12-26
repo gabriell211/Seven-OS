@@ -37,10 +37,15 @@ pode corromper os dados do Android.
   na próxima inicialização. Trocar de pasta troca de aparelho, sem migrar
   os dados. Sem disco, o modo Live precisa de memória adicional e perde
   aplicativos e dados ao reiniciar.
-- A máquina usa 3 GiB de RAM e dois processadores virtuais. Prefira KVM
-  com virtualização habilitada no firmware. Sem KVM, a primeira inicialização
-  por software pode levar dezenas de minutos. Para testar no modo Live com
-  mais memória, use `SEVEN_QEMU_MEMORY_MIB=12288 bash seven/run-qemu.sh`
+- Com KVM, a máquina usa 3 GiB de RAM, dois processadores virtuais e tela
+  de 720 × 1280. Prefira habilitar a virtualização no firmware. Sem KVM, o
+  sistema usa 4 GiB, quatro processadores e 480 × 854 para reduzir o custo de
+  renderização. A primeira inicialização por software pode levar dezenas de
+  minutos. Nos testes sem KVM, alguns serviços do Android exibiram avisos
+  de falta de resposta, especialmente durante a primeira configuração.
+  Aguarde a inicialização, escolha o app de tela inicial se solicitado e
+  revise as permissões no próprio Android. O botão com o sol acende a tela
+  em repouso. Para testar no modo Live com mais memória, use `SEVEN_QEMU_MEMORY_MIB=12288 bash seven/run-qemu.sh`
   em um host com memória suficiente.
 - Prefira APKs universais ou x86_64 de fontes confiáveis. Esta edição não
   traz a Play Store. Pacotes divididos, bibliotecas exclusivas de ARM, recursos

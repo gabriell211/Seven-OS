@@ -8,6 +8,8 @@ shift 4
 case "$*" in
     get-state) echo device ;;
     'shell getprop sys.boot_completed') echo 1 ;;
+    'shell getprop init.svc.bootanim') echo stopped ;;
+    'shell input keyevent 224') echo awake ;;
     'push /tmp/An app/package.apk /data/local/tmp/seven-'*.apk)
         [ "$#" = 3 ] || invalid
         printf '%s' "$3" > "$DEVICE_LOG.path"
@@ -28,8 +30,21 @@ case "$*" in
             unconfirmed|gone) exit 0 ;;
             *) echo 'package:/data/app/notes/base.apk' ;;
         esac ;;
-    'shell am start -W -a android.intent.action.MAIN -c android.intent.category.LAUNCHER -p org.example.notes')
+    'shell cmd package resolve-activity --brief -a android.intent.action.MAIN -c android.intent.category.LAUNCHER -p org.example.notes')
+        case "$mode" in
+            no-launcher) echo 'No activity found' ;;
+            other-package) echo 'org.other.app/.Home' ;;
+            invalid-component) echo 'org.example.notes/.Bad name' ;;
+            *) echo 'priority=0'; echo 'org.example.notes/.Home' ;;
+        esac ;;
+    'shell am start -W -a android.intent.action.MAIN -c android.intent.category.LAUNCHER -n org.example.notes/.Home')
         echo "$mode launch" >> "$DEVICE_LOG"
-        if [ "$mode" = no-launcher ]; then echo 'Error: no activity'; else echo 'Status: ok'; fi ;;
+        case "$mode" in
+            denied) echo 'Error: no activity' ;;
+            slow) echo 'Status: timeout' ;;
+            *) echo 'Status: ok' ;;
+        esac ;;
+    'shell dumpsys activity activities | grep -m 1 ResumedActivity')
+        echo 'topResumedActivity=ActivityRecord{u0 org.example.notes/.Home}' ;;
     *) invalid ;;
 esac

@@ -279,7 +279,8 @@ Window {
             Repeater {
                 model: [
                     ["back", "Voltar", 4], ["home", "Início", 3], ["apps", "Aplicativos recentes", 187],
-                    ["minus", "Diminuir volume", 25], ["plus", "Aumentar volume", 24]
+                    ["minus", "Diminuir volume", 25], ["plus", "Aumentar volume", 24],
+                    ["sun", "Acender a tela", 224]
                 ]
                 delegate: Action {
                     required property var modelData

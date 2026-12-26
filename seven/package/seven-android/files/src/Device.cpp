@@ -26,17 +26,21 @@ QStringList Device::arguments(const QString &socket, bool audio) const
     QStringList args{
         "-nodefaults", "-no-user-config", "-no-reboot", "-machine", "q35,vmport=off",
         "-accel", accelerated ? "kvm" : "tcg", "-cpu", accelerated ? "host" : "max",
-        "-smp", "2", "-m", "3072", "-display", "none",
+        // At full resolution the software compositor can starve Android's
+        // system services during first boot. Keep a similar logical density.
+        "-smp", accelerated ? "2" : "4", "-m", accelerated ? "3072" : "4096", "-display", "none",
         "-vnc", "unix:" + path + ",connections=1",
         "-sandbox", "on,obsolete=deny,elevateprivileges=deny,spawn=deny,resourcecontrol=deny",
-        "-device", "virtio-vga,xres=720,yres=1280", "-device", "virtio-keyboard-pci",
+        "-device", accelerated ? "virtio-vga,xres=720,yres=1280" : "virtio-vga,xres=480,yres=854",
+        "-device", "virtio-keyboard-pci",
         "-device", "virtio-tablet-pci", "-device", "virtio-rng-pci",
         "-drive", "file=system.iso,format=raw,media=disk,readonly=on,if=virtio",
         "-drive", "file=data.img,format=raw,if=virtio",
         "-netdev", "user,id=net0,hostfwd=tcp:" + serial() + "-:5555",
         "-device", "virtio-net-pci,netdev=net0,romfile=",
         "-kernel", "kernel", "-initrd", "initrd.img", "-append",
-        "root=/dev/ram0 quiet SRC=/ DATA=/dev/vdb HWACCEL=0 DPI=320"
+        QStringLiteral("root=/dev/ram0 quiet SRC=/ DATA=/dev/vdb HWACCEL=0 DPI=")
+            + (accelerated ? "320" : "213")
     };
     if (audio)
         args << "-audiodev" << "pipewire,id=sound" << "-device" << "intel-hda"
@@ -125,7 +129,10 @@ QString Device::install(const QString &package, const QString &apk, bool known,
                 status("Autorize a depuração no Android virtual para continuar.");
         }
         const auto ready = shell({"getprop", "sys.boot_completed"});
-        if (ready.ok && ready.text == "1") { booted = true; break; }
+        if (ready.ok && ready.text == "1") {
+            const auto animation = shell({"getprop", "init.svc.bootanim"});
+            if (animation.ok && animation.text != "running") { booted = true; break; }
+        }
         if (ready.text.contains("unauthorized", Qt::CaseInsensitive))
             status("Autorize a depuração no Android virtual para continuar.");
         for (int i = 0; i < 15 && !QThread::currentThread()->isInterruptionRequested(); ++i)
@@ -157,10 +164,38 @@ QString Device::install(const QString &package, const QString &apk, bool known,
         if (!result.ok || !result.text.split('\n').contains("Success") || !installed())
             return installError(result.text);
     }
-    status("Abrindo o aplicativo…");
-    const auto start = shell({"am", "start", "-W", "-a", "android.intent.action.MAIN",
-                              "-c", "android.intent.category.LAUNCHER", "-p", package}, accelerated ? 90000 : 240000);
-    if (!start.ok || !start.text.contains("Status: ok") || start.text.contains("Error:"))
-        return "O aplicativo está instalado, mas o Android não confirmou a abertura. Alguns pacotes não têm tela inicial.";
-    return {};
+    status("Abrindo o aplicativo… Desbloqueie a tela do Android se solicitado.");
+    shell({"input", "keyevent", "224"}, 15000); // KEYCODE_WAKEUP never unlocks the device.
+    const QStringList intent{"-a", "android.intent.action.MAIN", "-c", "android.intent.category.LAUNCHER"};
+    const auto resolved = shell(QStringList{"cmd", "package", "resolve-activity", "--brief"}
+                                + intent + QStringList{"-p", package}, 60000);
+    const auto component = resolved.text.section('\n', -1).trimmed();
+    // An activity alias may belong to another Java namespace. Only allow
+    // a class name within the exact package Android has just installed.
+    static const QRegularExpression componentName(R"(\A\.?[A-Za-z_][A-Za-z0-9_]*(?:\.[A-Za-z_][A-Za-z0-9_]*)*\z)");
+    if (!resolved.ok || !component.startsWith(package + '/')
+        || !componentName.match(component.mid(package.size() + 1)).hasMatch())
+        return "O aplicativo está instalado, mas o Android não encontrou uma tela inicial.";
+    const auto start = shell(QStringList{"am", "start", "-W"} + intent
+                             + QStringList{"-n", component}, accelerated ? 90000 : 240000);
+    if (!start.ok || start.text.contains("Error:") || start.text.contains("Exception"))
+        return "O Android instalou o aplicativo, mas recusou a abertura da tela inicial.";
+    // Old apps can first open Android's permission review. Never answer
+    // that dialog for the user or hide it behind a premature timeout.
+    if (start.text.contains("Status: ok") && !start.text.contains("ReviewPermissionsActivity")) return {};
+    QElapsedTimer launch;
+    launch.start();
+    bool reviewing = false;
+    while (launch.elapsed() < (reviewing ? 180000 : 30000)) {
+        if (QThread::currentThread()->isInterruptionRequested()) return "Abertura cancelada.";
+        const auto top = shell({"dumpsys", "activity", "activities", "|", "grep", "-m", "1",
+                                "ResumedActivity"}, 12000);
+        if (top.ok && top.text.contains(" " + package + "/")) return {};
+        if (!reviewing && top.text.contains("ReviewPermissionsActivity")) {
+            reviewing = true;
+            status("Confira as permissões solicitadas na tela do Android para continuar.");
+        }
+        QThread::msleep(750);
+    }
+    return "O aplicativo está instalado, mas o Android não confirmou a abertura.";
 }
