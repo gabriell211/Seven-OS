@@ -27,7 +27,7 @@ Window {
     readonly property bool foreign: review && !!Phone.package.foreign
     readonly property bool error: stage === "error"
     readonly property bool installing: stage === "installing"
-    readonly property bool cancellable: stage === "busy" || stage === "preparing"
+    readonly property bool cancellable: stage === "busy" || stage === "preparing" || stage === "starting"
 
     function note(text) {
         notification.text = text
@@ -395,6 +395,7 @@ Window {
                     font.weight: Font.DemiBold
                     text: root.error ? "Não foi possível continuar"
                         : root.installing ? (!Phone.package.id ? "Abrindo configurações" : Phone.package.known ? "Abrindo aplicativo" : "Instalando aplicativo")
+                        : root.stage === "starting" ? "Iniciando o Android"
                         : root.stage === "preparing" ? "Preparando o Android" : "Aguarde um momento"
                 }
                 Copy { width: parent.width; text: Phone.message; color: root.error ? root.amber : root.muted }

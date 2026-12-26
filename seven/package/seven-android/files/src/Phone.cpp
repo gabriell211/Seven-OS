@@ -221,6 +221,15 @@ void Phone::accept()
 
 void Phone::launch()
 {
+    // First boot can take a while. Cancelling here never submits an APK.
+    show("starting", "Iniciando o Android…");
+    run([this] {
+        return Device::start([this](const QString &text, int percent) { progress(text, percent); });
+    }, [this] { installOrOpen(); });
+}
+
+void Phone::installOrOpen()
+{
     const bool settings = m_package.isEmpty();
     const auto id = settings ? QStringLiteral("com.android.settings") : m_package.value("id").toString();
     const bool known = m_package.value("known").toBool();
@@ -229,7 +238,7 @@ void Phone::launch()
     const Device::App request{id, path, m_package.value("versionCode").toString(),
         known ? QSettings(catalogPath, QSettings::IniFormat).value("tokens/" + id).toString() : QString()};
     auto result = std::make_shared<Device::Result>();
-    show("installing", "Iniciando o Android…");
+    show("installing", "Verificando o aplicativo…");
     run([this, request, result] {
         *result = Device::open(request, [this](const QString &text, int percent) { progress(text, percent); });
         return QString();

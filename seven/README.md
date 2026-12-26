@@ -25,7 +25,9 @@ do desktop com [o fragmento Android](configs/android-x86_64.config), que
 seleciona opções do [Android Common Kernel para x86](https://android.googlesource.com/kernel/common/+/2b61eb911346e930d0453e4b405b52f6c17df1f1/arch/x86/configs/gki_defconfig).
 O driver Binder em C e o BinderFS da própria árvore do Seven são embutidos
 no mesmo `seven-kernel`. A compilação falha se o Kconfig descartar qualquer
-opção do fragmento.
+opção do fragmento. O nome de ABI informado por `uname -s` precisa ser
+`Linux` para o provedor de arquivos do Java. A versão exibida por `uname -r`
+continua identificando o kernel do Seven.
 
 O [Waydroid](https://waydro.id/) executa o ambiente Android 13 em um
 contêiner LXC sobre esse kernel. O ART, o gerenciador de pacotes e os

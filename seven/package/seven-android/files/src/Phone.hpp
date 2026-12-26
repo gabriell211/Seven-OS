@@ -38,6 +38,7 @@ private:
     void show(QString state, QString message = {}, int percent = -1);
     void progress(const QString &message, int percent);
     void launch();
+    void installOrOpen();
     void run(std::function<QString()> job, std::function<void()> done);
     void forget();
     void refreshApps();

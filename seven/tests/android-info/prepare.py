@@ -78,3 +78,49 @@ with tempfile.TemporaryDirectory() as tmp:
     rejection("existing", api["provision"])
     assert disk.read_bytes() == b"preserve"
 print("Android digest, extraction, redirects, free space, resume and preservation checks passed.")
+
+# Cross-check ownership of preparation, the exact command and the final
+# readiness marker without touching a system Waydroid installation.
+with tempfile.TemporaryDirectory() as tmp:
+    root = Path(tmp)
+    state = root / "state"
+    store = root / "store"
+    filesystems = root / "filesystems"
+    filesystems.write_text("nodev\tbinder\n")
+    paths = {"/proc/filesystems": filesystems, "/etc/waydroid-extra/images": root / "foreign"}
+    env.update(STATE=state, STORE=store, RUN=root, Path=paths.__getitem__)
+    ready = state / ".seven-ready"
+    config = state / "waydroid.cfg"
+    with patch.dict(env, provision=lambda: None), patch("subprocess.run") as command:
+        def initialize(args, check, timeout):
+            assert args == ["/usr/bin/waydroid", "init", "-f"] and check and timeout == 120
+            assert not ready.exists()
+            import configparser
+            cfg = configparser.ConfigParser()
+            cfg.read(config)
+            assert not cfg.getboolean("waydroid", "auto_adb")
+            assert not cfg.getboolean("waydroid", "mount_overlays")
+            properties = cfg["properties"]
+            assert properties["persist.waydroid.multi_windows"] == "true"
+            assert properties["service.adb.listen_addrs"].startswith("localfilesystem:")
+            cfg["waydroid"]["images_path"] = str(store / "images")
+            with config.open("w") as stream:
+                cfg.write(stream)
+            (state / "rootfs").mkdir()
+            (state / "lxc/waydroid").mkdir(parents=True)
+            (state / "lxc/waydroid/config").write_text("configured")
+            (state / "waydroid_base.prop").write_text("\n".join(f"{k}={v}" for k, v in properties.items()))
+            (store / "images").mkdir()
+            for image in env["IMAGES"]:
+                (store / "images" / (image.name + ".img")).touch()
+
+        state.mkdir()
+        config.write_text("preserve")
+        rejection("existing", api["prepare"])
+        assert config.read_text() == "preserve" and not ready.exists()
+        config.unlink()
+        command.side_effect = initialize
+        api["prepare"]()
+        api["prepare"]()
+        assert ready.read_text() == "seven-android-1" and command.call_count == 1
+print("Android preparation, fixed paths, multi-window settings and idempotence checks passed.")

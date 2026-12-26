@@ -31,11 +31,10 @@ check_file() {
 printf 'Seven Doctor\n'
 printf '============\n'
 
-if [ "$(uname -s 2>/dev/null)" = "Seven" ]; then
-	ok "Seven Kernel identity"
-else
-	warning "Kernel identity is not Seven"
-fi
+case "$(uname -s 2>/dev/null):$(uname -r 2>/dev/null)" in
+    Linux:*-seven*) ok "Seven Kernel identity" ;;
+    *) warning "Expected a Linux-compatible Seven kernel" ;;
+esac
 
 check_file /etc/os-release "Seven userspace identity"
 check_file /usr/bin/seven-desktop "Seven Desktop"

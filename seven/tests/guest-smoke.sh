@@ -15,7 +15,8 @@ failure() {
 trap failure EXIT
 echo "SEVEN_INIT_STARTED $mode"
 [ -d /sys/firmware/efi ]
-[ "$(uname -s)" = Seven ]
+[ "$(uname -s)" = Linux ]
+case "$(uname -r)" in *-seven*) ;; *) exit 1 ;; esac
 [ "$(cat /proc/1/comm)" = systemd ]
 if [ "$mode" = live ]; then
     grep -qw 'seven.live=1' /proc/cmdline
@@ -32,6 +33,11 @@ else
     [ -n "$uuid" ]
     grep -qiw "root=PARTUUID=$uuid" /proc/cmdline
 fi
+
+# Android's low-memory daemon must be able to observe pressure during boot.
+grep -q '^some ' /proc/pressure/memory
+grep -qw memory /sys/fs/cgroup/cgroup.controllers
+[ -c /dev/dma_heap/system ]
 
 # Exercise the Android kernel interface without touching Waydroid's devices.
 unshare --mount --ipc --net --pid --fork --mount-proc python3 -I - <<'PY'

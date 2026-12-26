@@ -238,7 +238,7 @@ fi
 
 # Local Buildroot packages use stamp files. Refresh these after source edits.
 for pkg in seven-win seven-system-tools seven-core-apps seven-desktop seven-browser seven-android; do
-    if [[ -d "$BUILDROOT_OUT/build/$pkg-0.1.0" ]]; then br "$pkg-dirclean"; fi
+    if compgen -G "$BUILDROOT_OUT/build/$pkg-[0-9]*" >/dev/null; then br "$pkg-dirclean"; fi
 done
 br
 for executable in wine wineserver seven-winexec seven-wininstall seven-desktop seven-session \

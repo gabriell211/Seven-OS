@@ -66,33 +66,6 @@ bool paused(int milliseconds)
     return true;
 }
 
-QString startSession()
-{
-    const auto status = waydroid({"status"});
-    if (!status.ok) return "Não foi possível consultar o serviço do Android.";
-    if (!status.output.contains("Session:\tRUNNING")) {
-        QProcess session;
-        session.setProgram(runtime);
-        session.setArguments({"session", "start"});
-        session.setStandardInputFile(QProcess::nullDevice());
-        session.setStandardOutputFile(QProcess::nullDevice());
-        session.setStandardErrorFile(QProcess::nullDevice());
-        session.setChildProcessModifier([] { ::umask(0022); });
-        if (!session.startDetached()) return "Não foi possível iniciar a sessão Android.";
-    }
-    QElapsedTimer timer;
-    timer.start();
-    do {
-        const auto boot = waydroid({"prop", "get", "sys.boot_completed"}, 8000);
-        if (boot.ok && boot.output == "1") {
-            const auto multi = waydroid({"prop", "get", "persist.waydroid.multi_windows"});
-            if (multi.ok && multi.output == "true") return {};
-            return "O Android não ativou as janelas do Seven OS. Reinicie a sessão.";
-        }
-    } while (timer.elapsed() < 180000 && paused(1000));
-    return "O Android não iniciou a tempo. Verifique a memória disponível e o serviço waydroid-container.";
-}
-
 // PackageInstaller commits asynchronously. A new code path and the expected
 // version distinguish a successful replacement from the old installed app.
 Command version(const QString &id)
@@ -152,6 +125,42 @@ QString Device::prepare(const Progress &report)
     return "Falha ao preparar o Android. Consulte o serviço seven-android-prepare.";
 }
 
+QString Device::start(const Progress &report)
+{
+    if (!ready()) return "Prepare o Android antes de abrir aplicativos.";
+    const auto status = waydroid({"status"});
+    if (!status.ok) return "Não foi possível consultar o serviço do Android.";
+    if (!status.output.contains("Session:\tRUNNING")) {
+        QProcess session;
+        session.setProgram(runtime);
+        session.setArguments({"session", "start"});
+        session.setStandardInputFile(QProcess::nullDevice());
+        session.setStandardOutputFile(QProcess::nullDevice());
+        session.setStandardErrorFile(QProcess::nullDevice());
+        session.setChildProcessModifier([] { ::umask(0022); });
+        if (!session.startDetached()) return "Não foi possível iniciar a sessão Android.";
+    }
+    QElapsedTimer timer;
+    timer.start();
+    qint64 checked = 0;
+    do {
+        if (timer.elapsed() - checked > 20000) {
+            checked = timer.elapsed();
+            const auto state = waydroid({"status"});
+            if (state.ok && (state.output.contains("Session:\tSTOPPED") || state.output.contains("Container:\tSTOPPED")))
+                return "O Android foi interrompido. Verifique o serviço waydroid-container e tente novamente.";
+            report("Aguardando os serviços do Android…", -1);
+        }
+        const auto boot = waydroid({"prop", "get", "sys.boot_completed"}, 8000);
+        if (boot.ok && boot.output == "1") {
+            const auto multi = waydroid({"prop", "get", "persist.waydroid.multi_windows"});
+            if (multi.ok && multi.output == "true") return {};
+            return "O Android não ativou as janelas do Seven OS. Reinicie a sessão.";
+        }
+    } while (timer.elapsed() < 900000 && paused(1000));
+    return "O Android não iniciou a tempo. Verifique a memória disponível e o serviço waydroid-container.";
+}
+
 Device::Result Device::open(const App &app, const Progress &report)
 {
     Result out;
@@ -160,7 +169,6 @@ Device::Result Device::open(const App &app, const Progress &report)
             || !app.path.endsWith("/package.apk") || !QFileInfo(app.path).isFile())))
         return fail("Aplicativo inválido.");
     if (!ready()) return fail("Prepare o Android antes de abrir aplicativos.");
-    if (const auto error = startSession(); !error.isEmpty()) return fail(error);
     const auto before = version(app.id);
     if (!before.ok) return fail("Não foi possível verificar os aplicativos instalados.");
     if (app.path.isEmpty()) {

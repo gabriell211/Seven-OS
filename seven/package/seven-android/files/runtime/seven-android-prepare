@@ -208,15 +208,19 @@ def prepare():
     ready.unlink(missing_ok=True)
     provision()
     progress(96)
+    # Keep Android debugging off the network, including on the private bridge.
     atomic(config, "[waydroid]\nmount_overlays = False\nauto_adb = False\n"
-                   "[properties]\npersist.waydroid.multi_windows = true\n")
+                   "[properties]\npersist.waydroid.multi_windows = true\n"
+                   "service.adb.listen_addrs = localfilesystem:/data/misc/adb/seven-adbd\n")
     subprocess.run(["/usr/bin/waydroid", "init", "-f"], check=True, timeout=120)
     cfg = configparser.ConfigParser()
     cfg.read(config)
+    props = (STATE / "waydroid_base.prop").read_text().splitlines()
     if (cfg.get("waydroid", "images_path", fallback="") != str(STORE / "images")
             or not (STATE / "rootfs").is_dir()
             or not (STATE / "lxc/waydroid/config").stat().st_size
-            or "persist.waydroid.multi_windows=true" not in (STATE / "waydroid_base.prop").read_text().splitlines()):
+            or "persist.waydroid.multi_windows=true" not in props
+            or "service.adb.listen_addrs=localfilesystem:/data/misc/adb/seven-adbd" not in props):
         raise Failure("init")
     atomic(ready, GENERATION)
     progress(100)

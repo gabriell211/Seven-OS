@@ -12,12 +12,17 @@ Upstream: Not applicable [Seven OS integration]
 
 --- a/tools/actions/container_manager.py
 +++ b/tools/actions/container_manager.py
-@@ -32,6 +32,12 @@
+@@ -32,6 +32,17 @@
          pid = dbus_info.GetConnectionUnixProcessID(sender)
          if str(uid) != "0" and str(pid) != session["pid"]:
              raise RuntimeError("Invalid session pid")
 +        # The desktop is the only client permitted to supply mount paths.
-+        if (session["xdg_runtime_dir"] != "/run/seven" or
++        if (session["user_name"] != "seven" or session["user_id"] != "1000" or
++                session["group_id"] != "1000" or
++                session["background_start"] not in ("true", "false") or
++                not session["lcd_density"].isascii() or not session["lcd_density"].isdigit() or
++                len(session["lcd_density"]) > 4 or
++                session["xdg_runtime_dir"] != "/run/seven" or
 +                session["wayland_display"] != "wayland-0" or
 +                session["pulse_runtime_path"] != "/run/seven/pulse" or
 +                session["waydroid_data"] != "/home/seven/.local/share/waydroid/data"):
@@ -25,7 +30,7 @@ Upstream: Not applicable [Seven OS integration]
          do_start(self.args, session)
 
      @helpers.logging.log_exceptions
-@@ -105,6 +111,13 @@
+@@ -105,6 +116,13 @@
          chmod(path, mode)
 
  def start(args):
@@ -39,7 +44,7 @@ Upstream: Not applicable [Seven OS integration]
      mainloop = GLib.MainLoop()
 
      def sigint_handler(data):
-@@ -115,7 +128,6 @@
+@@ -115,7 +133,6 @@
      GLib.unix_signal_add(GLib.PRIORITY_HIGH, signal.SIGINT, sigint_handler, None)
      GLib.unix_signal_add(GLib.PRIORITY_HIGH, signal.SIGTERM, sigint_handler, None)
 
@@ -47,7 +52,7 @@ Upstream: Not applicable [Seven OS integration]
      _container_manager = DbusContainerManager(mainloop, dbus.SystemBus(), '/ContainerManager', args)
 
      try:
-@@ -126,10 +138,6 @@
+@@ -126,10 +143,6 @@
 
      mainloop.run()
 
@@ -58,7 +63,7 @@ Upstream: Not applicable [Seven OS integration]
  prepared_drivers = False
  def prepare_drivers_once(args):
      global prepared_drivers
-@@ -198,9 +206,6 @@
+@@ -198,9 +211,6 @@
          command = ["systemctl", "stop", "nfcd"]
          tools.helpers.run.user(args, command, check=False)
 
@@ -96,6 +101,25 @@ Upstream: Not applicable [Seven OS integration]
      wayland_container_socket = os.path.realpath(os.path.join(tools.config.defaults["container_xdg_runtime_dir"], tools.config.defaults["container_wayland_display"]))
      if not make_entry(wayland_host_socket, wayland_container_socket[1:]):
          raise OSError("Failed to bind Wayland socket")
+--- a/tools/helpers/drivers.py
++++ b/tools/helpers/drivers.py
+@@ -2,6 +2,7 @@
+ # SPDX-License-Identifier: GPL-3.0-or-later
+
+ import logging
++from shutil import which
+ import os
+ import glob
+ import fcntl
+@@ -109,7 +110,7 @@
+     return 0
+
+ def probeAshmemDriver(args):
+-    if not os.path.exists("/dev/ashmem"):
++    if not os.path.exists("/dev/ashmem") and which("modprobe"):
+         command = ["modprobe", "-q", "ashmem_linux"]
+         tools.helpers.run.user(args, command, check=False)
+
 --- a/tools/services/user_manager.py
 +++ b/tools/services/user_manager.py
 @@ -15,7 +15,7 @@

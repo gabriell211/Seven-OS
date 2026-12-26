@@ -21,7 +21,7 @@ Upstream: Not applicable [Seven OS integration]
  import os
  import glob
  import signal
-@@ -22,6 +25,28 @@
+@@ -22,6 +25,35 @@
          self.looper = looper
          dbus.service.Object.__init__(self, bus, object_path)
 
@@ -30,14 +30,21 @@ Upstream: Not applicable [Seven OS integration]
 +        if len(package) > 255 or not re.fullmatch(
 +                r"[A-Za-z][A-Za-z0-9_]*(?:\.[A-Za-z][A-Za-z0-9_]*)+", package):
 +            raise ValueError("Invalid Android package name")
-+        if not hasattr(self.args, "session") or helpers.lxc.status(self.args) != "RUNNING":
++        state = helpers.lxc.status(self.args) if hasattr(self.args, "session") else None
++        if state == "FROZEN":
++            unfreeze(self.args)
++        elif state != "RUNNING":
 +            raise RuntimeError("Android session is not running")
 +        command = ["/usr/bin/lxc-attach", "-P", tools.config.defaults["lxc"],
 +                   "-n", "waydroid", "--clear-env", "--uid=2000", "--gid=2000",
 +                   "--", "/system/bin/cmd", "package", "list", "packages",
 +                   "-f", "--show-versioncode", "--user", "0", package]
-+        result = subprocess.run(command, check=True, text=True, timeout=5,
-+                                stdin=subprocess.DEVNULL, stdout=subprocess.PIPE)
++        try:
++            result = subprocess.run(command, check=True, text=True, timeout=8,
++                                    stdin=subprocess.DEVNULL, stdout=subprocess.PIPE)
++        finally:
++            if state == "FROZEN":
++                freeze(self.args)
 +        for line in result.stdout.splitlines():
 +            match = re.fullmatch(r"package:(/.+)=([^= ]+) versionCode:([0-9]+)", line)
 +            if not match:

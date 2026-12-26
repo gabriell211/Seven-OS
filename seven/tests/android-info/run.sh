@@ -18,7 +18,7 @@ mkdir -p "$tmp/state/rootfs" "$tmp/images" "$tmp/Folder with spaces"
 touch "$tmp/state/waydroid.cfg" "$tmp/images/system.img" "$tmp/images/vendor.img" "$tmp/Folder with spaces/package.apk"
 echo seven-android-1 > "$tmp/state/.seven-ready"
 sed -e "s|/usr/bin/waydroid|$tmp/waydroid-test|g" -e "s|/var/lib/waydroid|$tmp/state|g" \
-    -e "s|/usr/share/waydroid-extra/images|$tmp/images|g" -e 's/90000/130/g;s/paused(750)/paused(15)/g' \
+    -e "s|/usr/share/waydroid-extra/images|$tmp/images|g" -e 's/90000 /130 /g;s/paused(750)/paused(15)/g' \
     "$src/Device.cpp" > "$tmp/Device.cpp"
 "${CXX:-c++}" -std=c++20 -Wall -Wextra -Werror -fPIC -I"$src" \
     "$tests/device.cpp" "$tmp/Device.cpp" "${qt_flags[@]}" -o "$tmp/device"

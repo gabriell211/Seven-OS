@@ -19,6 +19,8 @@ int main(int argc, char **argv)
         return Device::open({id, known ? QString() : apk, "12", {}}, silent);
     };
     CHECK(Device::ready());
+    qputenv("DEVICE_TEST", "start");
+    CHECK(Device::start(silent).isEmpty());
     CHECK(!Device::open({"org.example.bad name", apk, {}, {}}, silent).error.isEmpty());
     CHECK(!Device::open({id, "/tmp/bad.apk", {}, {}}, silent).error.isEmpty());
     const auto fresh = run("fresh");

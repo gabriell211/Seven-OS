@@ -23,5 +23,6 @@ struct Result {
 bool ready();
 bool validId(const QString &id);
 QString prepare(const Progress &report);
+QString start(const Progress &report);
 Result open(const App &app, const Progress &report);
 }
