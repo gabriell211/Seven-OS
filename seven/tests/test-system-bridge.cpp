@@ -67,6 +67,32 @@ int main(int argc, char **argv)
                                              "seven-store", "seven-monitor", "seven-settings"}));
     CHECK(bridge.rememberApps() && bridge.recentApps().isEmpty() && !bridge.desktopUser().isEmpty());
 
+    const auto defaults = bridge.pinnedApps();
+    const QString androidKey = "android:org.example.App_2";
+    QSettings apps(QDir(QStandardPaths::writableLocation(QStandardPaths::GenericConfigLocation))
+                       .filePath("seven/android-apps.ini"), QSettings::IniFormat);
+    apps.setValue("apps/org.example.App_2", "Câmera");
+    apps.setValue("apps/org.example.invalid;command", "Inválido");
+    apps.setValue("apps/org.7invalid", "Inválido");
+    apps.setValue("apps/noPackage", "Inválido");
+    apps.setValue("apps/org.example.empty", "   ");
+    apps.setValue("other/org.example.other", "Outro grupo");
+    apps.sync();
+    const auto catalog = bridge.androidApps();
+    CHECK(catalog.size() == 1 && catalog.value(androidKey).toString() == "Câmera");
+    CHECK(!bridge.launch("android:org.example.invalid;command"));
+    CHECK(!bridge.launch("android:org.example.unknown"));
+    CHECK(bridge.launch(androidKey));
+    CHECK(waitUntil([] {
+        QFile file(QDir::home().filePath("android-package"));
+        return file.open(QIODevice::ReadOnly) && file.readAll() == "org.example.App_2\n";
+    }));
+    bridge.setPinnedApps(defaults + QStringList{androidKey});
+    CHECK(bridge.pinnedApps() == defaults && bridge.recentApps().isEmpty());
+    apps.remove("apps/org.example.App_2");
+    apps.sync();
+    CHECK(bridge.androidApps().isEmpty() && !bridge.launch(androidKey));
+
     int notifications = 0;
     QObject::connect(&bridge, &SystemBridge::wallpaperChanged, [&] { ++notifications; });
     CHECK(QProcess::execute(app.applicationFilePath(), {"write"}) == 0);

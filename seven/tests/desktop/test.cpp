@@ -6,12 +6,17 @@
 #include <QQmlContext>
 #include <QQuickItem>
 #include <QQuickWindow>
+#include <QSettings>
+#include <QTemporaryDir>
 #include <QtTest/QTest>
 
 #define CHECK(condition) do { if (!(condition)) qFatal("Desktop test failed at line %d: %s", __LINE__, #condition); } while (false)
 
 int main(int argc, char **argv)
 {
+    QTemporaryDir config;
+    CHECK(config.isValid());
+    qputenv("XDG_CONFIG_HOME", config.path().toUtf8());
     QGuiApplication app(argc, argv);
     SystemBridge system;
     QQmlApplicationEngine engine;
@@ -36,7 +41,8 @@ int main(int argc, char **argv)
     auto *start = window->findChild<QQuickItem *>("startMenu");
     auto *theme = window->findChild<QQuickItem *>("startTheme");
     auto *search = window->findChild<QQuickItem *>("startSearch");
-    CHECK(desk && bar && start && theme && search);
+    auto *apps = window->findChild<QQuickItem *>("startApps");
+    CHECK(desk && bar && start && theme && search && apps);
     for (const auto &asset : {"wallpapers/laguna.jpg", "wallpapers/horizonte.jpg",
                               "wallpapers/aurora.svg", "icons/seven.svg", "icons/seven-settings.svg"}) {
         CHECK(!QImage(QString(":/seven/") + asset).isNull());
@@ -60,5 +66,27 @@ int main(int argc, char **argv)
         CHECK(QTest::qWaitFor([&] { return !start->isVisible(); }));
         CHECK(!window->grabWindow().isNull());
     }
-    qInfo("Seven desktop menu, keyboard, theme, artwork and window sizes passed.");
+    QSettings catalog(config.filePath("seven/android-apps.ini"), QSettings::IniFormat);
+    for (int i = 0; i < 45; ++i)
+        catalog.setValue(QString("apps/org.example.app%1").arg(i), QString("Câmera %1").arg(i));
+    catalog.sync();
+    window->resize(800, 600);
+    for (const int count : {45, 0}) {
+        QTest::keyClick(window, Qt::Key_Escape, Qt::ControlModifier);
+        CHECK(QTest::qWaitFor([&] { return search->hasActiveFocus() && start->opacity() == 1; }));
+        CHECK(start->setProperty("all", true));
+        CHECK(QTest::qWaitFor([&] { return apps->property("count").toInt() == 7 + count; }));
+        search->setProperty("text", "camera");
+        CHECK(QTest::qWaitFor([&] { return apps->property("count").toInt() == count; }));
+        if (count) {
+            for (int i = 0; i < 12; ++i) QTest::keyClick(window, Qt::Key_Down);
+            CHECK(QTest::qWaitFor([&] { return apps->property("contentY").toDouble() > 0; }));
+            CHECK(apps->clip() && apps->height() >= 4 * apps->property("cellHeight").toDouble());
+        }
+        QTest::keyClick(window, Qt::Key_Escape);
+        CHECK(QTest::qWaitFor([&] { return !start->isVisible(); }));
+        catalog.clear();
+        catalog.sync();
+    }
+    qInfo("Seven desktop menu, Android catalog, keyboard, theme, artwork and window sizes passed.");
 }

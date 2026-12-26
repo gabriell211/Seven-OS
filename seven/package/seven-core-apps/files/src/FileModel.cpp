@@ -171,13 +171,31 @@ bool FileModel::activate(int row)
         return false;
     }
 
-    const QFileInfo entry = m_entries.at(row);
+    // Refresh filesystem metadata in case a link changed after the directory was listed.
+    const QFileInfo entry(m_entries.at(row).absoluteFilePath());
     if (entry.isDir()) {
         return navigate(entry.absoluteFilePath());
     }
 
     QString program;
     const QString extension = entry.suffix().toLower();
+
+    // An APK is data, including when a link hides its suffix or it has the execute bit.
+    const QString resolved = entry.canonicalFilePath();
+    const QFileInfo target(resolved);
+    const QString targetExtension = target.suffix().toLower();
+    if (extension.trimmed() == "apk" || targetExtension.trimmed() == "apk") {
+        if (extension != "apk" || targetExtension != "apk" || resolved.isEmpty()
+            || !target.isFile() || !target.isReadable()) {
+            emit error(tr("Escolha um arquivo APK local e legível."));
+            return false;
+        }
+        if (!SystemBridge::startClient(QStringLiteral("/usr/bin/seven-android"), {resolved})) {
+            emit error(tr("Não foi possível iniciar o instalador Android."));
+            return false;
+        }
+        return true;
+    }
 
     // A web shortcut is data even when it carries an executable permission bit.
     if (extension == QStringLiteral("url")) {

@@ -1,0 +1,152 @@
+#include "Device.hpp"
+
+#include <QElapsedTimer>
+#include <QProcess>
+#include <QRegularExpression>
+#include <QThread>
+
+bool Device::validId(const QString &id)
+{
+    static const QRegularExpression pattern(R"(\A[A-Za-z][A-Za-z0-9_]*(?:\.[A-Za-z][A-Za-z0-9_]*)+\z)");
+    return id.size() <= 255 && pattern.match(id).hasMatch();
+}
+
+QString Device::serial() const
+{
+    return QStringLiteral("127.0.0.1:") + QString::number(transport);
+}
+
+QStringList Device::arguments(const QString &socket, bool audio) const
+{
+    // All drives live in the user's private working directory. Never pass
+    // arbitrary paths or user-supplied QEMU options to the device parser.
+    QString path = socket;
+    path.replace(",", ",,");
+    QStringList args{
+        "-nodefaults", "-no-user-config", "-no-reboot", "-machine", "q35,vmport=off",
+        "-accel", accelerated ? "kvm" : "tcg", "-cpu", accelerated ? "host" : "max",
+        "-smp", "2", "-m", "3072", "-display", "none",
+        "-vnc", "unix:" + path + ",connections=1",
+        "-sandbox", "on,obsolete=deny,elevateprivileges=deny,spawn=deny,resourcecontrol=deny",
+        "-device", "virtio-vga,xres=720,yres=1280", "-device", "virtio-keyboard-pci",
+        "-device", "virtio-tablet-pci", "-device", "virtio-rng-pci",
+        "-drive", "file=system.iso,format=raw,media=disk,readonly=on,if=virtio",
+        "-drive", "file=data.img,format=raw,if=virtio",
+        "-netdev", "user,id=net0,hostfwd=tcp:" + serial() + "-:5555",
+        "-device", "virtio-net-pci,netdev=net0,romfile=",
+        "-kernel", "kernel", "-initrd", "initrd.img", "-append",
+        "root=/dev/ram0 quiet SRC=/ DATA=/dev/vdb HWACCEL=0 DPI=320"
+    };
+    if (audio)
+        args << "-audiodev" << "pipewire,id=sound" << "-device" << "intel-hda"
+             << "-device" << "hda-output,audiodev=sound";
+    return args;
+}
+
+QStringList Device::adbArguments(const QStringList &args) const
+{
+    return QStringList{"-P", QString::number(server), "-s", serial()} + args;
+}
+
+namespace {
+struct Result {
+    bool ok = false;
+    QString text;
+};
+
+Result run(const QStringList &args, int timeout)
+{
+    QProcess command;
+    command.setProcessChannelMode(QProcess::MergedChannels);
+    command.start("/usr/bin/adb", args);
+    if (!command.waitForStarted(3000)) return {};
+    QElapsedTimer elapsed;
+    elapsed.start();
+    while (!command.waitForFinished(200) && command.state() != QProcess::NotRunning) {
+        if (QThread::currentThread()->isInterruptionRequested() || elapsed.elapsed() > timeout
+            || command.bytesAvailable() > 1024 * 1024) {
+            command.kill();
+            command.waitForFinished(2000);
+            return {};
+        }
+    }
+    return {command.exitStatus() == QProcess::NormalExit && command.exitCode() == 0,
+            QString::fromUtf8(command.readAll()).remove('\r').trimmed()};
+}
+
+QString installError(const QString &message)
+{
+    if (message.contains("NO_MATCHING_ABIS") || message.contains("CPU_ABI_INCOMPATIBLE"))
+        return "Este APK exige outra arquitetura. Procure a versão x86_64 ou universal do aplicativo.";
+    if (message.contains("UPDATE_INCOMPATIBLE") || message.contains("INCONSISTENT_CERTIFICATES"))
+        return "A assinatura não corresponde à instalação atual. Os dados foram preservados.";
+    if (message.contains("OLDER_SDK"))
+        return "Este aplicativo exige uma versão mais recente do Android.";
+    if (message.contains("VERSION_DOWNGRADE"))
+        return "O Android já tem uma versão mais nova. Abra essa versão no celular virtual.";
+    if (message.contains("INSUFFICIENT_STORAGE"))
+        return "O armazenamento do Android está cheio. Libere espaço no celular virtual.";
+    if (message.contains("MISSING_SPLIT"))
+        return "Este pacote está incompleto. Use o APK universal do aplicativo.";
+    const auto code = QRegularExpression("INSTALL_[A-Z_]{3,80}").match(message).captured();
+    return code.isEmpty() ? QStringLiteral("O Android não confirmou a instalação. Confira o arquivo e tente novamente.")
+                          : QStringLiteral("O Android recusou o APK (%1).").arg(code);
+}
+} // namespace
+
+QString Device::install(const QString &package, const QString &apk, bool known,
+                        const std::function<void(QString)> &status) const
+{
+    // Only package identifiers reach the guest shell. The APK is copied by
+    // adb from a fixed basename and never interpreted as a command.
+    const bool bootOnly = package.isEmpty() && apk.isEmpty();
+    const bool launchOnly = known && apk.isEmpty() && validId(package);
+    if (!transport || !server || (!bootOnly && !launchOnly
+        && (!validId(package) || !apk.endsWith("/package.apk"))))
+        return "Identificador de aplicativo ou sessão inválido.";
+
+    auto shell = [this](const QStringList &args, int timeout = 5000) {
+        return run(adbArguments(QStringList{"shell"} + args), timeout);
+    };
+    QElapsedTimer elapsed;
+    elapsed.start();
+    bool booted = false;
+    while (elapsed.elapsed() < (accelerated ? 240000 : 1800000)) {
+        if (QThread::currentThread()->isInterruptionRequested()) return "Instalação cancelada.";
+        auto state = run(adbArguments({"get-state"}), 3000);
+        if (!state.ok || state.text != "device") {
+            run({"-P", QString::number(server), "connect", serial()}, 5000);
+            if (state.text.contains("unauthorized", Qt::CaseInsensitive))
+                status("Autorize a depuração no Android virtual para continuar.");
+        }
+        const auto ready = shell({"getprop", "sys.boot_completed"});
+        if (ready.ok && ready.text == "1") { booted = true; break; }
+        if (ready.text.contains("unauthorized", Qt::CaseInsensitive))
+            status("Autorize a depuração no Android virtual para continuar.");
+        for (int i = 0; i < 15 && !QThread::currentThread()->isInterruptionRequested(); ++i)
+            QThread::msleep(100);
+    }
+    if (!booted)
+        return "O Android não confirmou a inicialização. Conclua a primeira configuração, confira a depuração no celular virtual e tente novamente.";
+
+    if (bootOnly) return {};
+
+    auto installed = [&] {
+        const auto path = shell({"pm", "path", package}, accelerated ? 8000 : 60000);
+        return path.ok && path.text.startsWith("package:") && path.text.contains(".apk");
+    };
+    if (!known || !installed()) {
+        if (launchOnly)
+            return "O aplicativo não foi encontrado neste Android. Abra o APK novamente para reinstalá-lo.";
+        status("Instalando o aplicativo no Android…");
+        const auto result = run(adbArguments({"install", "-r", apk}), 240000);
+        if (!result.ok || !result.text.split('\n').contains("Success") || !installed())
+            return installError(result.text);
+    }
+    status("Abrindo o aplicativo…");
+    const auto start = shell({"am", "start", "-W", "-a", "android.intent.action.MAIN",
+                              "-c", "android.intent.category.LAUNCHER", "-p", package}, 90000);
+    if (!start.ok || !start.text.contains("Status: ok") || start.text.contains("Error:"))
+        return "O aplicativo está instalado, mas o Android não confirmou a abertura. Alguns pacotes não têm tela inicial.";
+    return {};
+}

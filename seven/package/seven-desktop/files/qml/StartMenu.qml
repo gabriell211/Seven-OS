@@ -11,10 +11,15 @@ GlassPanel {
     readonly property string query: normalized(search.text)
     readonly property bool webSearch: !!query && !/^[a-z][\w+.-]*:/i.test(query) && !/^[^\s/]+\.[^\s]+$/.test(query)
     readonly property bool browsing: all || !!query
+    property var androidApps: ({})
+    readonly property var androidKeys: Object.keys(androidApps).sort((a, b) =>
+        androidApps[a].localeCompare(androidApps[b]))
     readonly property var results: Object.keys(host.catalog).filter(key =>
-        normalized(key + " " + host.catalog[key].join(" ")).includes(query))
+        normalized(key + " " + host.catalog[key].join(" ")).includes(query)).concat(
+            androidKeys.filter(key => normalized(key + " " + androidApps[key]).includes(query)))
     readonly property var shown: browsing ? results : SevenSystem.pinnedApps
-    readonly property int columns: browsing ? 2 : 6
+    readonly property int columns: browsing ? 2 : Math.max(6, shown.length)
+    readonly property int rows: Math.max(3, Math.min(4, Math.ceil(shown.length / columns)))
     width: Math.min(host.width - 2 * host.gap, 672)
     height: Math.min(host.floorY - 6, small ? 402 : 458)
     enabled: host.panel === "start"
@@ -23,14 +28,16 @@ GlassPanel {
         return text.trim().toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "")
     }
     function begin() {
+        androidApps = SevenSystem.androidApps()
         all = SevenSystem.pinnedApps.length === 0
         search.clear()
         selection = -1
         Qt.callLater(() => { if (start.enabled) search.forceActiveFocus() })
     }
     function move(step) {
-        if (shown.length)
-            selection = selection < 0 ? 0 : (selection + shown.length + step) % shown.length
+        if (!shown.length) return
+        selection = selection < 0 ? 0 : (selection + shown.length + step) % shown.length
+        apps.positionViewAtIndex(selection, GridView.Contain)
     }
     function submit() {
         if (shown.length) {
@@ -112,64 +119,89 @@ GlassPanel {
             search.forceActiveFocus()
         }
     }
-    Grid {
+    GridView {
         id: apps
+        objectName: "startApps"
         x: start.inset - 5
         y: switcher.y + switcher.height + 9
         width: parent.width - x * 2
-        columns: start.columns
-        Repeater {
-            model: start.shown
-            delegate: AbstractButton {
-                id: tile
-                required property string modelData
-                required property int index
-                readonly property bool pinned: SevenSystem.pinnedApps.includes(modelData)
-                width: Math.floor(apps.width / start.columns)
-                height: start.browsing ? Math.floor((footer.y - apps.y - 13) / 3) : start.small ? 82 : 93
-                hoverEnabled: true
-                text: start.host.label(modelData)
-                onClicked: start.host.launch(modelData)
-                onPressAndHold: start.host.togglePin(modelData)
-                TapHandler { acceptedButtons: Qt.RightButton; onTapped: start.host.togglePin(tile.modelData) }
-                background: Rectangle {
-                    radius: 15
-                    color: tile.hovered || tile.visualFocus || start.selection === tile.index
-                            ? Qt.alpha(start.host.ink, 0.09) : "transparent"
-                    border.color: tile.visualFocus || start.selection === tile.index ? start.host.accent : "transparent"
+        height: start.browsing ? footer.y - y - 13 : start.small ? 82 : 93
+        readonly property bool scrollable: start.browsing && count > start.rows * start.columns
+        cellWidth: Math.floor((width - (scrollable ? 10 : 0)) / start.columns)
+        cellHeight: start.browsing ? Math.floor(height / start.rows) : height
+        clip: true
+        boundsBehavior: Flickable.StopAtBounds
+        interactive: scrollable
+        model: start.shown
+        onModelChanged: positionViewAtBeginning()
+        ScrollBar.vertical: ScrollBar {
+            policy: apps.scrollable ? ScrollBar.AlwaysOn : ScrollBar.AlwaysOff
+        }
+        delegate: AbstractButton {
+            id: tile
+            required property string modelData
+            required property int index
+            readonly property bool android: modelData.startsWith("android:")
+            readonly property bool pinned: !android && SevenSystem.pinnedApps.includes(modelData)
+            width: apps.cellWidth
+            height: apps.cellHeight
+            hoverEnabled: true
+            text: android ? start.androidApps[modelData] || "" : start.host.label(modelData)
+            Accessible.name: android ? text + ", Android" : text
+            onClicked: start.host.launch(modelData)
+            onPressAndHold: if (!android) start.host.togglePin(modelData)
+            TapHandler {
+                enabled: !tile.android
+                acceptedButtons: Qt.RightButton
+                onTapped: start.host.togglePin(tile.modelData)
+            }
+            background: Rectangle {
+                radius: 15
+                color: tile.hovered || tile.visualFocus || start.selection === tile.index
+                        ? Qt.alpha(start.host.ink, 0.09) : "transparent"
+                border.color: tile.visualFocus || start.selection === tile.index ? start.host.accent : "transparent"
+            }
+            contentItem: Item {
+                Image {
+                    id: art
+                    x: start.browsing ? 15 : (parent.width - width) / 2
+                    y: start.browsing ? (parent.height - height) / 2 : 7
+                    width: start.browsing ? Math.min(42, tile.height - 6) : start.small ? 44 : 50
+                    height: width
+                    source: start.host.icon(tile.android ? "seven-android" : tile.modelData)
+                    sourceSize: Qt.size(124,124)
+                    scale: tile.down ? 0.92 : tile.hovered ? 1.06 : 1
+                    Behavior on scale { NumberAnimation { duration: 100 } }
                 }
-                contentItem: Item {
-                    Image {
-                        id: art
-                        x: start.browsing ? 15 : (parent.width - width) / 2
-                        y: start.browsing ? (parent.height - height) / 2 : 7
-                        width: start.browsing ? 42 : start.small ? 44 : 50
-                        height: width
-                        source: start.host.icon(tile.modelData)
-                        sourceSize: Qt.size(124,124)
-                        scale: tile.down ? 0.92 : tile.hovered ? 1.06 : 1
-                        Behavior on scale { NumberAnimation { duration: 100 } }
-                    }
+                Column {
+                    x: start.browsing ? 70 : 1
+                    y: start.browsing ? (parent.height - height) / 2 : art.y + art.height + 5
+                    width: parent.width - x - (tile.android ? 12 : start.browsing ? 56 : 1)
                     Text {
-                        width: parent.width - (start.browsing ? 126 : 2)
-                        x: start.browsing ? 70 : 1
-                        y: start.browsing ? (parent.height - height) / 2 : art.y + art.height + 5
+                        width: parent.width
                         text: tile.text
+                        textFormat: Text.PlainText
                         color: start.host.ink
-                        font.pixelSize: start.browsing ? 15 : 13
+                        font.pixelSize: start.browsing ? 15 : start.columns > 6 ? 12 : 13
                         font.weight: Font.Medium
                         horizontalAlignment: start.browsing ? Text.AlignLeft : Text.AlignHCenter
                         elide: Text.ElideRight
                     }
-                    SidebarButton {
-                        visible: start.browsing
-                        anchors.right: parent.right; anchors.rightMargin: 12
-                        anchors.verticalCenter: parent.verticalCenter
-                        hint: tile.pinned ? "Desafixar" : "Fixar"
-                        glyph: "pin"
-                        selected: tile.pinned
-                        onClicked: start.host.togglePin(tile.modelData)
+                    Text {
+                        visible: tile.android
+                        text: "Android"
+                        color: start.host.muted
+                        font.pixelSize: 12
                     }
+                }
+                SidebarButton {
+                    visible: start.browsing && !tile.android
+                    anchors.right: parent.right; anchors.rightMargin: 12
+                    anchors.verticalCenter: parent.verticalCenter
+                    hint: tile.pinned ? "Desafixar" : "Fixar"
+                    glyph: "pin"
+                    selected: tile.pinned
+                    onClicked: start.host.togglePin(tile.modelData)
                 }
             }
         }

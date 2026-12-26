@@ -1,0 +1,22 @@
+cmake_minimum_required(VERSION 3.21)
+project(SevenAndroid VERSION 0.1.0 LANGUAGES CXX)
+set(CMAKE_CXX_STANDARD 20)
+set(CMAKE_CXX_STANDARD_REQUIRED ON)
+set(CMAKE_AUTOMOC ON)
+find_package(Qt6 REQUIRED COMPONENTS Core DBus Gui Network Quick Qml)
+find_package(LibArchive REQUIRED)
+qt_standard_project_setup(REQUIRES 6.5)
+set(SEVEN_ICONS "${CMAKE_CURRENT_SOURCE_DIR}/../../seven-desktop/files/icons" CACHE PATH "Seven artwork")
+get_filename_component(icons "${SEVEN_ICONS}" ABSOLUTE)
+qt_add_executable(seven-android
+    src/main.cpp src/Phone.cpp src/Phone.hpp src/PhoneScreen.cpp src/PhoneScreen.hpp
+    src/AndroidImage.cpp src/AndroidImage.hpp src/ApkInfo.cpp src/ApkInfo.hpp
+    src/Device.cpp src/Device.hpp)
+qt_add_resources(seven-android android_qml PREFIX "/seven" BASE "qml" FILES qml/Android.qml)
+set(artwork)
+foreach(icon seven-android back home apps power plus minus file download close)
+    list(APPEND artwork "${icons}/${icon}.svg")
+endforeach()
+qt_add_resources(seven-android android_icons PREFIX "/seven/icons" BASE "${icons}" FILES ${artwork})
+target_link_libraries(seven-android PRIVATE Qt6::Core Qt6::DBus Qt6::Gui Qt6::Network Qt6::Quick Qt6::Qml LibArchive::LibArchive)
+install(TARGETS seven-android RUNTIME DESTINATION bin)

@@ -11,6 +11,53 @@ por padrão. Para iniciar uma nova janela, use o menu de contexto na barra
 ou pressione Ctrl+Alt+B.
 As preferências do usuário no arquivo `mimeapps.list` têm prioridade.
 
+## Aplicativos Android
+
+Em **Arquivos**, abra um arquivo `.apk` local com dois cliques ou Enter.
+Confira a origem do aplicativo e confirme a instalação. Depois que o Android
+confirmar a abertura, procure o nome do arquivo sem a extensão em **Iniciar →
+Todos os apps**. O atalho continua funcionando sem o arquivo original.
+Também é possível abrir o mesmo APK de novo. Se o conteúdo mudou, o Seven OS
+pede uma nova confirmação. O Android verifica a assinatura durante a instalação.
+
+O Seven Android faz parte do sistema e inicia uma única máquina virtual por
+usuário, com tela em modo retrato. Use o mouse para tocar e arrastar, o teclado
+para digitar e a barra inferior para voltar, ir à tela inicial, ver os recentes
+e ajustar o volume. Use o botão de energia para encerrar. Forçar o encerramento
+pode corromper os dados do Android.
+
+- No primeiro uso, o Seven baixa 2,34 GB do [Bliss OS 16.9.7 FOSS](https://sourceforge.net/projects/blissos-x86/files/Official/BlissOS16/FOSS/Generic/)
+  ou importa `Bliss-v16.9.7-x86_64-OFFICIAL-foss-20241011.iso` local. Só a
+  imagem com o SHA-256 fixado em `AndroidImage.cpp` é aceita. Ela fica
+  somente para leitura. A imagem não vem dentro da ISO do Seven OS.
+- O disco de dados ext4 cresce até 8 GiB. Em uma sessão Live, selecione
+  **Armazenamento** e escolha uma pasta gravável em disco Linux persistente
+  antes de instalar. O Seven usa a subpasta privada `.seven-android`.
+  Se as preferências da sessão forem temporárias, selecione a mesma pasta
+  na próxima inicialização. Trocar de pasta troca de aparelho, sem migrar
+  os dados. Sem disco, o modo Live precisa de memória adicional e perde
+  aplicativos e dados ao reiniciar.
+- A máquina usa 3 GiB de RAM e dois processadores virtuais. Prefira KVM
+  com virtualização habilitada no firmware. Sem KVM, a primeira inicialização
+  por software pode levar dezenas de minutos. Para testar no modo Live com
+  mais memória, use `SEVEN_QEMU_MEMORY_MIB=12288 bash seven/run-qemu.sh`
+  em um host com memória suficiente.
+- Prefira APKs universais ou x86_64 de fontes confiáveis. Esta edição não
+  traz a Play Store. Pacotes divididos, bibliotecas exclusivas de ARM, recursos
+  físicos do telefone, DRM e serviços do Google podem impedir o funcionamento.
+  O Android tem acesso à rede. A integração usa ADB em portas dinâmicas de
+  loopback e uma tela em socket Unix privado. Outros processos no mesmo
+  computador podem conseguir acessar o ADB. Evite dados sensíveis nesta prévia.
+  A atualização da imagem Android exige rever a versão e os hashes fixados.
+- Para remover um app, use as configurações do Android. Se um atalho perder
+  o destino, abra o APK novamente para reinstalar.
+
+Os testes `bash seven/tests/android-info/run.sh` e
+`bash seven/tests/android-ui/run.sh` exercitam a leitura de manifestos, o
+tratamento de imagens, a interface e os casos de erro sem baixar o Android.
+A validação completa exige abrir um APK assinado, aguardar a tela do app,
+fechar o Android e reabrir o aplicativo pelo Iniciar.
+
 ## Área de trabalho
 
 Pressione **Super** (tecla do Windows) ou **Ctrl+Esc** para abrir o Iniciar.

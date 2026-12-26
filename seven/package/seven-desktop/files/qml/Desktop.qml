@@ -15,6 +15,7 @@ FocusScope {
     readonly property int floorY: bar.y - gap
     readonly property var locale: Qt.locale("pt_BR")
     readonly property var catalog: ({
+        "seven-android": ["Android", "seven android apk celular smartphone aplicativos móveis"],
         "seven-files": ["Arquivos", "pastas documentos pessoal downloads"],
         "seven-settings": ["Configurações", "ajustes personalizar sistema rede som wifi aparência"],
         "seven-store": ["Loja", "aplicativos programas windows wine"],
@@ -48,6 +49,7 @@ FocusScope {
     function label(key) { return catalog[key] ? catalog[key][0] : "Aplicativo" }
     function titleCase(name) { return name.charAt(0).toUpperCase() + name.slice(1) }
     function togglePin(key) {
+        if (!catalog[key]) return
         const pins = SevenSystem.pinnedApps.slice()
         const at = pins.indexOf(key)
         if (at >= 0) pins.splice(at, 1)
@@ -142,6 +144,15 @@ FocusScope {
     }
     Connections {
         target: SevenSystem
+        function onAndroidRequested() {
+            for (let i = 0; i < frames.count; ++i) {
+                const frame = frames.itemAt(i)
+                if (frame && frame.appKey === "seven-android") {
+                    desk.activate(frame)
+                    return
+                }
+            }
+        }
         function onOperationFailed(reason) {
             desk.message = reason
             noticeTimer.restart()

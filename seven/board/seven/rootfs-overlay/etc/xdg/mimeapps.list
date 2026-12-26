@@ -1,7 +1,9 @@
 [Default Applications]
+application/vnd.android.package-archive=seven-android.desktop;
 x-scheme-handler/http=seven-browser.desktop;
 x-scheme-handler/https=seven-browser.desktop;
 
 [Added Associations]
+application/vnd.android.package-archive=seven-android.desktop;
 x-scheme-handler/http=seven-browser.desktop;
 x-scheme-handler/https=seven-browser.desktop;

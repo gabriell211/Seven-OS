@@ -76,6 +76,7 @@ public:
     Q_INVOKABLE void toggleDesktopWifi();
     Q_INVOKABLE void setDesktopVolume(int percent);
     Q_INVOKABLE void toggleMute();
+    Q_INVOKABLE QVariantMap androidApps() const;
     Q_INVOKABLE bool launch(const QString &program);
     Q_INVOKABLE bool isInstalled(const QString &program) const;
     Q_INVOKABLE void refreshMetrics();
@@ -83,6 +84,7 @@ public:
     Q_INVOKABLE void reboot();
 
 signals:
+    void androidRequested();
     void metricsChanged();
     void operationFailed(const QString &message);
     void powerPendingChanged();
@@ -97,6 +99,7 @@ signals:
     void desktopDevicesChanged();
 
 private slots:
+    void handleAndroidRequest() { emit androidRequested(); }
     void handleWebAddress(const QUrl &url);
 
 private:

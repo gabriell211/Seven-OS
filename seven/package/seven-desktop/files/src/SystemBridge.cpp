@@ -22,8 +22,10 @@
 #include <algorithm>
 
 namespace {
-const QStringList programs = {"seven-browser", "seven-files", "seven-terminal",
-                              "seven-store", "seven-monitor", "seven-settings"};
+const QStringList defaultPins = {"seven-browser", "seven-files", "seven-terminal",
+                                 "seven-store", "seven-monitor", "seven-settings"};
+const QStringList programs = defaultPins + QStringList{"seven-android"};
+const QString androidPrefix = QStringLiteral("android:");
 const QStringList wallpapers = {"laguna", "horizonte", "aurora"};
 const QStringList accents = {"#58d6c7", "#73aaff", "#ac94ff", "#ffad7c"};
 
@@ -67,6 +69,10 @@ SystemBridge::SystemBridge(QObject *parent)
     m_volumeDelay.setSingleShot(true);
     connect(&m_volumeDelay, &QTimer::timeout, this, [this] { processControl(Control::Audio); });
     const auto appName = QCoreApplication::applicationName();
+    if (appName == "Seven Desktop") {
+        QDBusConnection::sessionBus().connect({}, "/org/seven/Desktop", "org.seven.Desktop",
+                                             "AndroidRequested", this, SLOT(handleAndroidRequest()));
+    }
     if (appName == "Seven Desktop" || appName == "seven-settings") {
         auto *poll = new QTimer(this);
         connect(poll, &QTimer::timeout, this, &SystemBridge::refreshDevices);
@@ -119,7 +125,7 @@ void SystemBridge::reloadPreferences()
     update(m_showShortcuts, flag("showShortcuts", true), &SystemBridge::showShortcutsChanged);
     update(m_wallpaper, choice("wallpaper", wallpapers), &SystemBridge::wallpaperChanged);
     update(m_accent, choice("accent", accents), &SystemBridge::accentChanged);
-    update(m_pinnedApps, knownPrograms(settings.value("pinnedApps", programs).toStringList()),
+    update(m_pinnedApps, knownPrograms(settings.value("pinnedApps", defaultPins).toStringList()),
            &SystemBridge::pinnedAppsChanged);
     update(m_rememberApps, historyEnabled(settings), &SystemBridge::rememberAppsChanged);
     update(m_recentApps, m_rememberApps ? knownPrograms(settings.value("recentApps").toStringList()) : QStringList{},
@@ -343,8 +349,39 @@ bool SystemBridge::openPrivateBrowser()
     return false;
 }
 
+QVariantMap SystemBridge::androidApps() const
+{
+    const auto path = QDir(QStandardPaths::writableLocation(QStandardPaths::GenericConfigLocation))
+                          .filePath("seven/android-apps.ini");
+    const QFileInfo file(path);
+    if (!file.isFile() || file.isSymLink() || !file.isReadable()) return {};
+
+    static const QRegularExpression packageId(QRegularExpression::anchoredPattern(
+        QStringLiteral(R"([A-Za-z][A-Za-z0-9_]*(?:\.[A-Za-z][A-Za-z0-9_]*)+)")));
+    QSettings catalog(path, QSettings::IniFormat);
+    catalog.sync();
+    catalog.beginGroup("apps");
+    QVariantMap entries;
+    const auto keys = catalog.childKeys();
+    for (const auto &key : keys) {
+        if (!packageId.match(key).hasMatch()) continue;
+        const auto name = catalog.value(key).toString().simplified();
+        if (!name.isEmpty()) entries.insert(androidPrefix + key, name);
+    }
+    return catalog.status() == QSettings::NoError ? entries : QVariantMap{};
+}
+
 bool SystemBridge::launch(const QString &program)
 {
+    if (program.startsWith(androidPrefix)) {
+        // The menu may still contain a shortcut removed in another process.
+        if (androidApps().contains(program) && isInstalled("seven-android")
+            && startClient("/usr/bin/seven-android", {"--launch", program.mid(androidPrefix.size())})) {
+            return true;
+        }
+        emit operationFailed(tr("Não foi possível abrir o aplicativo Android."));
+        return false;
+    }
     if (isInstalled(program) && startClient(QStringLiteral("/usr/bin/") + program)) {
         changeHistory(HistoryChange::Launch, program);
         return true;

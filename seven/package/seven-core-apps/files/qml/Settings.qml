@@ -691,7 +691,8 @@ Window {
                             { program: "seven-terminal", name: "Terminal" },
                             { program: "seven-store", name: "Loja" },
                             { program: "seven-monitor", name: "Monitor" },
-                            { program: "seven-settings", name: "Configurações" }
+                            { program: "seven-settings", name: "Configurações" },
+                            { program: "seven-android", name: "Android" }
                         ]
                         Clickable {
                             id: pin

@@ -1,16 +1,34 @@
 #!/bin/sh
 set -eu
 
-# Route web links through GIO so a user's chosen browser takes precedence.
 [ "$#" -eq 1 ] || exit 1
 case "$1" in
-	*[[:space:][:cntrl:]]*) exit 1 ;;
-	[Hh][Tt][Tt][Pp]://*|[Hh][Tt][Tt][Pp][Ss]://*) ;;
+	*[[:cntrl:]]*) exit 1 ;;
+	[Hh][Tt][Tt][Pp]://*|[Hh][Tt][Tt][Pp][Ss]://*)
+		# A web link ending in .apk still belongs to the user's browser.
+		case "$1" in *[[:space:]]*) exit 1 ;; esac
+		authority=${1#*://}
+		authority=${authority%%[/?#]*}
+		case "$authority" in
+			""|*@*|*\\*) exit 1 ;;
+		esac
+		exec /usr/bin/gio open "$1"
+		;;
+	*.[Aa][Pp][Kk])
+		case "$1" in
+			/*) path=$1 ;;
+			*:*) exit 1 ;;
+			*) path=$PWD/$1 ;;
+		esac
+		[ -f "$path" ] && [ -r "$path" ] || exit 1
+		# Preserve trailing newlines in symlink targets for the control-character check.
+		target=$(realpath "$path" && printf .) || exit 1
+		target=${target%??}
+		case "$target" in
+			*[[:cntrl:]]*) exit 1 ;;
+			/*.[Aa][Pp][Kk]) exec /usr/bin/seven-android "$target" ;;
+			*) exit 1 ;;
+		esac
+		;;
 	*) exit 1 ;;
 esac
-authority=${1#*://}
-authority=${authority%%[/?#]*}
-case "$authority" in
-	""|*@*|*\\*) exit 1 ;;
-esac
-exec /usr/bin/gio open "$1"

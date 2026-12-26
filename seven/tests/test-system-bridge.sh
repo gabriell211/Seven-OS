@@ -34,12 +34,15 @@ case "${0##*/}" in
             get-volume) echo "Volume: $(cat "$HOME/volume") $(cat "$HOME/mute")" ;;
             *) exit 1 ;;
         esac ;;
+    seven-android)
+        [ "$#" = 2 ] && [ "$1" = --launch ] || exit 1
+        printf '%s\n' "$2" > "$HOME/android-package" ;;
     seven-browser|seven-files) exit 0 ;;
     *) exit 1 ;;
 esac
 TOOL
 chmod +x "$tmp/bin/tool"
-for command in nmcli wpctl seven-browser seven-files; do
+for command in nmcli wpctl seven-browser seven-files seven-android; do
     ln -s tool "$tmp/bin/$command"
 done
 echo enabled > "$HOME/wifi"

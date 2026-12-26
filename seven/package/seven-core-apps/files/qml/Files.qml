@@ -294,6 +294,7 @@ Window {
                 required property date modified
                 readonly property bool selected: GridView.isCurrentItem
                 readonly property string glyph: isDirectory ? "folder" : extension === "url" ? "seven-browser"
+                    : extension === "apk" ? "seven-android"
                     : ["exe", "msi"].includes(extension) ? "windows"
                     : ["png", "jpg", "jpeg", "webp", "svg"].includes(extension) ? "image" : "file"
                 width: grid.cellWidth

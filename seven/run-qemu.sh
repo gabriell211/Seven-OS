@@ -7,6 +7,7 @@ KERNEL="$BUILD_ROOT/images/seven-kernel"
 INITRAMFS="$BUILD_ROOT/images/seven-initramfs.cpio.gz"
 MODE="${1:-desktop}"
 DISPLAY_BACKEND="${SEVEN_QEMU_DISPLAY:-gtk}"
+MEMORY_MIB="${SEVEN_QEMU_MEMORY_MIB:-6144}"
 
 die() {
     echo "[Seven] $*" >&2
@@ -24,7 +25,7 @@ fi
 
 COMMON_ARGS=(
     "${KVM_ARGS[@]}"
-    -m 6144
+    -m "$MEMORY_MIB"
     -smp 4
     -kernel "$KERNEL"
     -initrd "$INITRAMFS"

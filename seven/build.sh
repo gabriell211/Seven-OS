@@ -195,7 +195,7 @@ case "$stage" in
     llvm) br llvm clang; exit ;;
     graphics) br mesa3d; exit ;;
     qt-tools) br host-qt6declarative qt6base; exit ;;
-    desktop) br seven-desktop seven-core-apps seven-system-tools; exit ;;
+    desktop) br seven-desktop seven-core-apps seven-system-tools seven-android; exit ;;
     web-deps)
         br webkitgtk-depends librsvg glib-networking ca-certificates bubblewrap xdg-dbus-proxy \
             gst1-plugins-good pipewire adwaita-icon-theme hicolor-icon-theme cantarell shared-mime-info
@@ -237,7 +237,7 @@ elif [[ -e "$target/usr/libexec/seven-guest-smoke" ]]; then
 fi
 
 # Local Buildroot packages use stamp files. Refresh these after source edits.
-for pkg in seven-win seven-system-tools seven-core-apps seven-desktop seven-browser; do
+for pkg in seven-win seven-system-tools seven-core-apps seven-desktop seven-browser seven-android; do
     if [[ -d "$BUILDROOT_OUT/build/$pkg-0.1.0" ]]; then br "$pkg-dirclean"; fi
 done
 br
@@ -256,6 +256,15 @@ for resource in etc/ssl/certs/ca-certificates.crt etc/xdg/mimeapps.list \
     usr/share/applications/seven-browser.desktop usr/share/seven-browser/{style.css,horizonte.jpg} \
     usr/share/icons/hicolor/scalable/apps/seven-browser.svg; do
     [[ -s "$target/$resource" ]] || die "Missing browser resource: /$resource"
+done
+for executable in usr/bin/{seven-android,adb,qemu-system-x86_64} usr/sbin/mke2fs; do
+    [[ -x "$target/$executable" ]] || die "Missing Android executable: /$executable"
+done
+# Direct kernel boot still uses SeaBIOS, its Linux loader and the virtio VGA ROM.
+for resource in usr/share/qemu/{bios-256k.bin,linuxboot_dma.bin,vgabios-virtio.bin,keymaps/en-us} \
+    usr/share/applications/seven-android.desktop usr/share/icons/hicolor/scalable/apps/seven-android.svg \
+    etc/udev/rules.d/70-seven-kvm.rules; do
+    [[ -s "$target/$resource" ]] || die "Missing Android resource: /$resource"
 done
 [[ -x "$target/usr/bin/dd" && ! -L "$target/usr/bin/dd" ]] ||
     die "The installer requires the individual coreutils dd binary in /usr/bin."

@@ -2,7 +2,7 @@ name: Seven OS Build Validation
 
 on:
   pull_request:
-    branches: [main, fix/seven-os-boot-build-validation, feat/seven-browser]
+    branches: [main, fix/seven-os-boot-build-validation, feat/seven-browser, feat/seven-desktop]
   push:
     branches: [main]
   workflow_dispatch:
@@ -36,6 +36,7 @@ jobs:
         run: |
           apt-get update -qq
           apt-get install -y --no-install-recommends ca-certificates git bash cmake make g++ \
+            libarchive-dev python3 pkg-config \
             qt6-base-dev qt6-declarative-dev qt6-wayland-dev qt6-svg-plugins libwayland-dev libgl-dev libxkbcommon-dev \
             qml6-module-qtquick qml6-module-qtquick-window qml6-module-qtquick-layouts \
             qml6-module-qtquick-controls qml6-module-qtquick-dialogs qml6-module-qtquick-templates \
@@ -44,6 +45,12 @@ jobs:
         with:
           persist-credentials: false
       - run: bash seven/tests/test-seven-desktop.sh
+      - name: Build Seven Android and test APK and disk image handling
+        run: |
+          cmake -S seven/package/seven-android/files -B "$RUNNER_TEMP/seven-android"
+          cmake --build "$RUNNER_TEMP/seven-android" --parallel 2
+          bash seven/tests/android-info/run.sh
+          bash seven/tests/android-ui/run.sh
 
   browser-test:
     runs-on: ubuntu-24.04

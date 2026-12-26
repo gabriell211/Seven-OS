@@ -7,7 +7,7 @@ import QtQuick.Dialogs as Dialogs
 Window {
     id: root
     width: 860
-    height: 606
+    height: 636
     minimumWidth: 590
     minimumHeight: 380
     visible: true
@@ -24,6 +24,7 @@ Window {
     readonly property int margin: compact ? 14 : 22
     readonly property var catalog: [
         { title: "Seven Browser", description: "Navegue na web e organize seus favoritos.", command: "seven-browser" },
+        { title: "Seven Android", description: "Instale um APK e abra aplicativos de celular.", command: "seven-android" },
         { title: "Arquivos", description: "Encontre pastas e abra arquivos e programas.", command: "seven-files" },
         { title: "Configurações", description: "Personalize o sistema, o som e a rede Wi-Fi.", command: "seven-settings" },
         { title: "Terminal", description: "Execute comandos e scripts.", command: "seven-terminal" },
@@ -183,8 +184,8 @@ Window {
             Layout.fillWidth: true
             Layout.fillHeight: true
             clip: true
-            spacing: root.compact ? 4 : 7
-            readonly property int rowHeight: Math.max(34,
+            spacing: height < 240 ? 3 : root.compact ? 4 : 7
+            readonly property int rowHeight: Math.max(28,
                 Math.min(90, Math.floor((height - spacing * (root.catalog.length - 1)) / root.catalog.length)))
             readonly property string query: root.normalize(search.text)
             model: root.catalog.filter(app => root.normalize(app.title + " " + app.description).includes(query))

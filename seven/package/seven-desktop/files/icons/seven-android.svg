@@ -1,0 +1,26 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="128" height="128" viewBox="0 0 128 128">
+  <title>Seven Android</title>
+  <defs>
+    <linearGradient id="shell" x1="0" y1="0" x2=".7" y2="1">
+      <stop stop-color="#24434b"/>
+      <stop offset=".5" stop-color="#102538"/>
+      <stop offset="1" stop-color="#0b1528"/>
+    </linearGradient>
+    <linearGradient id="jade" x1=".1" y1="0" x2=".8" y2="1">
+      <stop stop-color="#bcff9a"/>
+      <stop offset=".5" stop-color="#60ed9a"/>
+      <stop offset="1" stop-color="#1bbd8b"/>
+    </linearGradient>
+  </defs>
+  <rect x="8" y="8" width="112" height="112" rx="29" fill="url(#shell)" stroke="#426272" stroke-width="2"/>
+  <path d="M44 44 35 29M84 44l9-15" stroke="#81f7a1" stroke-width="6" stroke-linecap="round"/>
+  <path d="M27 69c0-20 14-34 37-34s37 14 37 34v4H27Z" fill="url(#jade)"/>
+  <path d="M34 56c5-12 15-19 30-19 11 0 19 4 25 10-10-6-18-7-25-7-13 0-23 6-30 16Z" fill="#ecffce" opacity=".68"/>
+  <rect x="37" y="50" width="54" height="17" rx="8.5" fill="#0c2732"/>
+  <g fill="#dcffd1">
+    <circle cx="50" cy="58.5" r="4.5"/>
+    <circle cx="78" cy="58.5" r="4.5"/>
+  </g>
+  <path d="M34 80h60v6c0 10-7 16-17 16H51c-10 0-17-6-17-16Z" fill="url(#jade)"/>
+  <path d="M54 85h21l-9 13h-7l5-8H52Z" fill="#0d3140"/>
+</svg>

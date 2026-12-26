@@ -1,0 +1,12 @@
+[Desktop Entry]
+Type=Application
+Name=Seven Android
+GenericName=Android package installer
+GenericName[pt_BR]=Instalador de aplicativos Android
+Comment=Review and install a local APK
+Comment[pt_BR]=Confira e instale um arquivo APK local
+Exec=/usr/bin/seven-android %f
+Icon=seven-android
+Terminal=false
+Categories=System;
+MimeType=application/vnd.android.package-archive;

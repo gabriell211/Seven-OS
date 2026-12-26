@@ -43,7 +43,7 @@ qt_add_resources(seven-desktop "seven_desktop_icons"
     BASE "${CMAKE_CURRENT_SOURCE_DIR}"
     FILES ${artwork}
 )
-install(FILES icons/seven-browser.svg DESTINATION share/icons/hicolor/scalable/apps)
+install(FILES icons/seven-browser.svg icons/seven-android.svg DESTINATION share/icons/hicolor/scalable/apps)
 
 target_link_libraries(seven-desktop PRIVATE
     Qt6::Core
