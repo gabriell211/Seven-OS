@@ -12,124 +12,48 @@ mkdir -p "$KERNEL_OUT"
 echo "[Seven] Configuring kernel..."
 make -C "$ROOT_DIR" O="$KERNEL_OUT" x86_64_defconfig
 
-"$ROOT_DIR/scripts/config" --file "$KERNEL_OUT/.config" \
-    -e BLK_DEV_INITRD \
-    -e DEVTMPFS \
-    -e DEVTMPFS_MOUNT \
-    -e TMPFS \
-    -e PROC_FS \
-    -e SYSFS \
-    -e TTY \
-    -e SERIAL_8250 \
-    -e SERIAL_8250_CONSOLE \
-    -e UNIX \
-    -e INET \
-    -e PACKET \
-    -e VIRTIO \
-    -e VIRTIO_PCI \
-    -e VIRTIO_NET \
-    -e VIRTIO_BLK \
-    -e PCI \
-    -e EFI \
-    -e EFI_STUB \
-    -e EFI_PARTITION \
-    -e BLK_DEV_NVME \
-    -e VMD \
-    -e SCSI \
-    -e BLK_DEV_SD \
-    -e BLK_DEV_SR \
-    -e ATA \
-    -e SATA_AHCI \
-    -e ISO9660_FS \
-    -e USB_STORAGE \
-    -e RD_GZIP \
-    -e DMI \
-    -e DMIID \
-    -e VIRTIO_INPUT \
-    -e INPUT_EVDEV \
-    -e DRM \
-    -e DRM_VIRTIO_GPU \
-    -m DRM_I915 \
-    -m DRM_XE \
-    -m DRM_AMDGPU \
-    -m DRM_NOUVEAU \
-    -e CFG80211 \
-    -e MAC80211 \
-    -m IWLWIFI \
-    -m RTW88_8821CE \
-    -m RTW88_8821CU \
-    -m RTW88_8822CE \
-    -m RTW88_8822CU \
-    -m RTW89_8851BE \
-    -m RTW89_8852AE \
-    -m RTW89_8852BE \
-    -m RTW89_8852BU \
-    -m RTW89_8852CE \
-    -m RTW89_8852CU \
-    -m RTW89_8922AE \
-    -e RFKILL \
-    -e BT \
-    -e BT_HCIBTUSB \
-    -e SND \
-    -m SND_HDA_INTEL \
-    -m SND_HDA_CODEC_GENERIC \
-    -m SND_HDA_CODEC_HDMI \
-    -m SND_USB_AUDIO \
-    -e EXT4_FS \
-    -e ACPI \
-    -e ACPI_AC \
-    -e ACPI_BATTERY \
-    -e ACPI_BUTTON \
-    -e ACPI_VIDEO \
-    -e CPU_FREQ \
-    -e CPU_FREQ_STAT \
-    -e X86_INTEL_PSTATE \
-    -e X86_AMD_PSTATE \
-    -e PM \
-    -e SUSPEND \
-    -e HIBERNATION \
-    -e CGROUPS \
-    -e CGROUP_PIDS \
-    -e CGROUP_SCHED \
-    -e CGROUP_CPUACCT \
-    -e INOTIFY_USER \
-    -e FHANDLE \
-    -e NET_NS \
-    -e USER_NS \
-    -e AUTOFS_FS \
-    -e TMPFS_POSIX_ACL \
-    -e TMPFS_XATTR \
-    -e VT \
-    -e VT_CONSOLE \
-    -e FRAMEBUFFER_CONSOLE \
-    -e BINFMT_SCRIPT \
-    -e BINFMT_MISC \
-    -e NTSYNC
+builtins=(
+    BLK_DEV_INITRD DEVTMPFS DEVTMPFS_MOUNT TMPFS PROC_FS
+    SYSFS TTY SERIAL_8250 SERIAL_8250_CONSOLE UNIX
+    INET PACKET VIRTIO VIRTIO_PCI VIRTIO_NET
+    VIRTIO_BLK PCI EFI EFI_STUB EFI_PARTITION
+    BLK_DEV_NVME VMD SCSI BLK_DEV_SD BLK_DEV_SR
+    ATA SATA_AHCI ISO9660_FS USB_STORAGE RD_GZIP
+    DMI DMIID VIRTIO_INPUT INPUT_EVDEV DRM
+    DRM_VIRTIO_GPU DRM_FBDEV_EMULATION CFG80211 MAC80211 RFKILL
+    BT BT_HCIBTUSB SND EXT4_FS ACPI
+    ACPI_AC ACPI_BATTERY ACPI_BUTTON ACPI_VIDEO CPU_FREQ
+    CPU_FREQ_STAT X86_INTEL_PSTATE X86_AMD_PSTATE PM SUSPEND
+    HIBERNATION CGROUPS CGROUP_PIDS CGROUP_SCHED CGROUP_CPUACCT
+    INOTIFY_USER FHANDLE NET_NS USER_NS AUTOFS_FS
+    TMPFS_POSIX_ACL TMPFS_XATTR VT VT_CONSOLE FRAMEBUFFER_CONSOLE
+    BINFMT_SCRIPT BINFMT_MISC NTSYNC
+)
+modules=(
+    DRM_I915 DRM_XE DRM_AMDGPU DRM_NOUVEAU IWLWIFI
+    IWLMVM IWLMLD RTW88 RTW89 RTW88_8821CE
+    RTW88_8821CU RTW88_8822CE RTW88_8822CU RTW89_8851BE RTW89_8852AE
+    RTW89_8852BE RTW89_8852BU RTW89_8852CE RTW89_8852CU RTW89_8922AE
+    SND_HDA_INTEL SND_HDA_GENERIC SND_HDA_CODEC_REALTEK SND_HDA_CODEC_HDMI SND_USB_AUDIO
+)
 
+options=()
+for name in "${builtins[@]}"; do options+=(-e "$name"); done
+for name in "${modules[@]}"; do options+=(-m "$name"); done
+"$ROOT_DIR/scripts/config" --file "$KERNEL_OUT/.config" "${options[@]}"
 make -C "$ROOT_DIR" O="$KERNEL_OUT" olddefconfig
 
-for required in \
-    CONFIG_EFI_PARTITION=y \
-    CONFIG_BLK_DEV_NVME=y \
-    CONFIG_VMD=y \
-    CONFIG_EXT4_FS=y \
-    CONFIG_SATA_AHCI=y \
-    CONFIG_VIRTIO_BLK=y \
-    CONFIG_ISO9660_FS=y \
-    CONFIG_BLK_DEV_SR=y \
-    CONFIG_DMIID=y \
-    CONFIG_RD_GZIP=y \
-    CONFIG_BINFMT_MISC=y \
-    CONFIG_NTSYNC=y \
-    CONFIG_DRM=y \
-    CONFIG_DRM_VIRTIO_GPU=y \
-    CONFIG_CGROUPS=y \
-    CONFIG_INOTIFY_USER=y \
-    CONFIG_FHANDLE=y \
-    CONFIG_VIRTIO_INPUT=y; do
-    grep -qx "$required" "$KERNEL_OUT/.config" || \
-        die "Required kernel feature missing: $required"
-done
+# Kconfig silently drops symbols with missing parents or obsolete names.
+verify_options() {
+    local value="$1" name
+    shift
+    for name in "$@"; do
+        grep -Fxq "CONFIG_$name=$value" "$KERNEL_OUT/.config" ||
+            die "Kernel did not retain CONFIG_$name=$value"
+    done
+}
+verify_options y "${builtins[@]}"
+verify_options m "${modules[@]}"
 
 if [[ "${1:-}" == config ]]; then exit 0; fi
 

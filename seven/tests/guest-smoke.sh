@@ -47,13 +47,22 @@ until ready; do
     [ "$i" -lt 240 ] || exit 1
     sleep 1
 done
+session="$(systemctl show -p InvocationID --value seven-desktop.service)"
+[ -n "$session" ]
+as_seven() {
+    setpriv --reuid=seven --regid=seven --init-groups --no-new-privs \
+        env HOME=/home/seven USER=seven XDG_RUNTIME_DIR=/run/seven WAYLAND_DISPLAY=wayland-0 \
+        QT_QPA_PLATFORM=wayland QT_LOGGING_TO_CONSOLE=1 "$@"
+}
+as_seven /bin/sh /usr/libexec/seven-check-apps
+ready
+[ "$(systemctl show -p InvocationID --value seven-desktop.service)" = "$session" ]
 echo "SEVEN_DESKTOP_OK $mode"
 if [ "$mode" = disk ]; then
     [ -c /dev/ntsync ]
     [ -f /proc/sys/fs/binfmt_misc/seven-pe ]
-    setpriv --reuid=seven --regid=seven --init-groups --no-new-privs \
-        env HOME=/home/seven USER=seven XDG_RUNTIME_DIR=/run/seven WAYLAND_DISPLAY=wayland-0 \
-        /bin/sh /usr/libexec/seven-win-smoke/run.sh
+    as_seven /bin/sh /usr/libexec/seven-win-smoke/run.sh
+    [ "$(systemctl show -p InvocationID --value seven-desktop.service)" = "$session" ]
     ready
 fi
 trap - EXIT

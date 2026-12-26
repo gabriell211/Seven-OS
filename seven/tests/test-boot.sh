@@ -29,7 +29,9 @@ template="${OVMF_VARS:-${firmware/OVMF_CODE/OVMF_VARS}}"
 [[ "$template" != "$firmware" && -s "$firmware" && -s "$template" ]]
 tmp="$(mktemp -d)"
 trap 'rm -rf "$tmp"' EXIT
-accel=(-accel tcg,thread=multi -cpu max)
+# The Qt raster backend can crash on masked AVX2 reads under TCG's max CPU.
+# Use the tested baseline for emulation and the native CPU for KVM.
+accel=(-accel "tcg,thread=multi" -cpu Nehalem)
 if [[ -w /dev/kvm && -r /dev/kvm ]]; then accel=(-enable-kvm -cpu host); fi
 for mode in disk live; do
     log="$logs/boot-$mode.log"
@@ -37,7 +39,7 @@ for mode in disk live; do
     cp "$template" "$tmp/vars.fd"
     if [[ "$mode" == disk ]]; then
         media=(-drive "if=none,id=os,format=raw,snapshot=on,file=$BUILD/images/seven-os.img"
-               -device nvme,drive=os,serial=SEVENBOOT)
+               -device "nvme,drive=os,serial=SEVENBOOT")
     else
         media=(-cdrom "$BUILD/images/seven-os-live.iso" -boot order=d)
     fi

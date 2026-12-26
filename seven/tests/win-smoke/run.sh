@@ -29,7 +29,8 @@ case "$requested_prefix" in
 esac
 
 echo "Seven: running Win64 probe"
-pe64="$(SEVEN_WINDOWS_PREFIX="$prefix" seven-winexec "$base/probe64.exe")"
+SEVEN_WINDOWS_PREFIX="$prefix" seven-winexec "$base/probe64.exe" > "$work/pe64.out"
+pe64="$(cat "$work/pe64.out")"
 [ "$pe64" = SEVEN_PE64 ] || { echo "Missing Win64 output." >&2; exit 1; }
 
 echo "Seven: installing Win32 probe from MSI"
@@ -40,7 +41,8 @@ seven-wininstall "$base/probe.msi" /qn 'INSTALLDIR=C:\SevenSmoke'
 [ "$(seven-winexec --prefix "$installed")" = "$prefix" ]
 
 echo "Seven: running installed Win32 probe"
-pe32="$(seven-winexec "$installed")"
+seven-winexec "$installed" > "$work/pe32.out"
+pe32="$(cat "$work/pe32.out")"
 [ "$pe32" = SEVEN_PE32 ] || { echo "Missing Win32 output." >&2; exit 1; }
 
 trap - EXIT

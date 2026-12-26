@@ -54,9 +54,12 @@ imagens de validação e seus checksums. Confira também o resultado do job
   aplicativos e verifica os primeiros quadros dos aplicativos sem tela.
 - Para validar as mídias em QEMU, compile com `SEVEN_VALIDATE_VM=1` e
   execute `bash seven/tests/test-boot.sh` com o mesmo `SEVEN_BUILD_DIR`.
+  A VM recebe 6 GiB de RAM. O modo Live extrai a raiz em RAM e usa memória
+  adicional conforme os aplicativos são abertos.
   A imagem de validação inclui um serviço de teste para a VM identificada
   por SMBIOS. O teste exige boot UEFI por NVMe e por ISO, quadro do
-  compositor, socket Wayland e desligamento normal. No disco, também exige
+  compositor, socket Wayland, abertura simultânea dos quatro aplicativos
+  e desligamento normal. No disco, também exige
   execução Win64 e instalação e execução Win32 via MSI. Consulte os
   [testes do Wine](windows/README.md).
 

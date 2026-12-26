@@ -215,6 +215,7 @@ if [[ ! -x "$depmod" ]]; then depmod="$BUILDROOT_OUT/host/bin/depmod"; fi
 
 if [[ "${SEVEN_VALIDATE_VM:-0}" == 1 ]]; then
     bash "$SEVEN_DIR/tests/build-win-smoke.sh" "$LLVM_MINGW_DIR" "$target/usr/libexec/seven-win-smoke"
+    install -D -m 0755 "$SEVEN_DIR/tests/check-app-frames.sh" "$target/usr/libexec/seven-check-apps"
     install -D -m 0755 "$SEVEN_DIR/tests/guest-smoke.sh" "$target/usr/libexec/seven-guest-smoke"
     install -D -m 0644 "$SEVEN_DIR/tests/seven-smoke.service" "$target/usr/lib/systemd/system/seven-smoke.service"
     mkdir -p "$target/etc/systemd/system/graphical.target.wants"

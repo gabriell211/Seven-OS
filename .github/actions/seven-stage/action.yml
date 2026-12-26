@@ -23,7 +23,7 @@ runs:
         sudo apt-get update -qq
         sudo apt-get install -y --no-install-recommends \
           autoconf automake bc bison build-essential ca-certificates cmake cpio curl \
-          device-tree-compiler fdisk file flex gawk git grub-common grub-efi-amd64-bin \
+          device-tree-compiler dosfstools fdisk file flex gawk git grub-common grub-efi-amd64-bin \
           gzip libelf-dev libssl-dev meson mtools ninja-build patch perl pkg-config \
           python3 rsync tar unzip wget wixl xorriso xz-utils zstd
         df -h .
@@ -76,9 +76,17 @@ runs:
             paths=(workspace rootfs)
             ;;
         esac
-        # Preserve modes, symlinks, hardlinks and stamps. Download caches and
-        # compiler intermediates from completed CMake targets are not needed.
-        tar --sparse --exclude='*/CMakeFiles/*.dir/*.o' \
+        # Several LLVM packages unpack the entire monorepo. No remaining
+        # phase needs these copies after both Clang variants are installed.
+        # Keep Buildroot's .stamp_* and .files-list* and all installed trees.
+        exclude=()
+        for dir in rootfs/build/{host-llvm-cmake,host-llvm,host-clang,host-libclc,libclc,llvm,clang}-[0-9]*; do
+          [[ -f "$dir/.stamp_installed" ]] || continue
+          case "$PHASE" in
+            llvm|graphics|qt-tools|desktop|wine) exclude+=("--exclude=$dir/[!.]*") ;;
+          esac
+        done
+        tar --sparse --exclude='*/CMakeFiles/*.dir/*.o' "${exclude[@]}" \
           -cf - "${paths[@]}" | zstd -T2 -3 -o "$RUNNER_TEMP/$PHASE.tar.zst"
     - name: Save stage
       if: inputs.stage != 'configure'
@@ -89,7 +97,7 @@ runs:
         compression-level: 0
         if-no-files-found: error
         overwrite: true
-        retention-days: 2
+        retention-days: ${{ inputs.stage == 'kernel' && 7 || 2 }}
     - name: Preserve build diagnostics
       if: always()
       uses: actions/upload-artifact@v7

@@ -135,7 +135,7 @@ command -v "$SEVEN_WINDOWS_WINE_BINARY" >/dev/null 2>&1 || {
 	die "Wine runtime is not installed. Install the Seven Windows Runtime first."
 }
 
-mkdir -p -m 700 -- "$prefix"
+(umask 077; mkdir -p -- "$prefix")
 
 export WINEPREFIX="$prefix"
 if [ -n "$SEVEN_WINDOWS_ARCH" ]; then

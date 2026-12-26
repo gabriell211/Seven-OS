@@ -136,3 +136,16 @@ run_case ok vda
 run_case ok nvme0n1
 run_case alias sda
 echo "Seven installer: $count cases passed, GPT and GRUB agree."
+
+verify="$ROOT/package/seven-system-tools/files/seven-image-verify"
+mkdir -p "$TEMP/manifests"
+printf 'fresh image\n' > "$TEMP/test image.img"
+(cd "$TEMP" && sha256sum 'test image.img') > "$TEMP/manifests/custom.sha256"
+sh "$verify" "$TEMP/test image.img" "$TEMP/manifests/custom.sha256"
+cp "$TEMP/manifests/custom.sha256" "$TEMP/test image.img.sha256"
+sh "$verify" "$TEMP/test image.img"
+cp "$TEMP/test image.img" "$TEMP/other.img"
+if sh "$verify" "$TEMP/other.img" "$TEMP/test image.img.sha256" 2>/dev/null; then exit 1; fi
+echo tamper >> "$TEMP/test image.img"
+if sh "$verify" "$TEMP/test image.img" 2>/dev/null; then exit 1; fi
+echo "Image verifier: 4 cases passed"
