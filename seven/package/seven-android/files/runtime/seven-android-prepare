@@ -1,0 +1,233 @@
+#!/usr/bin/python3
+"""Provision only the pinned Android userspace. No APK or caller path runs as root."""
+
+import configparser
+import hashlib
+import http.client
+import os
+from pathlib import Path
+import shutil
+import subprocess
+import sys
+import time
+import urllib.parse
+import urllib.request
+import zipfile
+from typing import NamedTuple
+
+STATE = Path("/var/lib/waydroid")
+STORE = Path("/usr/share/waydroid-extra")
+RUN = Path("/run/seven-android")
+GENERATION = "seven-android-1"
+ORIGIN = "https://downloads.sourceforge.net/project/waydroid/images/"
+MIB = 1024 * 1024
+
+
+class Image(NamedTuple):
+    name: str
+    uri: str
+    length: int
+    digest: str
+    raw_length: int
+    raw_digest: str
+
+
+# Official x86_64 LineageOS 20 VANILLA and MAINLINE OTA entries.
+IMAGES = (
+    Image("system", "system/lineage/waydroid_x86_64/lineage-20.0-20260927-VANILLA-waydroid_x86_64-system.zip",
+          847449341, "053552725bf4ae25e2d3f7e6f1947203294aa9d73dc17fe1f3abe646e5d3bd8a",
+          1827717120, "30c87ee44412fee4f50173716a6bb7c6941d3021853f0adab4a249da8a9455ab"),
+    Image("vendor", "vendor/waydroid_x86_64/lineage-20.0-20261022-MAINLINE-waydroid_x86_64-vendor.zip",
+          189818691, "91663c337013145208b6c533d7e1fa2a915a9864ddc8fc56966f40cd759648ac",
+          562388992, "c49c75c0e703bac7f1495e6db0e9232390a6539b3d732999dd601c63cb01bdd3"),
+)
+
+
+class Failure(Exception):
+    pass
+
+
+def verified(path, size, digest):
+    if path.is_symlink() or not path.is_file() or path.stat().st_size != size:
+        return False
+    with path.open("rb") as stream:
+        return hashlib.file_digest(stream, "sha256").hexdigest() == digest
+
+
+def extract(source, image, directory):
+    if not verified(source, image.length, image.digest):
+        raise Failure("hash")
+    name = image.name + ".img"
+    target = directory / name
+    part = directory / (name + ".part")
+    part.unlink(missing_ok=True)
+    try:
+        with zipfile.ZipFile(source) as archive:
+            if archive.namelist() != [name] or archive.getinfo(name).file_size != image.raw_length:
+                raise Failure("hash")
+            digest = hashlib.sha256()
+            with archive.open(name) as stream, part.open("xb") as output:
+                while block := stream.read(MIB):
+                    output.write(block)
+                    digest.update(block)
+                output.flush()
+                os.fsync(output.fileno())
+            if digest.hexdigest() != image.raw_digest:
+                raise Failure("hash")
+            part.chmod(0o644)
+            part.replace(target)
+    finally:
+        part.unlink(missing_ok=True)
+
+
+class Redirects(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        url = urllib.parse.urlsplit(newurl)
+        host = url.hostname or ""
+        if url.scheme != "https" or not (host == "sourceforge.net" or host.endswith(".sourceforge.net")):
+            raise Failure("network")
+        return super().redirect_request(req, fp, code, msg, headers, newurl)
+
+
+def atomic(path, value):
+    part = path.with_name(path.name + ".tmp")
+    part.unlink(missing_ok=True)
+    with part.open("x", encoding="utf-8") as stream:
+        stream.write(value)
+        stream.flush()
+        os.fsync(stream.fileno())
+    part.replace(path)
+
+
+def progress(value):
+    atomic(RUN / "progress", str(value))
+
+
+def download(image, target, completed):
+    opener = urllib.request.build_opener(Redirects())
+    total = sum(item.length for item in IMAGES)
+    errors = 0
+    previous = -1
+    if target.is_symlink() or (target.exists() and target.stat().st_size > image.length):
+        target.unlink()
+    with target.open("ab") as stream:
+        while stream.tell() < image.length:
+            start = stream.tell()
+            end = min(image.length, start + 8 * MIB) - 1
+            request = urllib.request.Request(ORIGIN + image.uri, headers={
+                "Range": f"bytes={start}-{end}", "User-Agent": "SevenOS-Android/1"
+            })
+            try:
+                with opener.open(request, timeout=60) as response:
+                    if response.status == 200:
+                        stream.seek(0)
+                        stream.truncate()
+                        end = image.length - 1
+                    elif (response.status != 206 or
+                          response.headers.get("Content-Range") != f"bytes {start}-{end}/{image.length}"):
+                        raise Failure("network")
+                    while stream.tell() <= end:
+                        block = response.read(min(MIB, end + 1 - stream.tell()))
+                        if not block:
+                            raise EOFError()
+                        stream.write(block)
+                        percent = (completed + stream.tell()) * 95 // total
+                        if percent != previous:
+                            progress(percent)
+                            previous = percent
+                    if response.read(1):
+                        raise Failure("network")
+                errors = 0
+            except (EOFError, http.client.HTTPException, OSError) as error:
+                if isinstance(error, OSError) and error.errno == 28:
+                    raise Failure("space") from error
+                errors += 1
+                if errors > 4:
+                    raise Failure("network") from error
+                time.sleep(2 ** errors)
+
+
+def provision():
+    images = STORE / "images"
+    if images.exists():
+        if images.is_symlink() or not all(verified(images / (item.name + ".img"), item.raw_length,
+                                                  item.raw_digest) for item in IMAGES):
+            raise Failure("existing")
+        return
+    stage = STORE / ".seven-staging"
+    stage.mkdir(mode=0o700, exist_ok=True)
+    if stage.is_symlink() or stage.stat().st_uid != os.geteuid():
+        raise Failure("existing")
+    for image in IMAGES:
+        (stage / (image.name + ".img.part")).unlink(missing_ok=True)
+    staged = sum(path.stat().st_size for path in stage.iterdir() if path.is_file())
+    if shutil.disk_usage(STORE).free + staged < 4096 * MIB:
+        raise Failure("space")
+    completed = 0
+    for image in IMAGES:
+        raw = stage / (image.name + ".img")
+        archive = stage / (image.name + ".zip")
+        if not verified(raw, image.raw_length, image.raw_digest):
+            raw.unlink(missing_ok=True)
+            download(image, archive, completed)
+            try:
+                extract(archive, image, stage)
+            finally:
+                archive.unlink(missing_ok=True)
+        archive.unlink(missing_ok=True)
+        completed += image.length
+    stage.chmod(0o755)
+    stage.rename(images)
+
+
+def prepare():
+    progress(0)
+    atomic(RUN / "error", "")
+    if "binder" not in Path("/proc/filesystems").read_text().split():
+        raise Failure("binder")
+    for directory in (STATE, STORE):
+        directory.mkdir(mode=0o755, parents=True, exist_ok=True)
+        info = directory.lstat()
+        if directory.is_symlink() or info.st_uid != os.geteuid() or info.st_mode & 0o022:
+            raise Failure("existing")
+    managed = STATE / ".seven-managed"
+    config = STATE / "waydroid.cfg"
+    ready = STATE / ".seven-ready"
+    if Path("/etc/waydroid-extra/images").exists():
+        raise Failure("existing")
+    if not managed.exists():
+        if config.exists() or (STATE / "rootfs").exists() or (STORE / "images").exists():
+            raise Failure("existing")
+        atomic(managed, GENERATION)
+    if managed.read_text() != GENERATION:
+        raise Failure("existing")
+    if ready.is_file() and ready.read_text() == GENERATION and config.is_file() and (
+            STATE / "rootfs").is_dir() and all((STORE / "images" / (i.name + ".img")).is_file() for i in IMAGES):
+        progress(100)
+        return
+    ready.unlink(missing_ok=True)
+    provision()
+    progress(96)
+    atomic(config, "[waydroid]\nmount_overlays = False\nauto_adb = False\n"
+                   "[properties]\npersist.waydroid.multi_windows = true\n")
+    subprocess.run(["/usr/bin/waydroid", "init", "-f"], check=True, timeout=120)
+    cfg = configparser.ConfigParser()
+    cfg.read(config)
+    if (cfg.get("waydroid", "images_path", fallback="") != str(STORE / "images")
+            or not (STATE / "rootfs").is_dir()
+            or not (STATE / "lxc/waydroid/config").stat().st_size
+            or "persist.waydroid.multi_windows=true" not in (STATE / "waydroid_base.prop").read_text().splitlines()):
+        raise Failure("init")
+    atomic(ready, GENERATION)
+    progress(100)
+
+
+if __name__ == "__main__":
+    if os.geteuid() or len(sys.argv) != 1:
+        sys.exit(1)
+    try:
+        prepare()
+    except (OSError, subprocess.SubprocessError, configparser.Error, Failure, zipfile.BadZipFile) as exc:
+        reason = str(exc) if isinstance(exc, Failure) else "init"
+        atomic(RUN / "error", reason)
+        raise

@@ -1,10 +1,127 @@
 #include "Device.hpp"
 
 #include <QElapsedTimer>
+#include <QFile>
+#include <QFileInfo>
 #include <QProcess>
 #include <QRegularExpression>
 #include <QThread>
-#include <QUuid>
+#include <sys/stat.h>
+
+namespace {
+constexpr auto runtime = "/usr/bin/waydroid";
+constexpr auto unit = "seven-android-prepare.service";
+constexpr auto systemctl = "/usr/bin/systemctl";
+
+QString read(const QString &path)
+{
+    QFile file(path);
+    return file.open(QIODevice::ReadOnly) ? QString::fromUtf8(file.read(256)).trimmed() : QString();
+}
+
+struct Command {
+    bool ok;
+    QString output;
+};
+
+Command call(const QString &program, const QStringList &args, int limit, const Device::Progress &report = {})
+{
+    QProcess proc;
+    proc.setStandardInputFile(QProcess::nullDevice());
+    proc.setChildProcessModifier([] { ::umask(0022); });
+    proc.start(program, args);
+    if (!proc.waitForStarted(5000)) return {false, {}};
+    QElapsedTimer timer;
+    timer.start();
+    int previous = -1;
+    while (!proc.waitForFinished(250) && proc.state() != QProcess::NotRunning) {
+        if (QThread::currentThread()->isInterruptionRequested() || timer.elapsed() > limit) {
+            proc.kill();
+            proc.waitForFinished(2000);
+            if (report) {
+                QProcess::execute(systemctl, {"--no-ask-password", "--no-block", "stop", unit});
+            }
+            return {false, {}};
+        }
+        if (report) {
+            const int value = qBound(0, read("/run/seven-android/progress").toInt(), 100);
+            if (value != previous) report(value < 96 ? "Baixando e verificando o Android…" : "Configurando o Android…", value);
+            previous = value;
+        }
+    }
+    const auto output = QString::fromUtf8(proc.readAllStandardOutput()).trimmed();
+    return {proc.exitStatus() == QProcess::NormalExit && proc.exitCode() == 0, output};
+}
+
+Command waydroid(QStringList args, int limit = 15000)
+{
+    args.prepend("-q");
+    return call(runtime, args, limit);
+}
+
+bool paused(int milliseconds)
+{
+    if (QThread::currentThread()->isInterruptionRequested()) return false;
+    QThread::msleep(milliseconds);
+    return true;
+}
+
+QString startSession()
+{
+    const auto status = waydroid({"status"});
+    if (!status.ok) return "Não foi possível consultar o serviço do Android.";
+    if (!status.output.contains("Session:\tRUNNING")) {
+        QProcess session;
+        session.setProgram(runtime);
+        session.setArguments({"session", "start"});
+        session.setStandardInputFile(QProcess::nullDevice());
+        session.setStandardOutputFile(QProcess::nullDevice());
+        session.setStandardErrorFile(QProcess::nullDevice());
+        session.setChildProcessModifier([] { ::umask(0022); });
+        if (!session.startDetached()) return "Não foi possível iniciar a sessão Android.";
+    }
+    QElapsedTimer timer;
+    timer.start();
+    do {
+        const auto boot = waydroid({"prop", "get", "sys.boot_completed"}, 8000);
+        if (boot.ok && boot.output == "1") {
+            const auto multi = waydroid({"prop", "get", "persist.waydroid.multi_windows"});
+            if (multi.ok && multi.output == "true") return {};
+            return "O Android não ativou as janelas do Seven OS. Reinicie a sessão.";
+        }
+    } while (timer.elapsed() < 180000 && paused(1000));
+    return "O Android não iniciou a tempo. Verifique a memória disponível e o serviço waydroid-container.";
+}
+
+// PackageInstaller commits asynchronously. A new code path and the expected
+// version distinguish a successful replacement from the old installed app.
+Command version(const QString &id)
+{
+    static const QRegularExpression pattern(R"(\A[0-9]{1,20} [0-9a-f]{64}\z)");
+    auto result = waydroid({"app", "version", id});
+    if (!result.output.isEmpty() && !pattern.match(result.output).hasMatch()) result.ok = false;
+    return result;
+}
+
+QString launcher(const QString &id)
+{
+    const auto apps = waydroid({"app", "list"});
+    if (!apps.ok) return {};
+    bool selected = false;
+    QString label;
+    for (const auto &line : apps.output.split('\n')) {
+        if (line.startsWith("Name: ")) {
+            label = line.mid(6).simplified().left(80);
+            selected = false;
+        } else if (line.startsWith("packageName: ")) {
+            selected = line.mid(13) == id;
+        } else if (selected && line.trimmed() == "android.intent.category.LAUNCHER") {
+            return label.isEmpty() ? id : label;
+        }
+    }
+    return {};
+}
+} // namespace
 
 bool Device::validId(const QString &id)
 {
@@ -12,190 +129,69 @@ bool Device::validId(const QString &id)
     return id.size() <= 255 && pattern.match(id).hasMatch();
 }
 
-QString Device::serial() const
+bool Device::ready()
 {
-    return QStringLiteral("127.0.0.1:") + QString::number(transport);
+    return read("/var/lib/waydroid/.seven-ready") == "seven-android-1"
+        && QFileInfo("/var/lib/waydroid/waydroid.cfg").isFile()
+        && QFileInfo("/var/lib/waydroid/rootfs").isDir()
+        && QFileInfo("/usr/share/waydroid-extra/images/system.img").isFile()
+        && QFileInfo("/usr/share/waydroid-extra/images/vendor.img").isFile();
 }
 
-QStringList Device::arguments(const QString &socket, bool audio) const
+QString Device::prepare(const Progress &report)
 {
-    // All drives live in the user's private working directory. Never pass
-    // arbitrary paths or user-supplied QEMU options to the device parser.
-    QString path = socket;
-    path.replace(",", ",,");
-    QStringList args{
-        "-nodefaults", "-no-user-config", "-no-reboot", "-machine", "q35,vmport=off",
-        "-accel", accelerated ? "kvm" : "tcg", "-cpu", accelerated ? "host" : "max",
-        // At full resolution the software compositor can starve Android's
-        // system services during first boot. Keep a similar logical density.
-        "-smp", accelerated ? "2" : "4", "-m", accelerated ? "3072" : "4096", "-display", "none",
-        "-vnc", "unix:" + path + ",connections=1",
-        "-sandbox", "on,obsolete=deny,elevateprivileges=deny,spawn=deny,resourcecontrol=deny",
-        "-device", accelerated ? "virtio-vga,xres=720,yres=1280" : "virtio-vga,xres=480,yres=854",
-        "-device", "virtio-keyboard-pci",
-        "-device", "virtio-tablet-pci", "-device", "virtio-rng-pci",
-        "-drive", "file=system.iso,format=raw,media=disk,readonly=on,if=virtio",
-        "-drive", "file=data.img,format=raw,if=virtio",
-        "-netdev", "user,id=net0,hostfwd=tcp:" + serial() + "-:5555",
-        "-device", "virtio-net-pci,netdev=net0,romfile=",
-        "-kernel", "kernel", "-initrd", "initrd.img", "-append",
-        QStringLiteral("root=/dev/ram0 quiet SRC=/ DATA=/dev/vdb HWACCEL=0 DPI=")
-            + (accelerated ? "320" : "213")
-    };
-    if (audio)
-        args << "-audiodev" << "pipewire,id=sound" << "-device" << "intel-hda"
-             << "-device" << "hda-output,audiodev=sound";
-    return args;
+    if (ready()) return {};
+    const auto result = call(systemctl, {"--no-ask-password", "start", unit}, 3600000, report);
+    if (result.ok && ready()) return {};
+    const auto error = read("/run/seven-android/error");
+    if (error == "space") return "Libere pelo menos 4 GiB no sistema e tente de novo.";
+    if (error == "network") return "Falha no download. Confira a internet e a data do computador.";
+    if (error == "hash") return "A imagem Android não passou na verificação de integridade.";
+    if (error == "binder") return "Este kernel não possui o BinderFS exigido pelo Android.";
+    if (error == "existing") return "Já existe uma configuração Android diferente no sistema. Os dados foram preservados.";
+    return "Falha ao preparar o Android. Consulte o serviço seven-android-prepare.";
 }
 
-QStringList Device::adbArguments(const QStringList &args) const
+Device::Result Device::open(const App &app, const Progress &report)
 {
-    return QStringList{"-P", QString::number(server), "-s", serial()} + args;
-}
-
-namespace {
-struct Result {
-    bool ok = false;
-    QString text;
-};
-
-Result run(const QStringList &args, int timeout)
-{
-    QProcess command;
-    command.setProcessChannelMode(QProcess::MergedChannels);
-    command.start("/usr/bin/adb", args);
-    if (!command.waitForStarted(3000)) return {};
-    QElapsedTimer elapsed;
-    elapsed.start();
-    while (!command.waitForFinished(200) && command.state() != QProcess::NotRunning) {
-        if (QThread::currentThread()->isInterruptionRequested() || elapsed.elapsed() > timeout
-            || command.bytesAvailable() > 1024 * 1024) {
-            command.kill();
-            command.waitForFinished(2000);
-            return {};
+    Result out;
+    const auto fail = [&out](const QString &message) { out.error = message; return out; };
+    if (!validId(app.id) || (!app.path.isEmpty() && (!QFileInfo(app.path).isAbsolute()
+            || !app.path.endsWith("/package.apk") || !QFileInfo(app.path).isFile())))
+        return fail("Aplicativo inválido.");
+    if (!ready()) return fail("Prepare o Android antes de abrir aplicativos.");
+    if (const auto error = startSession(); !error.isEmpty()) return fail(error);
+    const auto before = version(app.id);
+    if (!before.ok) return fail("Não foi possível verificar os aplicativos instalados.");
+    if (app.path.isEmpty()) {
+        if (before.output.isEmpty() || (!app.previousToken.isEmpty() && app.previousToken != before.output)) {
+            out.missing = true;
+            return fail("O aplicativo foi removido ou alterado. Abra o APK para reinstalá-lo.");
         }
+        out.token = before.output;
+    } else {
+        report("Instalando o aplicativo…", -1);
+        if (!waydroid({"app", "install", app.path}, 180000).ok)
+            return fail("O Android recusou o APK. Confira a assinatura, a arquitetura e o espaço em disco.");
+        QElapsedTimer timer;
+        timer.start();
+        do {
+            const auto after = version(app.id);
+            if (after.ok && !after.output.isEmpty() && before.output != after.output &&
+                (app.versionCode.isEmpty() || after.output.section(' ', 0, 0) == app.versionCode)) {
+                out.token = after.output;
+                break;
+            }
+        } while (timer.elapsed() < 90000 && paused(750));
+        if (out.token.isEmpty()) return fail("O Android não confirmou a instalação. Verifique a versão e a assinatura do APK.");
     }
-    return {command.exitStatus() == QProcess::NormalExit && command.exitCode() == 0,
-            QString::fromUtf8(command.readAll()).remove('\r').trimmed()};
-}
-
-QString installError(const QString &message)
-{
-    if (message.contains("NO_MATCHING_ABIS") || message.contains("CPU_ABI_INCOMPATIBLE"))
-        return "Este APK exige outra arquitetura. Procure a versão x86_64 ou universal do aplicativo.";
-    if (message.contains("UPDATE_INCOMPATIBLE") || message.contains("INCONSISTENT_CERTIFICATES"))
-        return "A assinatura não corresponde à instalação atual. Os dados foram preservados.";
-    if (message.contains("OLDER_SDK"))
-        return "Este aplicativo exige uma versão mais recente do Android.";
-    if (message.contains("VERSION_DOWNGRADE"))
-        return "O Android já tem uma versão mais nova. Abra essa versão no celular virtual.";
-    if (message.contains("INSUFFICIENT_STORAGE"))
-        return "O armazenamento do Android está cheio. Libere espaço no celular virtual.";
-    if (message.contains("MISSING_SPLIT"))
-        return "Este pacote está incompleto. Use o APK universal do aplicativo.";
-    const auto code = QRegularExpression("INSTALL_[A-Z_]{3,80}").match(message).captured();
-    return code.isEmpty() ? QStringLiteral("O Android não confirmou a instalação. Confira o arquivo e tente novamente.")
-                          : QStringLiteral("O Android recusou o APK (%1).").arg(code);
-}
-} // namespace
-
-QString Device::install(const QString &package, const QString &apk, bool known,
-                        const std::function<void(QString)> &status) const
-{
-    // Only validated package IDs and internally generated names reach the guest shell.
-    const bool bootOnly = package.isEmpty() && apk.isEmpty();
-    const bool launchOnly = known && apk.isEmpty() && validId(package);
-    if (!transport || !server || (!bootOnly && !launchOnly
-        && (!validId(package) || !apk.endsWith("/package.apk"))))
-        return "Identificador de aplicativo ou sessão inválido.";
-
-    auto shell = [this](const QStringList &args, int timeout = 5000) {
-        return run(adbArguments(QStringList{"shell"} + args), timeout);
-    };
-    QElapsedTimer elapsed;
-    elapsed.start();
-    bool booted = false;
-    bool warned = false;
-    while (elapsed.elapsed() < (accelerated ? 300000 : 3600000)) {
-        if (QThread::currentThread()->isInterruptionRequested()) return "Instalação cancelada.";
-        if (!accelerated && !warned && elapsed.elapsed() >= 60000) {
-            warned = true;
-            status("Sem aceleração, o Android pode levar dezenas de minutos para iniciar pela primeira vez.");
-        }
-        auto state = run(adbArguments({"get-state"}), 3000);
-        if (!state.ok || state.text != "device") {
-            run({"-P", QString::number(server), "connect", serial()}, 5000);
-            if (state.text.contains("unauthorized", Qt::CaseInsensitive))
-                status("Autorize a depuração no Android virtual para continuar.");
-        }
-        const auto ready = shell({"getprop", "sys.boot_completed"});
-        if (ready.ok && ready.text == "1") {
-            const auto animation = shell({"getprop", "init.svc.bootanim"});
-            if (animation.ok && animation.text != "running") { booted = true; break; }
-        }
-        if (ready.text.contains("unauthorized", Qt::CaseInsensitive))
-            status("Autorize a depuração no Android virtual para continuar.");
-        for (int i = 0; i < 15 && !QThread::currentThread()->isInterruptionRequested(); ++i)
-            QThread::msleep(100);
+    report("Abrindo em uma janela do Seven OS…", -1);
+    for (int i = 0; i < 5; ++i) {
+        out.label = launcher(app.id);
+        if (!out.label.isEmpty() || !paused(500)) break;
     }
-    if (!booted)
-        return "O Android não confirmou a inicialização. Conclua a primeira configuração, confira a depuração no celular virtual e tente novamente.";
-
-    if (bootOnly) return {};
-
-    auto installed = [&] {
-        const auto path = shell({"pm", "path", package}, accelerated ? 8000 : 60000);
-        return path.ok && path.text.startsWith("package:") && path.text.contains(".apk");
-    };
-    if (!known || !installed()) {
-        if (launchOnly)
-            return "O aplicativo não foi encontrado neste Android. Abra o APK novamente para reinstalá-lo.";
-        status("Instalando o aplicativo no Android…");
-        // Buildroot's adb install reads the entire APK into RAM. Stream it
-        // instead, and let Android's package manager validate the signed APK.
-        const auto remote = "/data/local/tmp/seven-" + QUuid::createUuid().toString(QUuid::Id128) + ".apk";
-        const auto pushed = run(adbArguments({"push", apk, remote}), 300000);
-        if (!pushed.ok) {
-            shell({"rm", "-f", remote});
-            return "Falha ao enviar o aplicativo. Verifique o espaço disponível no Android.";
-        }
-        const auto result = shell({"pm", "install", "-r", remote}, 300000);
-        shell({"rm", "-f", remote});
-        if (!result.ok || !result.text.split('\n').contains("Success") || !installed())
-            return installError(result.text);
-    }
-    status("Abrindo o aplicativo… Desbloqueie a tela do Android se solicitado.");
-    shell({"input", "keyevent", "224"}, 15000); // KEYCODE_WAKEUP never unlocks the device.
-    const QStringList intent{"-a", "android.intent.action.MAIN", "-c", "android.intent.category.LAUNCHER"};
-    const auto resolved = shell(QStringList{"cmd", "package", "resolve-activity", "--brief"}
-                                + intent + QStringList{"-p", package}, 60000);
-    const auto component = resolved.text.section('\n', -1).trimmed();
-    // An activity alias may belong to another Java namespace. Only allow
-    // a class name within the exact package Android has just installed.
-    static const QRegularExpression componentName(R"(\A\.?[A-Za-z_][A-Za-z0-9_]*(?:\.[A-Za-z_][A-Za-z0-9_]*)*\z)");
-    if (!resolved.ok || !component.startsWith(package + '/')
-        || !componentName.match(component.mid(package.size() + 1)).hasMatch())
-        return "O aplicativo está instalado, mas o Android não encontrou uma tela inicial.";
-    const auto start = shell(QStringList{"am", "start", "-W"} + intent
-                             + QStringList{"-n", component}, accelerated ? 90000 : 240000);
-    if (!start.ok || start.text.contains("Error:") || start.text.contains("Exception"))
-        return "O Android instalou o aplicativo, mas recusou a abertura da tela inicial.";
-    // Old apps can first open Android's permission review. Never answer
-    // that dialog for the user or hide it behind a premature timeout.
-    if (start.text.contains("Status: ok") && !start.text.contains("ReviewPermissionsActivity")) return {};
-    QElapsedTimer launch;
-    launch.start();
-    bool reviewing = false;
-    while (launch.elapsed() < (reviewing ? 180000 : 30000)) {
-        if (QThread::currentThread()->isInterruptionRequested()) return "Abertura cancelada.";
-        const auto top = shell({"dumpsys", "activity", "activities", "|", "grep", "-m", "1",
-                                "ResumedActivity"}, 12000);
-        if (top.ok && top.text.contains(" " + package + "/")) return {};
-        if (!reviewing && top.text.contains("ReviewPermissionsActivity")) {
-            reviewing = true;
-            status("Confira as permissões solicitadas na tela do Android para continuar.");
-        }
-        QThread::msleep(750);
-    }
-    return "O aplicativo está instalado, mas o Android não confirmou a abertura.";
+    if (out.label.isEmpty()) return fail("O aplicativo está instalado, mas não possui uma tela de abertura disponível.");
+    if (!waydroid({"app", "launch", app.id}, 30000).ok)
+        return fail("O Android não conseguiu abrir este aplicativo.");
+    return out;
 }

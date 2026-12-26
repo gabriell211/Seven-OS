@@ -24,14 +24,31 @@ builtins=(
     BT BT_HCIBTUSB SND EXT4_FS ACPI
     ACPI_AC ACPI_BATTERY ACPI_BUTTON ACPI_VIDEO CPU_FREQ
     CPU_FREQ_STAT X86_INTEL_PSTATE X86_AMD_PSTATE PM SUSPEND
-    HIBERNATION CGROUPS CGROUP_PIDS CGROUP_SCHED CGROUP_CPUACCT
+    HIBERNATION
     INOTIFY_USER FHANDLE NET_NS USER_NS AUTOFS_FS
     TMPFS_POSIX_ACL TMPFS_XATTR VT VT_CONSOLE FRAMEBUFFER_CONSOLE
     BINFMT_SCRIPT BINFMT_MISC NTSYNC
-    VIRTUALIZATION SECCOMP SECCOMP_FILTER
+
+    # Waydroid runs Android on this kernel. LXC uses namespaces, seccomp
+    # and a cgroup v2 device filter implemented with BPF.
+    NAMESPACES IPC_NS PID_NS UTS_NS TIME_NS SYSVIPC POSIX_MQUEUE UNIX98_PTYS
+    SECCOMP SECCOMP_FILTER CGROUP_DEVICE CPUSETS
+    BPF_SYSCALL BPF_UNPRIV_DEFAULT_OFF
+    BLK_DEV_LOOP OVERLAY_FS FUSE_FS EXT4_FS_SECURITY
+    EROFS_FS EROFS_FS_XATTR EROFS_FS_SECURITY EROFS_FS_ZIP
+    INPUT_UINPUT UHID TUN
+
+    # waydroid-net.sh uses iptables-legacy, including DHCP checksum repair.
+    VETH BRIDGE NETFILTER NETFILTER_ADVANCED BRIDGE_NETFILTER
+    IP_ADVANCED_ROUTER IP_MULTIPLE_TABLES IPV6 IPV6_MULTIPLE_TABLES
+    NF_CONNTRACK NF_NAT NETFILTER_XTABLES NETFILTER_XTABLES_LEGACY
+    IP_NF_IPTABLES IP_NF_IPTABLES_LEGACY IP_NF_FILTER IP_NF_NAT IP_NF_MANGLE
+    IP6_NF_IPTABLES IP6_NF_IPTABLES_LEGACY IP6_NF_FILTER IP6_NF_MANGLE
+    NETFILTER_XT_MARK NETFILTER_XT_MATCH_OWNER
+    NETFILTER_XT_MATCH_CONNTRACK NETFILTER_XT_TARGET_MASQUERADE
+    NETFILTER_XT_TARGET_CHECKSUM
 )
 modules=(
-    KVM KVM_INTEL KVM_AMD
     DRM_I915 DRM_XE DRM_AMDGPU DRM_NOUVEAU IWLWIFI
     IWLMVM IWLMLD RTW88 RTW89 RTW88_8821CE
     RTW88_8821CU RTW88_8822CE RTW88_8822CU RTW89_8851BE RTW89_8852AE
@@ -43,6 +60,8 @@ options=()
 for name in "${builtins[@]}"; do options+=(-e "$name"); done
 for name in "${modules[@]}"; do options+=(-m "$name"); done
 "$ROOT_DIR/scripts/config" --file "$KERNEL_OUT/.config" "${options[@]}"
+android="$ROOT_DIR/seven/configs/android-x86_64.config"
+"$ROOT_DIR/scripts/kconfig/merge_config.sh" -m -O "$KERNEL_OUT" "$KERNEL_OUT/.config" "$android"
 make -C "$ROOT_DIR" O="$KERNEL_OUT" olddefconfig
 
 # Kconfig silently drops symbols with missing parents or obsolete names.
@@ -56,6 +75,10 @@ verify_options() {
 }
 verify_options y "${builtins[@]}"
 verify_options m "${modules[@]}"
+while IFS= read -r line; do
+    [[ "$line" == CONFIG_*=* ]] || continue
+    grep -Fxq "$line" "$KERNEL_OUT/.config" || die "Kernel did not retain $line"
+done < "$android"
 
 if [[ "${1:-}" == config ]]; then exit 0; fi
 

@@ -1,2 +1,0 @@
-# Allow the unprivileged desktop session to use hardware virtualization.
-SUBSYSTEM=="misc", KERNEL=="kvm", GROUP="kvm", MODE="0660"

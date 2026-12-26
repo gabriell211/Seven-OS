@@ -2,11 +2,9 @@ config BR2_PACKAGE_SEVEN_ANDROID
 	bool "Seven Android"
 	depends on BR2_x86_64
 	depends on BR2_PACKAGE_SEVEN_DESKTOP
-	depends on BR2_PACKAGE_QEMU_SYSTEM && BR2_PACKAGE_QEMU_SLIRP
-	depends on BR2_PACKAGE_LIBVNCSERVER && BR2_PACKAGE_ANDROID_TOOLS_ADB
+	depends on BR2_PACKAGE_WAYDROID
 	select BR2_PACKAGE_LIBARCHIVE
 	select BR2_PACKAGE_CA_CERTIFICATES
-	select BR2_PACKAGE_E2FSPROGS
 	help
-	  Run Android applications in a private QEMU virtual machine.
+	  Run Android applications on the Seven kernel with Waydroid.
 	  A verified Android image is provisioned on first use.

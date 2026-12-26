@@ -21,6 +21,7 @@ version = pack("<IIIHBBI", 5, 3, 4, 8, 0, 3, 4)
 end = pack("<HH5I", 0x103, 16, 24, 1, none, none, 0)
 body = pool + start + package + version + end
 
-with ZipFile(sys.argv[1], "w", compression=ZIP_DEFLATED) as apk:
-    apk.writestr("AndroidManifest.xml", pack("<HHI", 3, 8, 8 + len(body)) + body)
-    apk.writestr("lib/x86_64/libexample.so", b"")
+for path, abi in zip(sys.argv[1:], ["x86_64", "arm64-v8a"], strict=True):
+    with ZipFile(path, "w", compression=ZIP_DEFLATED) as apk:
+        apk.writestr("AndroidManifest.xml", pack("<HHI", 3, 8, 8 + len(body)) + body)
+        apk.writestr(f"lib/{abi}/libexample.so", b"")

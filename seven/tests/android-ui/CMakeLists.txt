@@ -1,7 +1,7 @@
 cmake_minimum_required(VERSION 3.21)
 project(SevenAndroidUiTest LANGUAGES CXX)
 set(CMAKE_AUTOMOC ON)
-find_package(Qt6 6.5 REQUIRED COMPONENTS Core Gui Network Qml Quick Test)
+find_package(Qt6 6.5 REQUIRED COMPONENTS Core DBus Gui Network Qml Quick Test)
 find_package(LibArchive REQUIRED)
 
 get_filename_component(android "${CMAKE_CURRENT_SOURCE_DIR}/../../package/seven-android/files" ABSOLUTE)
@@ -9,14 +9,14 @@ get_filename_component(icons "${android}/../../seven-desktop/files/icons" ABSOLU
 qt_add_executable(android-ui-test test.cpp)
 target_compile_features(android-ui-test PRIVATE cxx_std_20)
 target_include_directories(android-ui-test PRIVATE "${android}/src")
-foreach(component Phone Device AndroidImage ApkInfo PhoneScreen)
+foreach(component Phone Device ApkInfo)
     target_sources(android-ui-test PRIVATE "${android}/src/${component}.cpp" "${android}/src/${component}.hpp")
 endforeach()
-target_link_libraries(android-ui-test PRIVATE Qt6::Core Qt6::Gui Qt6::Network Qt6::Qml Qt6::Quick Qt6::Test
+target_link_libraries(android-ui-test PRIVATE Qt6::Core Qt6::DBus Qt6::Gui Qt6::Network Qt6::Qml Qt6::Quick Qt6::Test
                                              LibArchive::LibArchive)
 qt_add_resources(android-ui-test android_qml PREFIX "/seven" BASE "${android}/qml"
                  FILES "${android}/qml/Android.qml")
-foreach(icon seven-android back home apps sun power plus minus file download close)
+foreach(icon seven-android apps download file check info drive display)
     list(APPEND artwork "${icons}/${icon}.svg")
 endforeach()
 qt_add_resources(android-ui-test android_icons PREFIX "/seven/icons" BASE "${icons}" FILES ${artwork})

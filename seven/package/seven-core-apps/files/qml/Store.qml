@@ -24,7 +24,7 @@ Window {
     readonly property int margin: compact ? 14 : 22
     readonly property var catalog: [
         { title: "Seven Browser", description: "Navegue na web e organize seus favoritos.", command: "seven-browser" },
-        { title: "Seven Android", description: "Instale um APK e abra aplicativos de celular.", command: "seven-android" },
+        { title: "Seven Android", description: "Abra APKs em janelas do Seven OS.", command: "seven-android" },
         { title: "Arquivos", description: "Encontre pastas e abra arquivos e programas.", command: "seven-files" },
         { title: "Configurações", description: "Personalize o sistema, o som e a rede Wi-Fi.", command: "seven-settings" },
         { title: "Terminal", description: "Execute comandos e scripts.", command: "seven-terminal" },

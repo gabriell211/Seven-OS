@@ -1,0 +1,6 @@
+[D-BUS Service]
+Name=id.waydro.Container
+# Only systemd may activate the manager after checking provisioning.
+Exec=/bin/false
+User=root
+SystemdService=waydroid-container.service

@@ -1,5 +1,4 @@
 #include "Phone.hpp"
-#include "PhoneScreen.hpp"
 
 #include <QDBusConnection>
 #include <QDBusMessage>
@@ -52,8 +51,7 @@ int main(int argc, char **argv)
     lock.setStaleLockTime(0);
     const auto endpoint = runtime + "/open.sock";
     if (!lock.tryLock()) {
-        // Forward the file to the existing session. Never boot a second
-        // machine against the same data volume.
+        // Route all open requests through the same installer.
         for (int i = 0; i < 20; ++i) {
             QLocalSocket client;
             client.connectToServer(endpoint);
@@ -72,12 +70,11 @@ int main(int argc, char **argv)
         qCritical() << server.errorString();
         return EXIT_FAILURE;
     }
-    Phone controller(dir, runtime);
+    Phone controller(dir);
     const auto open = [&controller](const QString &value) {
         if (value.startsWith("android:")) controller.openInstalled(value.mid(8));
         else if (!value.isEmpty()) controller.review(QUrl::fromLocalFile(value));
     };
-    qmlRegisterType<PhoneScreen>("Seven.Android", 1, 0, "PhoneScreen");
     QQmlApplicationEngine engine;
     engine.rootContext()->setContextProperty("Phone", &controller);
     engine.load(QUrl("qrc:/seven/Android.qml"));

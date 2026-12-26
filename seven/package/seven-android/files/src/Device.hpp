@@ -1,18 +1,27 @@
 #pragma once
 
 #include <QString>
-#include <QStringList>
 #include <functional>
 
-struct Device {
-    quint16 transport = 0;
-    quint16 server = 0;
-    bool accelerated = false;
+namespace Device {
+using Progress = std::function<void(const QString &, int)>;
 
-    static bool validId(const QString &id);
-    QString serial() const;
-    QStringList arguments(const QString &socket, bool audio) const;
-    QStringList adbArguments(const QStringList &args) const;
-    QString install(const QString &package, const QString &apk, bool known,
-                    const std::function<void(QString)> &status) const;
+struct App {
+    QString id;
+    QString path;
+    QString versionCode;
+    QString previousToken;
 };
+
+struct Result {
+    QString error;
+    QString label;
+    QString token;
+    bool missing = false;
+};
+
+bool ready();
+bool validId(const QString &id);
+QString prepare(const Progress &report);
+Result open(const App &app, const Progress &report);
+}

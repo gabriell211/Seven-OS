@@ -33,6 +33,41 @@ else
     grep -qiw "root=PARTUUID=$uuid" /proc/cmdline
 fi
 
+# Exercise the Android kernel interface without touching Waydroid's devices.
+unshare --mount --ipc --net --pid --fork --mount-proc python3 -I - <<'PY'
+import fcntl
+import os
+import struct
+import subprocess
+import tempfile
+
+if os.getpid() != 1:
+    raise RuntimeError("Missing private PID namespace")
+with os.fdopen(os.memfd_create("seven-smoke"), "w+b") as shared:
+    shared.write(b"Seven")
+    shared.seek(0)
+    if shared.read() != b"Seven":
+        raise RuntimeError("memfd readback failed")
+
+# x86_64 Linux UAPI: _IOWR('b', 1, struct binderfs_device) and
+# _IOWR('b', 9, struct binder_version).
+BINDER_CTL_ADD = 0xc1086201
+BINDER_VERSION = 0xc0046209
+with tempfile.TemporaryDirectory(dir="/run") as root:
+    subprocess.run(["mount", "-t", "binder", "binder", root], check=True)
+    try:
+        with open(root + "/binder-control", "rb") as control:
+            for name in ("anbox-binder", "anbox-hwbinder", "anbox-vndbinder"):
+                fcntl.ioctl(control, BINDER_CTL_ADD, struct.pack("=256sII", name.encode(), 0, 0))
+                with open(root + "/" + name, "rb") as node:
+                    version = fcntl.ioctl(node, BINDER_VERSION, bytes(4))
+                    if struct.unpack("=i", version)[0] != 8:
+                        raise RuntimeError("Unexpected 64-bit Binder protocol")
+    finally:
+        subprocess.run(["umount", root], check=True)
+PY
+echo "SEVEN_BINDER_OK $mode"
+
 # A compositor process can exist with no output. Require a frame from this
 # boot and a live Wayland socket, not just an active systemd unit.
 ready() {

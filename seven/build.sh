@@ -257,15 +257,17 @@ for resource in etc/ssl/certs/ca-certificates.crt etc/xdg/mimeapps.list \
     usr/share/icons/hicolor/scalable/apps/seven-browser.svg; do
     [[ -s "$target/$resource" ]] || die "Missing browser resource: /$resource"
 done
-for executable in usr/bin/{seven-android,adb,qemu-system-x86_64} usr/sbin/mke2fs; do
+for executable in usr/bin/{seven-android,waydroid,python3,lxc-start,lxc-attach,pipewire-pulse} \
+    usr/libexec/seven-android-prepare; do
     [[ -x "$target/$executable" ]] || die "Missing Android executable: /$executable"
 done
-# Direct kernel boot still uses SeaBIOS, its Linux loader and the virtio VGA ROM.
-for resource in usr/share/qemu/{bios-256k.bin,linuxboot_dma.bin,vgabios-virtio.bin,keymaps/en-us} \
+for resource in usr/lib/systemd/system/{waydroid-container,seven-android-prepare}.service \
+    usr/share/dbus-1/system-services/id.waydro.Container.service usr/share/dbus-1/system.d/id.waydro.Container.conf \
     usr/share/applications/seven-android.desktop usr/share/icons/hicolor/scalable/apps/seven-android.svg \
-    etc/udev/rules.d/70-seven-kvm.rules; do
+    usr/lib/{libgbinder.so.1,libglibutil.so.1} etc/polkit-1/rules.d/49-seven-android.rules; do
     [[ -s "$target/$resource" ]] || die "Missing Android resource: /$resource"
 done
+compgen -G "$target/usr/lib/python3.*/site-packages/gbinder*.so" >/dev/null || die "Missing Python Binder module."
 [[ -x "$target/usr/bin/dd" && ! -L "$target/usr/bin/dd" ]] ||
     die "The installer requires the individual coreutils dd binary in /usr/bin."
 for unit in seven-session-runtime seven-desktop; do

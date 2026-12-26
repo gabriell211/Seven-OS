@@ -21,6 +21,7 @@ Item {
     readonly property string caption: toplevel ? (toplevel.title || toplevel.appId || "Aplicativo") : ""
     readonly property string appKey: {
         const key = toplevel ? toplevel.appId.toLowerCase() : ""
+        if (key.startsWith("waydroid.")) return "android:" + key.slice(9)
         if (key === "foot") return "seven-terminal"
         if (key === "os.seven.browser") return "seven-browser"
         return Object.keys(host.catalog).includes(key) ? key : ""

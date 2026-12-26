@@ -1,0 +1,16 @@
+config BR2_PACKAGE_LIBGBINDER
+	bool "libgbinder"
+	depends on BR2_USE_MMU # libglibutil
+	depends on BR2_USE_WCHAR # libglibutil
+	depends on BR2_TOOLCHAIN_HAS_THREADS # libglibutil
+	depends on !BR2_STATIC_LIBS # libglibutil
+	select BR2_PACKAGE_LIBGLIB2
+	select BR2_PACKAGE_LIBGLIBUTIL
+	help
+	  GLib interface to the Linux Binder IPC driver.
+
+	  https://github.com/mer-hybris/libgbinder
+
+comment "libgbinder needs a toolchain w/ wchar, threads, dynamic library"
+	depends on BR2_USE_MMU
+	depends on !BR2_USE_WCHAR || !BR2_TOOLCHAIN_HAS_THREADS || BR2_STATIC_LIBS

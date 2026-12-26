@@ -13,55 +13,67 @@ As preferências do usuário no arquivo `mimeapps.list` têm prioridade.
 
 ## Aplicativos Android
 
-Em **Arquivos**, abra um arquivo `.apk` local com dois cliques ou Enter.
-Confira a origem do aplicativo e confirme a instalação. Depois que o Android
-confirmar a abertura, procure o nome do arquivo sem a extensão em **Iniciar →
-Todos os apps**. O atalho continua funcionando sem o arquivo original.
-Também é possível abrir o mesmo APK de novo. Se o conteúdo mudou, o Seven OS
-pede uma nova confirmação. O Android verifica a assinatura durante a instalação.
+Abra um arquivo `.apk` local em **Arquivos** com dois cliques ou Enter.
+Confira o pacote e a procedência antes de confirmar. Na primeira vez,
+**Preparar e instalar** baixa cerca de 1,04 GB. Reserve 4 GiB livres no
+sistema, além do espaço dos aplicativos. Também é possível escolher
+**Iniciar → Android → Preparar Android** para abrir as configurações do
+Android sem instalar um APK.
 
-O Seven Android faz parte do sistema e inicia uma única máquina virtual por
-usuário, com tela em modo retrato. Use o mouse para tocar e arrastar, o teclado
-para digitar e a barra inferior para voltar, ir à tela inicial, ver os recentes
-e ajustar o volume. Use o botão de energia para encerrar. Forçar o encerramento
-pode corromper os dados do Android.
+O Seven mantém um único kernel x86-64. A compilação combina a configuração
+do desktop com [o fragmento Android](configs/android-x86_64.config), que
+seleciona opções do [Android Common Kernel para x86](https://android.googlesource.com/kernel/common/+/2b61eb911346e930d0453e4b405b52f6c17df1f1/arch/x86/configs/gki_defconfig).
+O driver Binder em C e o BinderFS da própria árvore do Seven são embutidos
+no mesmo `seven-kernel`. A compilação falha se o Kconfig descartar qualquer
+opção do fragmento.
 
-- No primeiro uso, o Seven baixa 2,34 GB do [Bliss OS 16.9.7 FOSS](https://sourceforge.net/projects/blissos-x86/files/Official/BlissOS16/FOSS/Generic/)
-  ou importa `Bliss-v16.9.7-x86_64-OFFICIAL-foss-20241011.iso` local. Só a
-  imagem com o SHA-256 fixado em `AndroidImage.cpp` é aceita. Ela fica
-  somente para leitura. A imagem não vem dentro da ISO do Seven OS.
-- O disco de dados ext4 cresce até 8 GiB. Em uma sessão Live, selecione
-  **Armazenamento** e escolha uma pasta gravável em disco Linux persistente
-  antes de instalar. O Seven usa a subpasta privada `.seven-android`.
-  Se as preferências da sessão forem temporárias, selecione a mesma pasta
-  na próxima inicialização. Trocar de pasta troca de aparelho, sem migrar
-  os dados. Sem disco, o modo Live precisa de memória adicional e perde
-  aplicativos e dados ao reiniciar.
-- Com KVM, a máquina usa 3 GiB de RAM, dois processadores virtuais e tela
-  de 720 × 1280. Prefira habilitar a virtualização no firmware. Sem KVM, o
-  sistema usa 4 GiB, quatro processadores e 480 × 854 para reduzir o custo de
-  renderização. A primeira inicialização por software pode levar dezenas de
-  minutos. Nos testes sem KVM, alguns serviços do Android exibiram avisos
-  de falta de resposta, especialmente durante a primeira configuração.
-  Aguarde a inicialização, escolha o app de tela inicial se solicitado e
-  revise as permissões no próprio Android. O botão com o sol acende a tela
-  em repouso. Para testar no modo Live com mais memória, use `SEVEN_QEMU_MEMORY_MIB=12288 bash seven/run-qemu.sh`
-  em um host com memória suficiente.
-- Prefira APKs universais ou x86_64 de fontes confiáveis. Esta edição não
-  traz a Play Store. Pacotes divididos, bibliotecas exclusivas de ARM, recursos
-  físicos do telefone, DRM e serviços do Google podem impedir o funcionamento.
-  O Android tem acesso à rede. A integração usa ADB em portas dinâmicas de
-  loopback e uma tela em socket Unix privado. Outros processos no mesmo
-  computador podem conseguir acessar o ADB. Evite dados sensíveis nesta prévia.
-  A atualização da imagem Android exige rever a versão e os hashes fixados.
-- Para remover um app, use as configurações do Android. Se um atalho perder
-  o destino, abra o APK novamente para reinstalar.
+O [Waydroid](https://waydro.id/) executa o ambiente Android 13 em um
+contêiner LXC sobre esse kernel. O ART, o gerenciador de pacotes e os
+serviços Android continuam necessários. As janelas chegam ao compositor
+Wayland do Seven. Esse caminho dispensa um segundo kernel, KVM, ADB e VNC.
+Os scripts QEMU do projeto continuam disponíveis para testar o Seven OS.
+
+- O serviço `seven-android-prepare` só recebe comandos de início e parada.
+  Ele verifica o tamanho e o SHA-256 dos arquivos compactados e extraídos
+  do [sistema](https://ota.waydro.id/system/lineage/waydroid_x86_64/VANILLA.json)
+  e do [vendor](https://ota.waydro.id/vendor/waydroid_x86_64/MAINLINE.json)
+  antes de publicar o par em `/usr/share/waydroid-extra/images`. Versões e
+  hashes ficam fixados em [seven-android-prepare](package/seven-android/files/runtime/seven-android-prepare).
+  Atualizá-los exige testar as duas imagens em conjunto.
+- A sessão do usuário envia uma cópia privada do APK ao Android. O Seven
+  verifica o identificador, a versão e a troca do caminho de instalação
+  antes de pedir a abertura. Um atalho aparece em **Iniciar → Todos os apps**
+  após o envio do pedido de abertura. Ele funciona sem o arquivo original.
+  Um APK alterado exige nova confirmação. Se o aplicativo tiver sido removido
+  nas configurações do Android, reabra o APK para reinstalar.
+- As imagens são compartilhadas pelo sistema. Os dados dos aplicativos ficam
+  em `~/.local/share/waydroid/data`. O modo Live é temporário e precisa de
+  memória adicional. Prefira o sistema instalado em disco para manter os dados.
+  Os discos de versões experimentais anteriores não são importados ou excluídos.
+- Use APKs individuais universais ou x86-64. Não há tradução de instruções
+  ARM nem Play Store. Apps que exigem serviços Google, DRM, sensores físicos
+  ou instalações divididas podem não funcionar. Instale apenas aplicativos
+  de origem confiável. O contêiner tem acesso à rede e compartilha o kernel.
+
+### Validação do Android
 
 Os testes `bash seven/tests/android-info/run.sh` e
-`bash seven/tests/android-ui/run.sh` exercitam a leitura de manifestos, o
-tratamento de imagens, a interface e os casos de erro sem baixar o Android.
-A validação completa exige abrir um APK assinado, aguardar a tela do app,
-fechar o Android e reabrir o aplicativo pelo Iniciar.
+`bash seven/tests/android-ui/run.sh` verificam APKs, preparação das imagens,
+fluxos de instalação e interface com dados locais de teste. O teste de
+boot do Seven verifica namespaces, memfd, montagem privada do BinderFS,
+criação dos três dispositivos e protocolo Binder de 64 bits em disco e Live.
+
+Na imagem instalada, abra um APK assinado, confira a janela, feche o app e
+reabra pelo Iniciar. Teste a atualização válida e uma com assinatura
+incompatível. Reinicie o Seven e repita a abertura. Para diagnosticar, use
+
+```sh
+journalctl -b -u seven-android-prepare -u waydroid-container
+waydroid status
+waydroid prop get sys.boot_completed
+waydroid prop get persist.waydroid.multi_windows
+waydroid app list
+```
 
 ## Área de trabalho
 

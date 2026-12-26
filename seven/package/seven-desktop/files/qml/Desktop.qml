@@ -45,7 +45,7 @@ FocusScope {
     }
 
     function glyph(name) { return "qrc:/seven/icons/" + name + (light ? "-dark" : "") + ".svg" }
-    function icon(key) { return "qrc:/seven/icons/" + (catalog[key] ? key : "seven") + ".svg" }
+    function icon(key) { return "qrc:/seven/icons/" + (catalog[key] ? key : String(key).startsWith("android:") ? "seven-android" : "seven") + ".svg" }
     function label(key) { return catalog[key] ? catalog[key][0] : "Aplicativo" }
     function titleCase(name) { return name.charAt(0).toUpperCase() + name.slice(1) }
     function togglePin(key) {

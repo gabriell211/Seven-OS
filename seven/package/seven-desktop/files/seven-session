@@ -30,5 +30,6 @@ trap cleanup EXIT INT TERM HUP
 start_optional pipewire
 sleep 1
 start_optional wireplumber
+start_optional pipewire-pulse
 
 /usr/bin/seven-desktop

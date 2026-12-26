@@ -45,7 +45,7 @@ jobs:
         with:
           persist-credentials: false
       - run: bash seven/tests/test-seven-desktop.sh
-      - name: Build Seven Android and test APK and disk image handling
+      - name: Build Seven Android and test APK and Android userspace handling
         run: |
           cmake -S seven/package/seven-android/files -B "$RUNNER_TEMP/seven-android"
           cmake --build "$RUNNER_TEMP/seven-android" --parallel 2

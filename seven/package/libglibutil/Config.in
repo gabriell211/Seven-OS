@@ -1,0 +1,15 @@
+config BR2_PACKAGE_LIBGLIBUTIL
+	bool "libglibutil"
+	depends on BR2_USE_MMU # libglib2
+	depends on BR2_USE_WCHAR # libglib2
+	depends on BR2_TOOLCHAIN_HAS_THREADS # libglib2
+	depends on !BR2_STATIC_LIBS
+	select BR2_PACKAGE_LIBGLIB2
+	help
+	  GLib utility functions used by libgbinder.
+
+	  https://github.com/sailfishos/libglibutil
+
+comment "libglibutil needs a toolchain w/ wchar, threads, dynamic library"
+	depends on BR2_USE_MMU
+	depends on !BR2_USE_WCHAR || !BR2_TOOLCHAIN_HAS_THREADS || BR2_STATIC_LIBS

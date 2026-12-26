@@ -3,326 +3,489 @@ import QtQuick
 import QtQuick.Controls
 import QtQuick.Layouts
 import QtQuick.Dialogs as Dialogs
-import Seven.Android 1.0
 
 Window {
     id: root
-    width: 826
-    height: 650
+    width: 764
+    height: 590
     minimumWidth: 490
     minimumHeight: 370
     title: "Seven Android"
     visible: true
     color: "#0b1320"
+
     readonly property color ink: "#f4f8ff"
     readonly property color muted: "#b1c0d6"
     readonly property color accent: "#61dfbd"
-    readonly property bool review: Phone.state === "review"
-    readonly property bool busy: Phone.state === "busy"
-    readonly property bool error: Phone.state === "error"
-    readonly property bool compact: height < 550
-    readonly property bool device: Phone.running && !review && !busy && !error
-    property bool confirming: false
-    property bool closeWhenOff: false
-    property string toast
-    function note(message) { toast = message; disappear.restart() }
+    readonly property color amber: "#ffd098"
+    readonly property bool compact: height < 510 || width < 580
+    readonly property int pageWidth: Math.min(width - (compact ? 40 : 76), 632)
+    readonly property int gap: compact ? 11 : 18
+    readonly property string stage: Phone.state
+    readonly property bool home: stage === "home"
+    readonly property bool review: stage === "review"
+    readonly property bool foreign: review && !!Phone.package.foreign
+    readonly property bool error: stage === "error"
+    readonly property bool installing: stage === "installing"
+    readonly property bool cancellable: stage === "busy" || stage === "preparing"
+
+    function note(text) {
+        notification.text = text
+        hideNote.restart()
+    }
+
     onClosing: event => {
-        if (Phone.running) {
+        if (Phone.state === "installing") {
             event.accepted = false
-            if (Phone.state !== "closing") confirming = true
+            note("Aguarde a conclusão para fechar a janela.")
+        } else if (cancellable) {
+            Phone.dismiss()
         }
     }
     Connections {
         target: Phone
         function onNotify(text) { root.note(text) }
         function onChanged() {
-            if (!Phone.running && root.closeWhenOff) root.close()
-            if (Phone.state === "active") {
-                root.closeWhenOff = false
-                phoneScreen.forceActiveFocus()
-            }
+            if (Phone.state === "complete") root.close()
         }
     }
     Dialogs.FileDialog {
         id: picker
-        property bool iso: false
-        title: iso ? "Imagem do Bliss OS 16.9.7 FOSS" : "Abrir aplicativo Android"
-        nameFilters: iso ? ["Imagem Android (*.iso *.ISO)"] : ["Pacote Android (*.apk *.APK)", "Todos os arquivos (*)"]
-        onAccepted: if (iso) Phone.importImage(selectedFile); else Phone.review(selectedFile)
-        function choose(image) { iso = image; open() }
+        title: "Escolher aplicativo Android"
+        nameFilters: ["Pacote Android (*.apk *.APK)", "Todos os arquivos (*)"]
+        onAccepted: Phone.review(selectedFile)
     }
-    Dialogs.FolderDialog {
-        id: location
-        title: "Escolha onde guardar o Android e seus aplicativos"
-        onAccepted: Phone.selectStorage(selectedFolder)
+    Shortcut { sequence: "Ctrl+O"; enabled: root.home && !picker.visible; onActivated: picker.open() }
+    Shortcut {
+        sequence: "Escape"
+        enabled: root.review || root.cancellable || root.error
+        onActivated: Phone.dismiss()
     }
-    component LabelText: Text {
+
+    component Copy: Text {
         color: root.ink
-        font.pixelSize: 15
         textFormat: Text.PlainText
         wrapMode: Text.Wrap
-        lineHeight: 1.08
+        font.pixelSize: root.compact ? 14 : 15
+        lineHeight: 1.10
+    }
+    component Glyph: Image {
+        required property string iconName
+        source: "qrc:/seven/icons/" + iconName + ".svg"
+        property int size: 22
+        sourceSize: Qt.size(2 * size, 2 * size)
+        width: size
+        height: size
+        Layout.preferredWidth: size
+        Layout.preferredHeight: size
+        fillMode: Image.PreserveAspectFit
+        Accessible.ignored: true
     }
     component Action: AbstractButton {
         id: button
         property bool primary: false
-        property bool destructive: false
         property string glyph
-        property string tip
-        implicitHeight: root.compact ? 36 : 42
-        implicitWidth: glyph ? 42 : label.implicitWidth + 32
+        implicitHeight: root.compact ? 40 : 46
         hoverEnabled: true
-        ToolTip.visible: hovered && !!tip
-        ToolTip.text: tip
-        ToolTip.delay: 600
-        Accessible.name: tip || text
-        opacity: enabled ? 1 : 0.45
+        Accessible.name: text
         background: Rectangle {
-            radius: 12
-            color: button.primary ? (button.hovered ? "#92f7d8" : root.accent)
-                 : button.down ? "#344764" : button.hovered ? "#263854" : "#1a293f"
-            border.color: button.visualFocus ? root.ink : button.primary ? "transparent" : "#334661"
+            radius: 13
+            color: !button.enabled ? "#1c2838" : button.primary
+                ? (button.down ? "#45bfa5" : button.hovered ? "#91f3d9" : root.accent)
+                : (button.down ? "#324864" : button.hovered ? "#263953" : "#19283d")
+            border.width: button.visualFocus ? 2 : 1
+            border.color: button.visualFocus ? root.ink : button.enabled && button.primary ? "transparent" : "#31445f"
         }
         contentItem: Item {
-            LabelText {
-                id: label
+            Row {
                 anchors.centerIn: parent
-                text: button.text
-                font.pixelSize: 14
-                font.weight: Font.DemiBold
-                color: button.primary ? "#09281f" : button.destructive ? "#ff9a9b" : root.ink
+                spacing: 9
+                Glyph { visible: !!button.glyph; iconName: button.glyph || "apps"; size: 18; anchors.verticalCenter: parent.verticalCenter }
+                Copy {
+                    text: button.text
+                    color: !button.enabled ? "#96a6bc" : button.primary ? "#06291e" : root.ink
+                    font.weight: Font.DemiBold
+                    anchors.verticalCenter: parent.verticalCenter
+                }
             }
-            Image {
-                anchors.centerIn: parent
-                width: 19; height: width; sourceSize: Qt.size(48,48)
-                source: button.glyph ? "qrc:/seven/icons/" + button.glyph + ".svg" : ""
-            }
+        }
+    }
+    component Card: Rectangle {
+        width: parent.width
+        radius: root.compact ? 14 : 18
+        color: "#17263a"
+        border.color: "#304258"
+    }
+    component Note: RowLayout {
+        required property string glyph
+        required property string body
+        property color tint: root.muted
+        width: parent.width
+        spacing: 10
+        Glyph { iconName: parent.glyph; size: 17; Layout.alignment: Qt.AlignTop }
+        Copy { Layout.fillWidth: true; text: parent.body; color: parent.tint; font.pixelSize: 13 }
+    }
+    component Field: Column {
+        required property string caption
+        required property string value
+        spacing: 3
+        Copy { width: parent.width; text: parent.caption; color: root.muted; font.pixelSize: 12 }
+        Copy {
+            width: parent.width
+            text: parent.value || "Não informada"
+            font.pixelSize: 14
+            font.weight: Font.DemiBold
+            maximumLineCount: 3
+            elide: Text.ElideRight
         }
     }
 
     Rectangle {
         anchors.fill: parent
-        visible: !root.device
         gradient: Gradient {
-            GradientStop { position: 0; color: "#122b39" }
-            GradientStop { position: 0.55; color: "#101b2b" }
+            GradientStop { position: 0; color: "#122537" }
+            GradientStop { position: 0.7; color: "#0e192a" }
             GradientStop { position: 1; color: "#0b1320" }
         }
-        Flickable {
-            anchors.fill: parent
-            contentHeight: Math.max(height, center.height + 40)
-            boundsBehavior: Flickable.StopAtBounds
-            clip: true
-            ScrollBar.vertical: ScrollBar {}
-            Column {
-                id: center
-                x: Math.round((parent.width - width) / 2)
-                y: Math.max(20, Math.round((parent.height - height)/2))
-                width: Math.min(root.width - 54, 526)
-                spacing: root.compact ? 11 : 17
-                Image {
-                    anchors.horizontalCenter: parent.horizontalCenter
-                    width: root.compact ? 54 : root.review ? 70 : 92; height: width
-                    sourceSize: Qt.size(184,184)
-                    source: "qrc:/seven/icons/seven-android.svg"
-                }
+    }
+
+    Item {
+        id: header
+        anchors.top: parent.top
+        anchors.horizontalCenter: parent.horizontalCenter
+        width: root.pageWidth
+        height: root.compact ? 56 : 80
+        Row {
+            anchors.verticalCenter: parent.verticalCenter
+            spacing: 11
+            Glyph { iconName: "seven-android"; size: root.compact ? 35 : 44 }
+            Copy {
+                anchors.verticalCenter: parent.verticalCenter
+                text: "Seven Android"
+                font.weight: Font.DemiBold
+                font.pixelSize: root.compact ? 17 : 19
+            }
+        }
+        Row {
+            anchors.right: parent.right
+            anchors.verticalCenter: parent.verticalCenter
+            spacing: 8
+            Rectangle {
+                width: 8; height: 8; radius: 4
+                anchors.verticalCenter: parent.verticalCenter
+                color: Phone.ready ? root.accent : "#92b6ec"
+            }
+            Copy {
+                text: Phone.ready ? "Android pronto" : "Primeiro uso"
+                color: Phone.ready ? root.accent : root.muted
+                font.pixelSize: 13
+            }
+        }
+        Rectangle { anchors.bottom: parent.bottom; width: parent.width; height: 1; color: "#293c51" }
+    }
+
+    Flickable {
+        id: scroll
+        anchors.top: header.bottom
+        anchors.bottom: footer.top
+        width: parent.width
+        contentHeight: Math.max(height, page.height + root.gap * 2)
+        clip: true
+        boundsBehavior: Flickable.StopAtBounds
+        ScrollBar.vertical: ScrollBar {
+            policy: scroll.contentHeight > scroll.height ? ScrollBar.AlwaysOn : ScrollBar.AlwaysOff
+        }
+        Connections {
+            target: root
+            function onStageChanged() { scroll.contentY = 0 }
+        }
+
+        Column {
+            id: page
+            width: root.pageWidth
+            x: Math.round((scroll.width - width) / 2)
+            y: Math.max(root.gap, Math.round((scroll.height - height) / 2))
+            spacing: root.gap
+
+            Item {
+                visible: root.home
+                width: parent.width
+                height: Math.max(welcome.height, artwork.visible ? 142 : 0)
                 Column {
-                    width: parent.width; spacing: 6
-                    LabelText {
-                        width: parent.width
-                        font.pixelSize: root.compact ? 23 : 27
-                        font.weight: Font.DemiBold
-                        horizontalAlignment: Text.AlignHCenter
-                        text: root.review ? "Instalar aplicativo?" : root.error ? "Atenção" : "Seven Android"
-                    }
-                    LabelText {
-                        width: parent.width
-                        color: root.muted; horizontalAlignment: Text.AlignHCenter
-                        text: root.busy || root.error ? Phone.message
-                            : root.review ? "Confira o pacote e instale apenas se confiar na origem."
-                            : Phone.ready ? "Abra um APK ou acesse seu celular virtual."
-                            : "Use aplicativos Android em uma janela do Seven OS."
-                    }
-                }
-                Rectangle {
-                    width: parent.width; height: packageDetails.height + 28
-                    radius: 16; color: "#19283b"; border.color: "#30465c"
-                    visible: root.review
+                    id: welcome
+                    width: parent.width - (artwork.visible ? 210 : 0)
+                    spacing: root.compact ? 7 : 13
+                    anchors.verticalCenter: parent.verticalCenter
                     Column {
-                        id: packageDetails
-                        width: parent.width - 36; anchors.centerIn: parent; spacing: 5
-                        LabelText {
-                            width: parent.width
-                            text: Phone.package.name || ""
-                            elide: Text.ElideMiddle; maximumLineCount: 1
-                            font.weight: Font.DemiBold; font.pixelSize: 17
+                        Copy { text: "Aplicativos Android"; font.pixelSize: root.compact ? 23 : 31; font.weight: Font.Bold }
+                        Copy { text: "em janelas do Seven"; color: root.accent; font.pixelSize: root.compact ? 23 : 31; font.weight: Font.Bold }
+                    }
+                    Copy {
+                        width: parent.width
+                        color: root.muted
+                        text: "O Android e o Seven OS compartilham o mesmo kernel Linux."
+                    }
+                }
+                Item {
+                    id: artwork
+                    visible: !root.compact && parent.width > 550
+                    anchors.right: parent.right
+                    anchors.verticalCenter: parent.verticalCenter
+                    width: 190
+                    height: 142
+                    Accessible.ignored: true
+                    Rectangle {
+                        x: 42; y: 8; width: 136; height: 100; radius: 14
+                        color: "#213e55"; border.color: "#446a82"
+                        Row {
+                            x: 13; y: 10; spacing: 5
+                            Repeater {
+                                model: 3
+                                Rectangle { width: 5; height: 5; radius: 3; color: "#9ec2d4" }
+                            }
                         }
-                        LabelText { width: parent.width; text: Phone.package.id || ""; color: root.accent; maximumLineCount: 2; elide: Text.ElideRight }
-                        LabelText {
-                            width: parent.width; color: root.muted
-                            font.pixelSize: 13
-                            text: [Phone.package.version ? "Versão " + Phone.package.version : "", Phone.package.size, Phone.package.architecture].filter(Boolean).join("   •   ")
+                    }
+                    Rectangle {
+                        x: 8; y: 35; width: 144; height: 99; radius: 14
+                        border.color: "#508a88"
+                        gradient: Gradient {
+                            GradientStop { position: 0; color: "#245457" }
+                            GradientStop { position: 1; color: "#162f42" }
                         }
-                        LabelText {
-                            visible: !!Phone.package.foreign
-                            width: parent.width; font.pixelSize: 13; color: "#ffca85"
-                            text: "Não há código x86 neste pacote. O aplicativo pode ser incompatível."
+                        Rectangle { x: 13; y: 12; width: 43; height: 4; radius: 2; color: "#84cfc5" }
+                        Row {
+                            x: 13; y: 29; spacing: 8
+                            Repeater {
+                                model: ["#70dfbd", "#91b8ff", "#e0b5fb"]
+                                Column {
+                                    required property string modelData
+                                    spacing: 7
+                                    Rectangle { width: 34; height: 34; radius: 10; color: parent.modelData }
+                                    Rectangle { width: 29; height: 3; radius: 2; color: "#86a3b7" }
+                                    Rectangle { width: 19; height: 3; radius: 2; color: "#537d90" }
+                                }
+                            }
                         }
                     }
                 }
-                Rectangle {
-                    visible: !root.busy && !root.error && !Phone.ready
-                    width: parent.width; height: first.height + 26
-                    radius: 14; color: "#122e35"; border.color: "#285151"
-                    Column {
-                        id: first
-                        width: parent.width - 34; anchors.centerIn: parent; spacing: 4
-                        LabelText { text: "Primeiro uso   •   Download de 2,34 GB"; color: root.accent; font.weight: Font.DemiBold }
-                        LabelText {
-                            width: parent.width; color: "#c2d8db"; font.pixelSize: 13
-                            text: "O Seven baixará o Bliss OS 16.9.7 FOSS do SourceForge. O disco virtual usa até 8 GiB adicionais conforme você instala apps. Sem Play Store."
-                        }
-                    }
-                }
-                LabelText {
-                    visible: !Phone.accelerated && !root.busy && !root.error
-                    width: parent.width; horizontalAlignment: Text.AlignHCenter
-                    text: "Sem aceleração KVM. A inicialização e os apps podem ficar lentos."
-                    color: "#fac289"; font.pixelSize: 13
-                }
-                ProgressBar {
-                    visible: root.busy
+            }
+
+            Column {
+                visible: root.review
+                width: parent.width
+                spacing: 5
+                Copy {
                     width: parent.width
-                    indeterminate: Phone.percent < 0
-                    value: Math.max(0, Phone.percent) / 100
+                    text: root.foreign ? "Aplicativo incompatível" : "Instalar aplicativo?"
+                    font.pixelSize: root.compact ? 22 : 27
+                    font.weight: Font.DemiBold
                 }
-                LabelText {
-                    visible: root.busy && Phone.percent >= 0
-                    text: Phone.percent + "%"
-                    anchors.horizontalCenter: parent.horizontalCenter
-                    color: root.accent
+                Copy {
+                    width: parent.width
+                    color: root.foreign ? root.amber : root.muted
+                    text: root.foreign ? "Este APK exige outra arquitetura. Escolha uma versão x86_64 ou universal."
+                                       : "Confirme apenas se você confiar na origem deste APK."
                 }
-                Row {
-                    anchors.horizontalCenter: parent.horizontalCenter; spacing: 10
-                    Action {
-                        text: root.error ? "Voltar" : root.review || root.busy ? "Cancelar" : "Escolher APK"
-                        onClicked: if (root.review || root.busy || root.error) Phone.dismiss(); else picker.choose(false)
+            }
+            Card {
+                visible: root.review
+                height: details.height + (root.compact ? 24 : 36)
+                Column {
+                    id: details
+                    anchors.centerIn: parent
+                    width: parent.width - 36
+                    spacing: root.compact ? 9 : 14
+                    RowLayout {
+                        width: parent.width
+                        spacing: 13
+                        Glyph { iconName: "file"; size: root.compact ? 34 : 42 }
+                        Column {
+                            Layout.fillWidth: true
+                            Layout.minimumWidth: 0
+                            spacing: 3
+                            Copy {
+                                width: parent.width
+                                text: Phone.package.name || ""
+                                font.pixelSize: 17
+                                font.weight: Font.DemiBold
+                                maximumLineCount: 1
+                                elide: Text.ElideMiddle
+                            }
+                            Copy { width: parent.width; text: Phone.package.id || ""; color: root.accent; font.pixelSize: 14 }
+                        }
                     }
-                    Action {
-                        visible: !root.busy && !root.error
-                        primary: true
-                        text: root.review ? (Phone.ready ? "Instalar e abrir" : "Baixar e instalar")
-                             : Phone.ready ? "Iniciar Android" : "Baixar Android"
-                        onClicked: Phone.accept()
+                    Rectangle { width: parent.width; height: 1; color: "#304258" }
+                    Row {
+                        width: parent.width
+                        Field { width: parent.width * 0.32; caption: "Versão"; value: Phone.package.version || "" }
+                        Field { width: parent.width * 0.28; caption: "Tamanho"; value: Phone.package.size || "" }
+                        Field { width: parent.width * 0.40; caption: "Arquitetura"; value: Phone.package.architecture || "" }
                     }
                 }
-                Row {
-                    visible: !root.busy && !root.error && !Phone.running
-                    anchors.horizontalCenter: parent.horizontalCenter; spacing: 10
-                    Action {
-                        visible: !Phone.ready
-                        text: root.review ? "Usar ISO local e instalar" : "Usar ISO local"
-                        onClicked: picker.choose(true)
+            }
+            Card {
+                visible: (root.home || root.review) && !root.foreign && (!Phone.ready || root.home)
+                height: infoRow.height + (root.compact ? 22 : 34)
+                color: "#122e35"
+                border.color: "#295255"
+                RowLayout {
+                    id: infoRow
+                    width: parent.width - 36
+                    anchors.centerIn: parent
+                    spacing: 15
+                    Rectangle {
+                        visible: !root.compact
+                        Layout.alignment: Qt.AlignTop
+                        width: 38; height: 38; radius: 12
+                        color: "#214c51"
+                        Glyph { iconName: Phone.ready ? "apps" : "download"; anchors.centerIn: parent }
                     }
-                    Action {
-                        text: "Armazenamento"
-                        tip: Phone.storage
-                        onClicked: location.open()
+                    Column {
+                        Layout.fillWidth: true
+                        Layout.minimumWidth: 0
+                        spacing: 5
+                        Copy {
+                            width: parent.width
+                            color: root.accent
+                            font.weight: Font.DemiBold
+                            text: Phone.ready ? "Instale um APK" : root.compact
+                                ? "Download de 1,04 GB • Reserve 4 GiB livres" : "Preparação inicial"
+                        }
+                        Copy {
+                            width: parent.width
+                            color: "#c8dedd"
+                            font.pixelSize: 14
+                            text: Phone.ready ? "Escolha um APK para conferir a versão e a compatibilidade antes de instalar."
+                                : (root.compact ? "Você só precisa de internet na primeira vez."
+                                                : "O Seven baixa 1,04 GB pela internet apenas na primeira vez. Reserve 4 GiB livres.")
+                                  + (root.home ? " Ao terminar, o Seven abre as configurações do Android." : "")
+                        }
                     }
                 }
-                LabelText {
-                    visible: !root.busy && !root.error && !Phone.running && Phone.volatileStorage
-                    width: parent.width; color: "#ffca85"; font.pixelSize: 13
-                    horizontalAlignment: Text.AlignHCenter
-                    text: "Nesta sessão, os dados ficam na RAM e serão apagados ao reiniciar. Selecione um disco para preservá-los."
+            }
+            Note {
+                visible: (root.home || root.review) && !root.foreign
+                glyph: "info"
+                body: root.home ? "O Android vem sem a Play Store. Use apenas APKs de fontes confiáveis."
+                                : "Este aplicativo abrirá em uma janela do Seven. O Android vem sem a Play Store."
+            }
+            Note {
+                visible: Phone.volatileStorage && (root.home || root.review) && !root.foreign
+                glyph: "drive"
+                tint: root.amber
+                body: "Sessão temporária. Aplicativos e dados do Android serão apagados ao reiniciar."
+            }
+
+            Column {
+                visible: root.error || root.cancellable || root.installing
+                width: parent.width
+                spacing: root.gap
+                Rectangle {
+                    width: 54; height: 54; radius: 17
+                    color: root.error ? "#49352e" : "#214c51"
+                    Glyph {
+                        anchors.centerIn: parent
+                        iconName: root.error ? "info" : root.stage === "preparing" ? "download" : "apps"
+                        size: 26
+                    }
+                }
+                Copy {
+                    width: parent.width
+                    font.pixelSize: root.compact ? 22 : 27
+                    font.weight: Font.DemiBold
+                    text: root.error ? "Não foi possível continuar"
+                        : root.installing ? (!Phone.package.id ? "Abrindo configurações" : Phone.package.known ? "Abrindo aplicativo" : "Instalando aplicativo")
+                        : root.stage === "preparing" ? "Preparando o Android" : "Aguarde um momento"
+                }
+                Copy { width: parent.width; text: Phone.message; color: root.error ? root.amber : root.muted }
+                RowLayout {
+                    visible: !root.error
+                    width: parent.width
+                    spacing: 15
+                    ProgressBar {
+                        id: bar
+                        Layout.fillWidth: true
+                        indeterminate: Phone.percent < 0
+                        value: Math.max(0, Phone.percent) / 100
+                        Accessible.name: Phone.message
+                        background: Rectangle { implicitHeight: 7; radius: 4; color: "#263953" }
+                        contentItem: Item {
+                            implicitHeight: 7
+                            Rectangle {
+                                width: parent.width * (bar.indeterminate ? 0.28 : bar.visualPosition)
+                                height: parent.height
+                                radius: 4; color: root.accent
+                                x: bar.indeterminate ? (parent.width - width) * phase : 0
+                                property real phase: 0
+                                SequentialAnimation on phase {
+                                    running: bar.visible && bar.indeterminate
+                                    loops: Animation.Infinite
+                                    NumberAnimation { to: 1; duration: 850; easing.type: Easing.InOutSine }
+                                    NumberAnimation { to: 0; duration: 850; easing.type: Easing.InOutSine }
+                                }
+                            }
+                        }
+                    }
+                    Copy { visible: !bar.indeterminate; text: Phone.percent + "%"; color: root.accent }
                 }
             }
         }
     }
 
     Item {
-        anchors.fill: parent
-        visible: root.device
-        PhoneScreen {
-            id: phoneScreen
-            anchors.fill: parent
-            anchors.topMargin: status.visible ? status.height : 0
-            anchors.bottomMargin: nav.height + 14
-            socketPath: Phone.socketPath
-            focus: root.device
-        }
-        LabelText {
-            width: Math.min(root.width-60, 440)
-            anchors.centerIn: parent
-            horizontalAlignment: Text.AlignHCenter
-            visible: !phoneScreen.connected
-            text: phoneScreen.error || "Conectando à tela do Android…"
-        }
-        Rectangle {
-            id: status
+        id: footer
+        anchors.bottom: parent.bottom
+        anchors.horizontalCenter: parent.horizontalCenter
+        width: root.pageWidth
+        height: root.compact ? 64 : 88
+        Rectangle { width: parent.width; height: 1; color: "#293c51" }
+        RowLayout {
             width: parent.width
-            height: statusText.height + 18
-            visible: Phone.state !== "active" && !!Phone.message
-            color: "#173537"
-            LabelText {
-                id: statusText
-                anchors.centerIn: parent; width: parent.width - 24
-                text: Phone.message; color: root.accent; font.pixelSize: 13
+            anchors.verticalCenter: parent.verticalCenter
+            spacing: 12
+            Action {
+                objectName: "secondary"
+                Layout.fillWidth: true
+                Layout.preferredWidth: 1
+                visible: root.home || root.review
+                text: root.review ? "Cancelar" : !Phone.ready ? "Preparar Android"
+                    : root.compact ? "Configurações" : "Configurações do Android"
+                glyph: root.home ? (Phone.ready ? "apps" : "download") : ""
+                onClicked: if (root.home) Phone.accept(); else Phone.dismiss()
+            }
+            Action {
+                objectName: "primary"
+                Layout.fillWidth: true
+                Layout.preferredWidth: 1
+                visible: root.home || root.review || root.error || root.cancellable
+                enabled: !root.foreign
+                primary: !root.cancellable
+                text: root.home ? "Escolher APK" : root.error ? "Voltar" : root.review
+                    ? (Phone.ready ? "Instalar e abrir" : "Preparar e instalar") : "Cancelar"
+                onClicked: {
+                    if (root.home) picker.open()
+                    else if (root.review && !root.foreign) Phone.accept()
+                    else Phone.dismiss()
+                }
+            }
+            Copy {
+                visible: root.installing
+                Layout.fillWidth: true
                 horizontalAlignment: Text.AlignHCenter
-            }
-        }
-        Row {
-            id: nav
-            anchors.bottom: parent.bottom; anchors.bottomMargin: 7
-            anchors.horizontalCenter: parent.horizontalCenter
-            spacing: 8
-            Repeater {
-                model: [
-                    ["back", "Voltar", 4], ["home", "Início", 3], ["apps", "Aplicativos recentes", 187],
-                    ["minus", "Diminuir volume", 25], ["plus", "Aumentar volume", 24],
-                    ["sun", "Acender a tela", 224]
-                ]
-                delegate: Action {
-                    required property var modelData
-                    glyph: modelData[0]; tip: modelData[1]
-                    onClicked: { Phone.key(modelData[2]); phoneScreen.forceActiveFocus() }
-                }
-            }
-            Action { glyph: "file"; tip: "Abrir outro APK"; enabled: Phone.state === "active"; onClicked: picker.choose(false) }
-            Action { glyph: "power"; tip: "Desligar"; onClicked: root.confirming = true }
-        }
-    }
-    Rectangle {
-        visible: root.confirming
-        anchors.fill: parent; color: "#af040b16"
-        MouseArea { anchors.fill: parent }
-        Rectangle {
-            anchors.centerIn: parent
-            width: Math.min(root.width - 36, 463); height: question.height + 44
-            color: "#152238"; border.color: "#39516b"; radius: 19
-            Column {
-                id: question
-                anchors.centerIn: parent
-                width: parent.width - 36; spacing: 16
-                LabelText { text: "Desligar o Android?"; font.pixelSize: 20; font.weight: Font.DemiBold }
-                LabelText { width: parent.width; color: root.muted; text: "Salve o que estiver fazendo. Forçar o encerramento pode causar perda de dados." }
-                Row {
-                    anchors.horizontalCenter: parent.horizontalCenter
-                    spacing: 8
-                    Action { text: "Cancelar"; onClicked: root.confirming = false }
-                    Action { text: "Forçar"; destructive: true; onClicked: { root.confirming = false; root.closeWhenOff = true; Phone.shutdown(true) } }
-                    Action { text: "Desligar"; primary: true; onClicked: { root.confirming = false; root.closeWhenOff = true; Phone.shutdown(false) } }
-                }
+                color: root.muted
+                text: "Esta janela fechará quando o aplicativo abrir."
             }
         }
     }
     Rectangle {
-        x: (root.width - width)/2; y: 16; width: Math.min(480, root.width-30)
-        height: notice.implicitHeight + 22
-        radius: 12; color: "#30485f"
-        visible: disappear.running
-        LabelText { id: notice; width: parent.width - 24; anchors.centerIn: parent; text: root.toast; font.pixelSize: 14 }
+        anchors.horizontalCenter: parent.horizontalCenter
+        y: 8
+        width: root.pageWidth
+        height: notification.height + 24
+        radius: 12
+        color: "#2c415a"
+        visible: hideNote.running
+        Copy { id: notification; width: parent.width - 30; anchors.centerIn: parent; horizontalAlignment: Text.AlignHCenter }
     }
-    Timer { id: disappear; interval: 5000 }
-    Shortcut { sequence: "Ctrl+O"; enabled: !root.busy && !root.review && !root.confirming && !root.error && (!Phone.running || Phone.state === "active"); onActivated: picker.choose(false) }
+    Timer { id: hideNote; interval: 4500 }
 }

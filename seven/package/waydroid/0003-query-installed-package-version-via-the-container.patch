@@ -1,0 +1,76 @@
+Subject: [PATCH 3/3] Query the installed package through the container
+
+The platform API acknowledges the asynchronous install request before
+Android has finished installing. Query the package manager as Android's
+shell user with fixed arguments and an exact package match. Include an
+opaque digest of the installed code path to distinguish reinstalls of
+the same version without exposing the private Android path to Seven.
+
+Upstream: Not applicable [Seven OS integration]
+
+--- a/tools/actions/container_manager.py
++++ b/tools/actions/container_manager.py
+@@ -1,7 +1,10 @@
+ # Copyright 2021 Erfan Abdi
+ # SPDX-License-Identifier: GPL-3.0-or-later
+
++import hashlib
+ import logging
++import re
++import subprocess
+ import os
+ import glob
+ import signal
+@@ -22,6 +25,28 @@
+         self.looper = looper
+         dbus.service.Object.__init__(self, bus, object_path)
+
++    @dbus.service.method("id.waydro.ContainerManager", in_signature='s', out_signature='s')
++    def GetPackageVersion(self, package):
++        if len(package) > 255 or not re.fullmatch(
++                r"[A-Za-z][A-Za-z0-9_]*(?:\.[A-Za-z][A-Za-z0-9_]*)+", package):
++            raise ValueError("Invalid Android package name")
++        if not hasattr(self.args, "session") or helpers.lxc.status(self.args) != "RUNNING":
++            raise RuntimeError("Android session is not running")
++        command = ["/usr/bin/lxc-attach", "-P", tools.config.defaults["lxc"],
++                   "-n", "waydroid", "--clear-env", "--uid=2000", "--gid=2000",
++                   "--", "/system/bin/cmd", "package", "list", "packages",
++                   "-f", "--show-versioncode", "--user", "0", package]
++        result = subprocess.run(command, check=True, text=True, timeout=5,
++                                stdin=subprocess.DEVNULL, stdout=subprocess.PIPE)
++        for line in result.stdout.splitlines():
++            match = re.fullmatch(r"package:(/.+)=([^= ]+) versionCode:([0-9]+)", line)
++            if not match:
++                raise RuntimeError("Unexpected Android package metadata")
++            path, name, version = match.groups()
++            if name == package:
++                return version + " " + hashlib.sha256(path.encode()).hexdigest()
++        return ""
++
+     @helpers.logging.log_exceptions
+     @dbus.service.method("id.waydro.ContainerManager", in_signature='a{ss}', out_signature='', sender_keyword="sender", connection_keyword="conn")
+     def Start(self, session, sender, conn):
+--- a/tools/helpers/arguments.py
++++ b/tools/helpers/arguments.py
+@@ -87,6 +87,8 @@
+     intent.add_argument('ACTION', help="action name")
+     intent.add_argument('URI', help="data uri")
+     sub.add_parser("list", help="list installed applications")
++    version = sub.add_parser("version", help="show version code and installation fingerprint")
++    version.add_argument("PACKAGE", help="Android package name")
+     return ret
+
+ def arguments_prop(subparser):
+--- a/tools/__init__.py
++++ b/tools/__init__.py
+@@ -97,6 +97,10 @@
+                 actions.app_manager.intent(args)
+             elif args.subaction == "list":
+                 actions.app_manager.list(args)
++            elif args.subaction == "version":
++                value = helpers.ipc.DBusContainerService().GetPackageVersion(args.PACKAGE)
++                if value:
++                    print(value)
+             else:
+                 logging.info(
+                     "Run waydroid {} -h for usage information.".format(args.action))

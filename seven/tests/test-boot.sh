@@ -13,10 +13,11 @@ check_log() {
     tr -d '\r' < "$log" | awk -v mode="$mode" '
       /Kernel panic|not syncing|VFS: Unable to mount root|SEVEN_BOOT_FAILED/ { failed=1 }
       $0 == "SEVEN_INIT_STARTED " mode { if (step != 0) failed=1; step=1 }
-      $0 == "SEVEN_DESKTOP_OK " mode && step == 1 { step=2 }
-      $0 == "SEVEN_WIN_SMOKE_OK" && step == 2 && mode == "disk" { step=3 }
-      $0 == "SEVEN_BOOT_OK " mode && step == (mode == "disk" ? 3 : 2) { step=4 }
-      END { exit (failed || step != 4) }'
+      $0 == "SEVEN_BINDER_OK " mode && step == 1 { step=2 }
+      $0 == "SEVEN_DESKTOP_OK " mode && step == 2 { step=3 }
+      $0 == "SEVEN_WIN_SMOKE_OK" && step == 3 && mode == "disk" { step=4 }
+      $0 == "SEVEN_BOOT_OK " mode && step == (mode == "disk" ? 4 : 3) { step=5 }
+      END { exit (failed || step != 5) }'
 }
 
 if [[ "${1:-}" == --check-log ]]; then

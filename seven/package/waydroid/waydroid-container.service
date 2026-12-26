@@ -1,0 +1,15 @@
+[Unit]
+Description=Seven Android container manager
+After=dbus.service
+Requires=dbus.service
+ConditionKernelCommandLine=!seven.recovery=1
+ConditionPathExists=/var/lib/waydroid/.seven-ready
+ConditionFileNotEmpty=/var/lib/waydroid/waydroid.cfg
+ConditionFileNotEmpty=/var/lib/waydroid/lxc/waydroid/config
+ConditionPathIsDirectory=/var/lib/waydroid/rootfs
+
+[Service]
+Type=dbus
+BusName=id.waydro.Container
+ExecStart=/usr/bin/waydroid container start
+UMask=0022

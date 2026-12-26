@@ -1,11 +1,12 @@
 #include "Phone.hpp"
-#include "PhoneScreen.hpp"
 
 #include <QCryptographicHash>
 #include <QDir>
+#include <QFont>
 #include <QGuiApplication>
 #include <QQmlApplicationEngine>
 #include <QQmlContext>
+#include <QQuickItem>
 #include <QQuickWindow>
 #include <QTemporaryFile>
 #include <QTest>
@@ -56,13 +57,12 @@ int main(int argc, char **argv)
     app.setOrganizationName("Seven OS");
     app.setApplicationName("seven-android-test");
     app.setFont(QFont("Cantarell"));
-    CHECK(app.arguments().size() == 2);
+    CHECK(app.arguments().size() == 3);
     const auto apk = app.arguments().at(1);
     QTemporaryDir storage;
     CHECK(storage.isValid());
     const QDir dir(storage.path());
-    Phone phone(storage.path(), qEnvironmentVariable("XDG_RUNTIME_DIR"));
-    qmlRegisterType<PhoneScreen>("Seven.Android", 1, 0, "PhoneScreen");
+    Phone phone(storage.path());
     QQmlApplicationEngine engine;
     bool warning = false;
     QObject::connect(&engine, &QQmlEngine::warnings, &app, [&](const auto &) { warning = true; });
@@ -71,13 +71,11 @@ int main(int argc, char **argv)
     CHECK(engine.rootObjects().size() == 1);
     auto *window = qobject_cast<QQuickWindow *>(engine.rootObjects().first());
     CHECK(window && QTest::qWaitForWindowExposed(window));
-    auto *screen = window->findChild<PhoneScreen *>();
-    CHECK(screen && !screen->connected() && !phone.running() && !phone.ready());
     CHECK(!QImage(":/seven/icons/seven-android.svg").isNull());
     auto *root = window->contentItem();
     const auto home = [&] {
         return phone.state() == "home" && !phone.busy() && phone.package().isEmpty()
-            && visibleText(root, "Escolher APK") && dir.isEmpty();
+            && visibleText(root, "Escolher APK") && dir.entryList({"install-*"}, QDir::Dirs).isEmpty();
     };
     CHECK(home());
     frame(window, "home");
@@ -99,27 +97,29 @@ int main(int argc, char **argv)
     CHECK(file.open(QIODevice::ReadOnly));
     CHECK(details.value("digest").toByteArray() == QCryptographicHash::hash(file.readAll(), QCryptographicHash::Sha256).toHex());
     CHECK(visibleText(root, "Calculadora.apk") && visibleText(root, "org.exemplo.calculadora"));
-    CHECK(visibleText(root, "Baixar e instalar") && visibleText(root, "Cancelar"));
+    const auto installLabel = phone.ready() ? "Instalar e abrir" : "Preparar e instalar";
+    auto *install = visibleText(root, installLabel);
+    CHECK(install && install->isEnabled() && visibleText(root, "Cancelar"));
     frame(window, "review");
     const auto original = window->size();
     window->resize(490, 370);
     CHECK(QTest::qWaitFor([&] { return root->size() == QSize(490, 370); }));
     frame(window, "compact");
     auto *cancel = visibleText(root, "Cancelar");
-    CHECK(cancel);
-    if (!onScreen(cancel)) {
-        auto *scroll = cancel->parentItem();
-        while (scroll && !scroll->property("contentY").isValid()) scroll = scroll->parentItem();
-        CHECK(scroll);
-        const auto bottom = scroll->property("contentHeight").toReal() - scroll->height();
-        CHECK(bottom > 0 && scroll->setProperty("contentY", bottom));
-        CHECK(QTest::qWaitFor([&] { return onScreen(cancel); }));
-    }
-    frame(window, "compact-actions");
+    CHECK(cancel && onScreen(cancel) && onScreen(install));
     press(window, "Cancelar");
     CHECK(QTest::qWaitFor(home));
     window->resize(original);
     CHECK(QTest::qWaitFor([&] { return root->size() == original; }));
+
+    phone.review(QUrl::fromLocalFile(app.arguments().at(2)));
+    CHECK(QTest::qWaitFor([&] { return phone.state() == "review" && !phone.busy(); }));
+    CHECK(phone.package().value("foreign").toBool());
+    CHECK(visibleText(root, "Aplicativo incompatível"));
+    CHECK(!install->isEnabled());
+    frame(window, "incompatible");
+    QTest::keyClick(window, Qt::Key_Escape);
+    CHECK(QTest::qWaitFor(home));
 
     QTemporaryFile broken(QDir::tempPath() + "/invalido-XXXXXX.apk");
     CHECK(broken.open());
@@ -128,7 +128,7 @@ int main(int argc, char **argv)
     phone.review(QUrl::fromLocalFile(broken.fileName()));
     CHECK(QTest::qWaitFor([&] { return phone.state() == "error" && !phone.busy(); }));
     CHECK(!phone.message().isEmpty() && visibleText(root, phone.message()));
-    CHECK(!visibleText(root, "Baixar e instalar") && phone.package().isEmpty());
+    CHECK(!visibleText(root, installLabel) && phone.package().isEmpty());
     frame(window, "error");
     press(window, "Voltar");
     CHECK(QTest::qWaitFor(home));
@@ -136,19 +136,9 @@ int main(int argc, char **argv)
     CHECK(!Device::validId("com.example.notes\n") && !Device::validId("com.example notes")
           && !Device::validId("example") && !Device::validId("com.example&"));
     phone.openInstalled("com.example.notes");
-    CHECK(phone.state() == "error" && !phone.running());
+    CHECK(phone.state() == "error" && !phone.busy());
     phone.dismiss();
     CHECK(home());
-    QTemporaryDir volume;
-    CHECK(volume.isValid());
-    const QString originalLocation = phone.storage();
-    phone.selectStorage(QUrl("https://example.org/path"));
-    CHECK(phone.storage() == originalLocation);
-    phone.selectStorage(QUrl::fromLocalFile(volume.path()));
-    CHECK(phone.storage() == volume.filePath(".seven-android"));
-    CHECK(QFileInfo(phone.storage()).isDir() && !phone.ready());
-    Phone reopened(storage.path(), qEnvironmentVariable("XDG_RUNTIME_DIR"));
-    CHECK(reopened.storage() == phone.storage());
-    CHECK(!warning && !phone.running() && !phone.ready() && !screen->connected());
-    qInfo("Seven Android opening, APK review, cancellation, cleanup and invalid file handling passed.");
+    CHECK(!warning);
+    qInfo("Seven Android opening, review, architecture checks, cancellation and error handling passed.");
 }

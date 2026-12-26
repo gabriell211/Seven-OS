@@ -1,0 +1,15 @@
+[Unit]
+Description=Prepare verified Android userspace for the Seven kernel
+ConditionKernelCommandLine=!seven.recovery=1
+After=network.target dbus.service
+Requires=dbus.service
+
+[Service]
+Type=oneshot
+RuntimeDirectory=seven-android
+RuntimeDirectoryMode=0755
+RuntimeDirectoryPreserve=yes
+UMask=0022
+TimeoutStartSec=60min
+TimeoutStopSec=10s
+ExecStart=/usr/bin/python3 -I /usr/libexec/seven-android-prepare

@@ -18,8 +18,7 @@ define SEVEN_DESKTOP_USERS
 	- - audio -1 - - - - -
 	- - plugdev -1 - - - - -
 	- - netdev -1 - - - - -
-	- - kvm -1 - - - - -
-	seven 1000 seven 1000 * /home/seven /bin/sh video,render,input,audio,plugdev,netdev,kvm Seven Desktop User
+	seven 1000 seven 1000 * /home/seven /bin/sh video,render,input,audio,plugdev,netdev Seven Desktop User
 endef
 
 define SEVEN_DESKTOP_INSTALL_SESSION

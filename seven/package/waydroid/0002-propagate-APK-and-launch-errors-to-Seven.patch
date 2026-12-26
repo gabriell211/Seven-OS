@@ -1,0 +1,191 @@
+Subject: [PATCH 2/3] Propagate APK and launch errors to Seven
+
+Return failures to the caller instead of only logging them. Stage each
+APK in a private directory, make the payload readable to the Android
+package installer and remove it after the synchronous Binder call.
+The caller must still confirm installation after Android processes the
+asynchronous PackageInstaller commit. Keep app list records on one
+line even if an application label contains a line break.
+
+Upstream: Not applicable [Seven OS integration]
+
+--- a/tools/__init__.py
++++ b/tools/__init__.py
+@@ -52,7 +52,7 @@
+         if not actions.initializer.is_initialized(args) and \
+                 args.action not in ("init", "container", "first-launch", "log", "bugreport"):
+             print('Waydroid is not initialized, run "waydroid init"')
+-            return 0
++            return 1
+
+         if args.action == "init":
+             if args.client:
+--- a/tools/actions/app_manager.py
++++ b/tools/actions/app_manager.py
+@@ -3,6 +3,7 @@
+ import logging
+ import os
+ import shutil
++import tempfile
+ import time
+ import tools.config
+ import tools.helpers.props
+@@ -12,30 +13,28 @@
+ import dbus
+
+ def install(args):
++    tools.helpers.ipc.DBusSessionService()
++    cm = tools.helpers.ipc.DBusContainerService()
++    state = cm.GetSession().get("state")
++    if state not in ("RUNNING", "FROZEN"):
++        raise RuntimeError("Waydroid session is stopped")
++    if state == "FROZEN":
++        cm.Unfreeze()
+     try:
+-        tools.helpers.ipc.DBusSessionService()
+-
+-        cm = tools.helpers.ipc.DBusContainerService()
+-        session = cm.GetSession()
+-        if session["state"] == "FROZEN":
+-            cm.Unfreeze()
+-
+-        tmp_dir = tools.config.session_defaults["waydroid_data"] + "/waydroid_tmp"
+-        if not os.path.exists(tmp_dir):
+-            os.makedirs(tmp_dir)
+-
+-        shutil.copyfile(args.PACKAGE, tmp_dir + "/base.apk")
+-        platformService = IPlatform.get_service(args)
+-        if platformService:
+-            platformService.installApp("/data/waydroid_tmp/base.apk")
+-        else:
+-            logging.error("Failed to access IPlatform service")
+-        os.remove(tmp_dir + "/base.apk")
+-
+-        if session["state"] == "FROZEN":
++        platform = IPlatform.get_service(args)
++        if not platform:
++            raise RuntimeError("Failed to access IPlatform service")
++        data = tools.config.session_defaults["waydroid_data"]
++        with tempfile.TemporaryDirectory(prefix="waydroid_tmp-", dir=data) as tmp_dir:
++            with open(args.PACKAGE, "rb") as src, open(os.path.join(tmp_dir, "base.apk"), "xb") as dst:
++                shutil.copyfileobj(src, dst)
++                os.fchmod(dst.fileno(), 0o644)
++            apk = "/data/" + os.path.basename(tmp_dir) + "/base.apk"
++            if platform.installApp(apk) != 0:
++                raise RuntimeError("Android rejected the APK installation request")
++    finally:
++        if state == "FROZEN":
+             cm.Freeze()
+-    except (dbus.DBusException, KeyError):
+-        logging.error("WayDroid session is stopped")
+
+ def remove(args):
+     try:
+@@ -72,22 +71,21 @@
+         tools.actions.session_manager.start(args, launchNow, background=False)
+
+ def launch(args):
+-    def justLaunch():
+-        platformService = IPlatform.get_service(args)
+-        if platformService:
+-            platformService.setprop("waydroid.active_apps", args.PACKAGE)
+-            platformService.launchApp(args.PACKAGE)
+-            multiwin = platformService.getprop(
+-                "persist.waydroid.multi_windows", "false")
+-            if multiwin == "false":
+-                platformService.settingsPutString(
+-                    2, "policy_control", "immersive.status=*")
+-            else:
+-                platformService.settingsPutString(
+-                    2, "policy_control", "immersive.full=*")
+-        else:
+-            logging.error("Failed to access IPlatform service")
+-    maybeLaunchLater(args, justLaunch)
++    tools.helpers.ipc.DBusSessionService()
++    cm = tools.helpers.ipc.DBusContainerService()
++    state = cm.GetSession().get("state")
++    if state == "FROZEN":
++        cm.Unfreeze()
++    elif state != "RUNNING":
++        raise RuntimeError("Waydroid session is stopped")
++    platform = IPlatform.get_service(args)
++    if not platform or not platform.getAppInfo(args.PACKAGE):
++        raise RuntimeError("Android application is unavailable")
++    platform.setprop("waydroid.active_apps", args.PACKAGE)
++    platform.launchApp(args.PACKAGE)
++    multiwin = platform.getprop("persist.waydroid.multi_windows", "false")
++    policy = "immersive.status=*" if multiwin == "false" else "immersive.full=*"
++    platform.settingsPutString(2, "policy_control", policy)
+
+ def list(args):
+     try:
+@@ -102,18 +100,18 @@
+         if platformService:
+             appsList = platformService.getAppsInfo()
+             for app in appsList:
+-                print("Name: " + app["name"])
++                print("Name: " + " ".join(app["name"].splitlines()))
+                 print("packageName: " + app["packageName"])
+                 print("categories:")
+                 for cat in app["categories"]:
+-                    print("\t" + cat)
++                    print("\t" + " ".join(cat.splitlines()))
+         else:
+-            logging.error("Failed to access IPlatform service")
++            raise RuntimeError("Failed to access IPlatform service")
+
+         if session["state"] == "FROZEN":
+             cm.Freeze()
+-    except dbus.DBusException:
+-        logging.error("WayDroid session is stopped")
++    except dbus.DBusException as exc:
++        raise RuntimeError("Waydroid session is stopped") from exc
+
+ def showFullUI(args):
+     def justShow():
+--- a/tools/interfaces/IPlatform.py
++++ b/tools/interfaces/IPlatform.py
+@@ -140,17 +140,15 @@
+             TRANSACTION_installApp, request)
+
+         if status:
+-            logging.error("Sending reply failed")
+-        else:
+-            reader = reply.init_reader()
+-            status, exception = reader.read_int32()
+-            if exception == 0:
+-                status, ret = reader.read_int32()
+-                return ret
+-            else:
+-                logging.error("Failed with code: {}".format(exception))
+-
+-        return None
++            raise RuntimeError("APK install Binder transaction failed")
++        reader = reply.init_reader()
++        ok, exception = reader.read_int32()
++        if not ok or exception != 0:
++            raise RuntimeError("Android install service returned an exception")
++        ok, result = reader.read_int32()
++        if not ok:
++            raise RuntimeError("Missing APK installation result")
++        return result
+
+     def removeApp(self, arg1):
+         request = self.client.new_request()
+@@ -178,12 +176,10 @@
+             TRANSACTION_launchApp, request)
+
+         if status:
+-            logging.error("Sending reply failed")
+-        else:
+-            reader = reply.init_reader()
+-            status, exception = reader.read_int32()
+-            if exception != 0:
+-                logging.error("Failed with code: {}".format(exception))
++            raise RuntimeError("Application launch Binder transaction failed")
++        ok, exception = reply.init_reader().read_int32()
++        if not ok or exception != 0:
++            raise RuntimeError("Android launch service returned an exception")
+
+     def launchIntent(self, arg1, arg2):
+         request = self.client.new_request()
