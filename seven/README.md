@@ -49,6 +49,10 @@ imagens de validação e seus checksums. Confira também o resultado do job
   As alterações desse teste são descartadas ao fechar a VM.
 - `bash seven/run-qemu.sh --serial` usa diretamente o kernel e o initramfs
   para diagnóstico. Esse comando não verifica o GRUB.
+- Em VMs com vídeo VirtIO, os quatro aplicativos Qt usam renderização por
+  software e enviam os quadros ao compositor Wayland por memória compartilhada.
+  O compositor continua usando EGLFS. Definir `QSG_RHI_BACKEND=opengl` ao
+  iniciar um aplicativo permite testar a aceleração do cliente.
 - `bash seven/tests/test-seven-desktop.sh` requer Qt 6.5 ou superior com
   Wayland Compositor, Qt Quick e D-Bus. Compila o compositor e os quatro
   aplicativos e verifica os primeiros quadros dos aplicativos sem tela.

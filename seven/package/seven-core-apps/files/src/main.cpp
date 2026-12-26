@@ -2,6 +2,8 @@
 #include "SystemInfo.hpp"
 
 #include <QDebug>
+#include <QDir>
+#include <QFileInfo>
 #include <QGuiApplication>
 #include <QQmlApplicationEngine>
 #include <QQmlContext>
@@ -16,13 +18,40 @@
 #define SEVEN_QML_URL "qrc:/seven/Settings.qml"
 #endif
 
+static bool useSharedMemory()
+{
+    // Without a working EGL Wayland bridge a virtio display can show the
+    // compositor while clients wait forever for their first frame.
+    if (!QGuiApplication::platformName().startsWith(QStringLiteral("wayland"))
+        || qEnvironmentVariableIsSet("QT_QUICK_BACKEND")
+        || qEnvironmentVariableIsSet("QSG_RHI_BACKEND")) {
+        return false;
+    }
+
+    const QDir drm(QStringLiteral("/sys/class/drm"));
+    const auto cards = drm.entryList({QStringLiteral("card[0-9]*")}, QDir::Dirs);
+    for (const QString &card : cards) {
+        const QFileInfo link(drm.filePath(card + QStringLiteral("/device/driver")));
+        const QString driver = QFileInfo(link.symLinkTarget()).fileName();
+        // DRM can expose the parent PCI transport or the GPU itself.
+        if (driver == QStringLiteral("virtio-pci") || driver == QStringLiteral("virtio_gpu")) {
+            return true;
+        }
+    }
+    return false;
+}
+
 int main(int argc, char *argv[])
 {
     QCoreApplication::setOrganizationName(QStringLiteral("Seven OS"));
     QCoreApplication::setApplicationName(QStringLiteral(SEVEN_APP_NAME));
 
     QGuiApplication app(argc, argv);
-    QQuickWindow::setGraphicsApi(QSGRendererInterface::OpenGL);
+    if (useSharedMemory()) {
+        QQuickWindow::setSceneGraphBackend(QStringLiteral("software"));
+    } else {
+        QQuickWindow::setGraphicsApi(QSGRendererInterface::OpenGL);
+    }
 
     SystemInfo system;
     FileModel files;

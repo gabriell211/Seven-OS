@@ -44,7 +44,7 @@ VARS="$(mktemp)"
 trap 'rm -f "$VARS"' EXIT
 cp "$VARS_TEMPLATE" "$VARS"
 
-KVM_ARGS=()
+KVM_ARGS=(-accel "tcg,thread=multi" -cpu Nehalem)
 if [ -r /dev/kvm ] && [ -w /dev/kvm ]; then
     KVM_ARGS=(-enable-kvm -cpu host)
 fi

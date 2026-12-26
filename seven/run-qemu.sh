@@ -17,7 +17,7 @@ command -v qemu-system-x86_64 >/dev/null 2>&1 || die "qemu-system-x86_64 is requ
 [ -f "$KERNEL" ] || die "Seven kernel not found. Run: bash seven/build.sh"
 [ -f "$INITRAMFS" ] || die "Seven initramfs not found. Run: bash seven/build.sh"
 
-KVM_ARGS=()
+KVM_ARGS=(-accel "tcg,thread=multi" -cpu Nehalem)
 if [ -r /dev/kvm ] && [ -w /dev/kvm ]; then
     KVM_ARGS=(-enable-kvm -cpu host)
 fi
