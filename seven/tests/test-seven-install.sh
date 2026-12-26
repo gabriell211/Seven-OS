@@ -13,7 +13,9 @@ export PATH="$TEMP/bin:$PATH" SEVEN_ALLOW_INSTALL=1 SEVEN_INSTALL_IMAGE="$TEMP/s
 # Substitute regular files and a private device tree in a disposable script.
 # Every mutating command is a stub. No root privileges or real disks are used.
 sed -e "s@/sys/class/block/@$TEMP/sys/@g" -e "s@/dev/@$TEMP/dev/@g" \
+    -e "s|^DD_BIN=/usr/bin/dd$|DD_BIN=$TEMP/bin/dd|" \
     -e 's/\[ -b /[ -f /g' "$INSTALL" > "$TEMP/install"
+grep -Fxq "DD_BIN=$TEMP/bin/dd" "$TEMP/install"
 sh -n "$TEMP/install"
 
 export UUID
@@ -69,6 +71,10 @@ case "$cmd" in
             echo "$UUID"
         fi ;;
     dd|sgdisk|parted|blockdev|e2fsck|resize2fs|sync|udevadm)
+        if [ "$cmd" = dd ] && [ "$1" = --help ]; then
+            [ "$SCENARIO" = busybox ] || echo "nocreat   do not create the output file"
+            exit 0
+        fi
         echo "$cmd $*" >> "$TEMP/calls"
         [ "$cmd" != "$SCENARIO" ] || exit 2
         ;;
@@ -128,7 +134,7 @@ run_case() {
 }
 
 for scenario in small readonly sectors partition noinfo empty mounted swap holder onsource \
-                nosource invalidgpt nochecksum wrongfile corrupt declined changed changedimage dd sgdisk parted blockdev wronguuid e2fsck; do
+                nosource invalidgpt nochecksum wrongfile corrupt declined changed changedimage busybox dd sgdisk parted blockdev wronguuid e2fsck; do
     run_case "$scenario"
 done
 run_case unsafe loop0

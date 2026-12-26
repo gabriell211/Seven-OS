@@ -236,6 +236,8 @@ for executable in wine wineserver seven-winexec seven-wininstall seven-desktop s
     [[ -x "$target/usr/bin/$executable" || -x "$target/usr/sbin/$executable" ]] ||
         die "Required runtime command missing: $executable"
 done
+[[ -x "$target/usr/bin/dd" && ! -L "$target/usr/bin/dd" ]] ||
+    die "The installer requires the individual coreutils dd binary in /usr/bin."
 for unit in seven-session-runtime seven-desktop; do
     [[ -s "$target/usr/lib/systemd/system/$unit.service" ]] || die "Missing $unit.service"
 done

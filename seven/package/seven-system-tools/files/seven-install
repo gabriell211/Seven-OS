@@ -3,6 +3,9 @@ set -eu
 
 MEDIA_MOUNT="/run/seven-install-media"
 ROOT_PARTUUID="4e34a8f4-7ef0-48c8-b16a-860bd251e70a"
+# BusyBox ash can resolve an internal dd even when coreutils is first in PATH.
+# The installer requires GNU dd's nocreat protection and progress reporting.
+DD_BIN=/usr/bin/dd
 
 die() {
 	printf 'seven-install: %s\n' "$*" >&2
@@ -107,9 +110,12 @@ HELP
 esac
 
 [ "$#" -eq 1 ] || die "specify exactly one target disk."
-for tool in lsblk findmnt stat sha256sum sfdisk dd sync sgdisk parted blockdev e2fsck resize2fs; do
+for tool in lsblk findmnt stat sha256sum sfdisk sync sgdisk parted blockdev e2fsck resize2fs; do
 	command -v "$tool" >/dev/null 2>&1 || die "missing required tool: $tool"
 done
+if ! "$DD_BIN" --help 2>/dev/null | grep -Fq nocreat; then
+	die "GNU dd is required at $DD_BIN."
+fi
 
 target="$(readlink -f -- "$1")" || die "invalid destination."
 name="${target##*/}"
@@ -151,7 +157,7 @@ IFS= read -r confirmation || die "installation cancelled."
 
 check_target
 echo "[Seven Installer] Writing system image..."
-dd if="$image_fd" of="$target" bs=16M conv=nocreat,notrunc,fsync status=progress || die "image write failed."
+"$DD_BIN" if="$image_fd" of="$target" bs=16M conv=nocreat,notrunc,fsync status=progress || die "image write failed."
 sync
 
 echo "[Seven Installer] Relocating GPT backup header..."
