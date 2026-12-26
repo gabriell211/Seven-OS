@@ -5,6 +5,7 @@
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
+#include <utility>
 
 static QUrl readInternetShortcut(const QFileInfo &entry)
 {
@@ -91,15 +92,59 @@ QString FileModel::currentPath() const
 
 void FileModel::setPath(const QString &path)
 {
-    const QDir directory(path);
+    navigate(path);
+}
+
+void FileModel::back()
+{
+    if (canGoBack()) {
+        navigate(m_previous.last(), Direction::Back);
+    }
+}
+
+void FileModel::forward()
+{
+    if (canGoForward()) {
+        navigate(m_next.last(), Direction::Forward);
+    }
+}
+
+bool FileModel::navigate(const QString &path, Direction direction)
+{
+    if (path.isEmpty()) {
+        emit error(tr("Digite o caminho de uma pasta."));
+        return false;
+    }
+    const QDir directory(QDir(m_currentPath).absoluteFilePath(path));
     if (!directory.exists()) {
         emit error(QStringLiteral("Pasta não encontrada: %1").arg(path));
-        return;
+        return false;
+    }
+    if (!directory.isReadable() || !QFileInfo(directory.path()).isExecutable()) {
+        emit error(tr("Sem permissão para acessar %1").arg(path));
+        return false;
     }
 
-    m_currentPath = directory.absolutePath();
+    const QString destination = directory.absolutePath();
+    if (direction == Direction::Back) {
+        m_previous.removeLast();
+        m_next.append(m_currentPath);
+    } else if (direction == Direction::Forward) {
+        m_next.removeLast();
+        m_previous.append(m_currentPath);
+    } else if (destination != m_currentPath) {
+        m_previous.append(m_currentPath);
+        if (m_previous.size() > 100) m_previous.removeFirst();
+        m_next.clear();
+    }
+    m_currentPath = destination;
+    if (!m_filter.isEmpty()) {
+        m_filter.clear();
+        emit filterChanged();
+    }
     load();
     emit currentPathChanged();
+    return true;
 }
 
 void FileModel::home()
@@ -128,8 +173,7 @@ bool FileModel::activate(int row)
 
     const QFileInfo entry = m_entries.at(row);
     if (entry.isDir()) {
-        setPath(entry.absoluteFilePath());
-        return true;
+        return navigate(entry.absoluteFilePath());
     }
 
     QString program;
@@ -174,12 +218,44 @@ bool FileModel::activate(int row)
 
 void FileModel::load()
 {
-    beginResetModel();
-
     QDir directory(m_currentPath);
     directory.setFilter(QDir::AllEntries | QDir::NoDotAndDotDot | QDir::Readable);
     directory.setSorting(QDir::DirsFirst | QDir::Name | QDir::IgnoreCase);
-    m_entries = directory.entryInfoList();
+    m_allEntries = directory.entryInfoList();
+    if (m_currentPath == QDir::homePath()) {
+        QStringList folders;
+        for (const auto &entry : std::as_const(m_allEntries)) {
+            if (!entry.isDir() || folders.size() == 10) break;
+            folders.append(entry.fileName());
+        }
+        if (m_homeFolders != folders) {
+            m_homeFolders = folders;
+            emit homeFoldersChanged();
+        }
+    }
+    updateVisibleEntries();
+}
 
+void FileModel::setFilter(const QString &value)
+{
+    if (value == m_filter) return;
+    m_filter = value;
+    updateVisibleEntries();
+    emit filterChanged();
+}
+
+void FileModel::updateVisibleEntries()
+{
+    beginResetModel();
+    if (m_filter.isEmpty()) {
+        m_entries = m_allEntries;
+    } else {
+        m_entries.clear();
+        for (const auto &entry : std::as_const(m_allEntries)) {
+            if (entry.fileName().contains(m_filter, Qt::CaseInsensitive)) {
+                m_entries.append(entry);
+            }
+        }
+    }
     endResetModel();
 }

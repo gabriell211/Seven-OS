@@ -5,6 +5,7 @@
 #include <QDir>
 #include <QFileInfo>
 #include <QGuiApplication>
+#include <QFont>
 #include <QQmlApplicationEngine>
 #include <QQmlContext>
 #include <QQuickWindow>
@@ -47,6 +48,7 @@ int main(int argc, char *argv[])
     QCoreApplication::setApplicationName(QStringLiteral(SEVEN_APP_NAME));
 
     QGuiApplication app(argc, argv);
+    app.setFont(QFont(QStringLiteral("Cantarell")));
     if (useSharedMemory()) {
         QQuickWindow::setSceneGraphBackend(QStringLiteral("software"));
     } else {

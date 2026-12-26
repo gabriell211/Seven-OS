@@ -5,6 +5,7 @@ root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 temp="$(mktemp -d)"
 trap 'rm -rf -- "$temp"' EXIT
 export HOME="$temp/home"
+export XDG_CONFIG_HOME="$temp/config"
 export XDG_RUNTIME_DIR="$temp/runtime"
 mkdir -m 700 "$HOME" "$XDG_RUNTIME_DIR"
 
@@ -17,3 +18,11 @@ export QT_QPA_PLATFORM=offscreen
 export QT_QUICK_BACKEND=software
 export DBUS_SYSTEM_BUS_ADDRESS="unix:path=$temp/no-system-bus"
 sh "$root/tests/check-app-frames.sh" "$temp/core-apps"
+
+cmake -S "$root/tests/desktop" -B "$temp/shell-test"
+cmake --build "$temp/shell-test" --parallel "${JOBS:-2}"
+"$temp/shell-test/shell-test" 2>&1 | tee "$temp/shell.log"
+if grep -Eq 'ReferenceError|TypeError|failed to load|Binding loop|Unable to assign|Cannot open' "$temp/shell.log"; then
+    exit 1
+fi
+bash "$root/tests/test-system-bridge.sh"

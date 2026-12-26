@@ -1,56 +1,57 @@
 import QtQuick
 import QtQuick.Controls
 
-Button {
-    id: control
-
-    property string glyph: ""
-    property url imageSource: ""
+AbstractButton {
+    id: button
+    property string glyph
+    property string hint
     property bool selected: false
-
-    implicitHeight: 44
-    implicitWidth: 146
-
+    property bool solid: false
+    property bool danger: false
+    property int iconSize: 18
+    readonly property bool darkInk: solid || SevenSystem.lightTheme
+    readonly property color ink: darkInk ? "#1a2c43" : "#eef5ff"
+    implicitHeight: 36
+    implicitWidth: content.implicitWidth + (text ? 28 : 18)
+    hoverEnabled: true
+    Accessible.name: text || hint
+    ToolTip.text: hint
+    ToolTip.visible: hint && hovered && !pressed
+    ToolTip.delay: 650
     background: Rectangle {
-        radius: 9
-        color: control.selected
-            ? "#155ee9"
-            : control.hovered
-                ? "#152447"
-                : "transparent"
-        border.width: control.selected ? 1 : 0
-        border.color: "#2993ff"
+        radius: Math.min(height / 2, 11)
+        color: button.danger && (button.hovered || button.down) ? "#df445c"
+             : button.solid ? SevenSystem.accent
+             : button.selected ? Qt.alpha(SevenSystem.accent, 0.19)
+             : button.down ? Qt.alpha(button.ink, 0.17)
+             : button.hovered || button.visualFocus ? Qt.alpha(button.ink, 0.11) : "transparent"
+        border.color: button.visualFocus ? SevenSystem.accent : "transparent"
+        Behavior on color { ColorAnimation { duration: 85 } }
     }
-
-    contentItem: Row {
-        spacing: 12
-
-        Image {
-            visible: control.imageSource.toString() !== ""
-            width: 24
-            height: 24
-            source: control.imageSource
-            sourceSize: Qt.size(48, 48)
-            anchors.verticalCenter: parent.verticalCenter
-        }
-
-        Text {
-            visible: control.imageSource.toString() === ""
-            width: 24
-            text: control.glyph
-            color: control.selected ? "#dff0ff" : "#8ebaff"
-            font.pixelSize: 18
-            horizontalAlignment: Text.AlignHCenter
-            anchors.verticalCenter: parent.verticalCenter
-        }
-
-        Text {
-            width: control.availableWidth - 36
-            text: control.text
-            color: "#f3f7ff"
-            font.pixelSize: 13
-            elide: Text.ElideRight
-            anchors.verticalCenter: parent.verticalCenter
+    contentItem: Item {
+        Row {
+            id: content
+            anchors.centerIn: parent
+            spacing: 8
+            Image {
+                anchors.verticalCenter: parent.verticalCenter
+                width: button.iconSize
+                height: width
+                sourceSize: Qt.size(48, 48)
+                visible: button.glyph !== ""
+                source: visible ? "qrc:/seven/icons/" + button.glyph
+                        + (button.darkInk && !(button.danger && button.hovered) ? "-dark" : "") + ".svg" : ""
+            }
+            Text {
+                anchors.verticalCenter: parent.verticalCenter
+                visible: button.text !== ""
+                text: button.text
+                color: button.ink
+                font.pixelSize: 14
+                font.weight: Font.DemiBold
+                textFormat: Text.PlainText
+            }
         }
     }
+    opacity: enabled ? 1 : 0.45
 }

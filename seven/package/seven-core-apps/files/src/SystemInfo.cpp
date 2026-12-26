@@ -4,8 +4,12 @@
 #include <QFile>
 #include <QFileInfo>
 #include <QGuiApplication>
-#include <QProcess>
-#include <QTimer>
+#include <QLocale>
+#include <QNetworkInterface>
+#include <QStorageInfo>
+#include <QSysInfo>
+#include <QThread>
+#include <unistd.h>
 
 SystemInfo::SystemInfo(QObject *parent)
     : SystemBridge(parent)
@@ -48,83 +52,65 @@ void SystemInfo::refresh()
     emit changed();
 }
 
-void SystemInfo::checkAudio()
+static QString usageLabel(qint64 capacity, double percent)
 {
-    query(Device::Audio, {"get-volume", "@DEFAULT_AUDIO_SINK@"});
-}
-
-void SystemInfo::adjustVolume(int direction)
-{
-    if (direction == 0) {
-        query(Device::Audio, {"set-mute", "@DEFAULT_AUDIO_SINK@", "toggle"}, true);
-    } else {
-        query(Device::Audio, {"set-volume", "--limit", "1.0", "@DEFAULT_AUDIO_SINK@",
-                              direction > 0 ? "5%+" : "5%-"}, true);
+    if (capacity <= 0) {
+        return SystemInfo::tr("Capacidade indisponível");
     }
+    const QLocale locale(QLocale::Portuguese, QLocale::Brazil);
+    const auto format = [&locale](qint64 bytes) {
+        return locale.formattedDataSize(bytes, 1, QLocale::DataSizeTraditionalFormat);
+    };
+    const auto used = static_cast<qint64>(capacity * qBound(0.0, percent, 100.0) / 100.0);
+    return SystemInfo::tr("%1 de %2").arg(format(used), format(capacity));
 }
 
-void SystemInfo::checkNetwork()
+QString SystemInfo::memoryUsage() const
 {
-    query(Device::Network, {"--colors", "no", "--fields", "DEVICE,TYPE,STATE", "device", "status"});
+    const qint64 pages = sysconf(_SC_PHYS_PAGES);
+    const qint64 pageSize = sysconf(_SC_PAGESIZE);
+    return usageLabel(pages > 0 && pageSize > 0 ? pages * pageSize : 0, memoryPercent());
 }
 
-void SystemInfo::setWifi(bool enabled)
+QString SystemInfo::diskUsage() const
 {
-    query(Device::Network, {"radio", "wifi", enabled ? "on" : "off"}, true);
+    return usageLabel(QStorageInfo::root().bytesTotal(), diskPercent());
 }
 
-void SystemInfo::query(Device device, const QStringList &arguments, bool modifying)
+QString SystemInfo::architecture() const
 {
-    m_requestedDevice = device;
-    if (m_deviceBusy) {
-        return;
+    return QSysInfo::currentCpuArchitecture();
+}
+
+int SystemInfo::logicalProcessors() const
+{
+    return QThread::idealThreadCount();
+}
+
+void SystemInfo::refreshInterfaces()
+{
+    QVariantList interfaces;
+    const auto devices = QNetworkInterface::allInterfaces();
+    for (const auto &device : devices) {
+        if (!device.isValid() || device.flags().testFlag(QNetworkInterface::IsLoopBack)) {
+            continue;
+        }
+        QStringList addresses;
+        const auto entries = device.addressEntries();
+        for (const auto &entry : entries) {
+            addresses << entry.ip().toString();
+        }
+        const bool active = device.flags().testFlag(QNetworkInterface::IsRunning);
+        interfaces << QVariantMap{
+            {QStringLiteral("name"), device.humanReadableName()},
+            {QStringLiteral("active"), active},
+            {QStringLiteral("addresses"), addresses.join(QLatin1Char('\n'))}
+        };
     }
-    const QString tool = device == Device::Audio ? "/usr/bin/wpctl" : "/usr/bin/nmcli";
-    if (!QFileInfo(tool).isExecutable()) {
-        m_deviceStatus = tr("Ferramenta indisponível nesta imagem. %1").arg(tool);
-        emit changed();
-        return;
+    if (m_interfaces != interfaces) {
+        m_interfaces = interfaces;
+        emit networkInterfacesChanged();
     }
-
-    m_deviceBusy = true;
-    m_deviceStatus = tr("Aguarde…");
-    emit changed();
-
-    auto *process = new QProcess(this);
-    connect(process, &QProcess::errorOccurred, this, [this, process](QProcess::ProcessError error) {
-        if (error == QProcess::FailedToStart) {
-            m_deviceStatus = process->errorString();
-            m_deviceBusy = false;
-            emit changed();
-            process->deleteLater();
-        }
-    });
-    connect(process, &QProcess::finished, this,
-            [this, process, device, modifying](int code, QProcess::ExitStatus status) {
-        process->deleteLater();
-        m_deviceBusy = false;
-        if (device != m_requestedDevice) {
-            m_requestedDevice == Device::Audio ? checkAudio() : checkNetwork();
-            return;
-        }
-        if (status != QProcess::NormalExit || code != 0) {
-            m_deviceStatus = QString::fromUtf8(process->readAllStandardError()).trimmed().left(400);
-            if (m_deviceStatus.isEmpty()) {
-                m_deviceStatus = tr("O serviço não respondeu. Tente novamente.");
-            }
-        } else if (modifying) {
-            device == Device::Audio ? checkAudio() : checkNetwork();
-            return;
-        } else {
-            m_deviceStatus = QString::fromUtf8(process->readAllStandardOutput()).trimmed();
-            if (m_deviceStatus.isEmpty()) {
-                m_deviceStatus = tr("Nenhum dispositivo encontrado.");
-            }
-        }
-        emit changed();
-    });
-    QTimer::singleShot(6000, process, &QProcess::kill);
-    process->start(tool, arguments);
 }
 
 bool SystemInfo::installWindows(const QUrl &url)

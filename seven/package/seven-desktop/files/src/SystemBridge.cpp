@@ -1,19 +1,49 @@
 #include "SystemBridge.hpp"
 
+#include <QCoreApplication>
 #include <QDBusConnection>
 #include <QDBusMessage>
 #include <QDBusPendingCallWatcher>
 #include <QDBusPendingReply>
 #include <QDesktopServices>
+#include <QDir>
 #include <QFile>
 #include <QFileInfo>
+#include <QLockFile>
 #include <QProcessEnvironment>
 #include <QProcess>
+#include <QRegularExpression>
+#include <QSettings>
+#include <QStandardPaths>
 #include <QStorageInfo>
 #include <QSysInfo>
 #include <QTextStream>
 
 #include <algorithm>
+
+namespace {
+const QStringList programs = {"seven-browser", "seven-files", "seven-terminal",
+                              "seven-store", "seven-monitor", "seven-settings"};
+const QStringList wallpapers = {"laguna", "horizonte", "aurora"};
+const QStringList accents = {"#58d6c7", "#73aaff", "#ac94ff", "#ffad7c"};
+
+bool historyEnabled(const QSettings &settings)
+{
+    const auto value = settings.value("rememberApps", true).toString().toLower();
+    return value == "true" || value == "1";
+}
+
+QStringList knownPrograms(const QStringList &items)
+{
+    QStringList result;
+    for (const QString &item : items) {
+        if (programs.contains(item) && !result.contains(item)) {
+            result.append(item);
+        }
+    }
+    return result;
+}
+} // namespace
 
 SystemBridge::SystemBridge(QObject *parent)
     : QObject(parent)
@@ -21,6 +51,176 @@ SystemBridge::SystemBridge(QObject *parent)
     QDesktopServices::setUrlHandler(QStringLiteral("http"), this, "handleWebAddress");
     QDesktopServices::setUrlHandler(QStringLiteral("https"), this, "handleWebAddress");
     refreshMetrics();
+
+    // All clients use one user-scoped file regardless of their application name.
+    m_settingsPath = QDir(QStandardPaths::writableLocation(QStandardPaths::GenericConfigLocation))
+                         .filePath(QStringLiteral("seven/desktop.ini"));
+    connect(&m_settingsWatcher, &QFileSystemWatcher::fileChanged,
+            this, &SystemBridge::reloadPreferences);
+    connect(&m_settingsWatcher, &QFileSystemWatcher::directoryChanged,
+            this, &SystemBridge::reloadPreferences);
+    auto *fallback = new QTimer(this);
+    connect(fallback, &QTimer::timeout, this, &SystemBridge::reloadPreferences);
+    fallback->start(2500);
+    reloadPreferences();
+
+    m_volumeDelay.setSingleShot(true);
+    connect(&m_volumeDelay, &QTimer::timeout, this, [this] { processControl(Control::Audio); });
+    const auto appName = QCoreApplication::applicationName();
+    if (appName == "Seven Desktop" || appName == "seven-settings") {
+        auto *poll = new QTimer(this);
+        connect(poll, &QTimer::timeout, this, &SystemBridge::refreshDevices);
+        poll->start(5000);
+        QTimer::singleShot(0, this, &SystemBridge::refreshDevices);
+    }
+}
+
+QString SystemBridge::desktopUser() const
+{
+    const QString user = qEnvironmentVariable("USER").trimmed();
+    return user.isEmpty() ? QDir::home().dirName() : user;
+}
+
+void SystemBridge::reloadPreferences()
+{
+    // An atomic QSettings save replaces the file, dropping its inotify watch.
+    const QFileInfo file(m_settingsPath);
+    const auto directory = file.absolutePath();
+    if (!m_settingsWatcher.directories().contains(directory) && QDir().mkpath(directory)) {
+        m_settingsWatcher.addPath(directory);
+    }
+    if (file.exists() && !m_settingsWatcher.files().contains(m_settingsPath)) {
+        m_settingsWatcher.addPath(m_settingsPath);
+    }
+
+    QSettings settings(m_settingsPath, QSettings::IniFormat);
+    settings.sync();
+    if (settings.status() == QSettings::AccessError) {
+        return;
+    }
+    const auto flag = [&settings](const QString &key, bool fallback) {
+        const auto value = settings.value(key).toString().toLower();
+        if (value == "true" || value == "1") return true;
+        if (value == "false" || value == "0") return false;
+        return fallback;
+    };
+    const auto choice = [&settings](const QString &key, const QStringList &options) {
+        const auto value = settings.value(key).toString().toLower();
+        return options.contains(value) ? value : options.first();
+    };
+    const auto update = [this](auto &field, const auto &value, auto notify) {
+        if (field != value) {
+            field = value;
+            (this->*notify)();
+        }
+    };
+    update(m_lightTheme, flag("lightTheme", false), &SystemBridge::lightThemeChanged);
+    update(m_showClock, flag("showClock", true), &SystemBridge::showClockChanged);
+    update(m_showShortcuts, flag("showShortcuts", true), &SystemBridge::showShortcutsChanged);
+    update(m_wallpaper, choice("wallpaper", wallpapers), &SystemBridge::wallpaperChanged);
+    update(m_accent, choice("accent", accents), &SystemBridge::accentChanged);
+    update(m_pinnedApps, knownPrograms(settings.value("pinnedApps", programs).toStringList()),
+           &SystemBridge::pinnedAppsChanged);
+    update(m_rememberApps, historyEnabled(settings), &SystemBridge::rememberAppsChanged);
+    update(m_recentApps, m_rememberApps ? knownPrograms(settings.value("recentApps").toStringList()) : QStringList{},
+           &SystemBridge::recentAppsChanged);
+}
+
+void SystemBridge::savePreference(const QString &key, const QVariant &value)
+{
+    QSettings settings(m_settingsPath, QSettings::IniFormat);
+    settings.setValue(key, value);
+    settings.sync();
+    if (settings.status() != QSettings::NoError) {
+        emit operationFailed(tr("Não foi possível salvar as preferências do desktop."));
+        return;
+    }
+    reloadPreferences();
+}
+
+void SystemBridge::setLightTheme(bool value)
+{
+    if (value != m_lightTheme) savePreference("lightTheme", value);
+}
+
+void SystemBridge::setShowClock(bool value)
+{
+    if (value != m_showClock) savePreference("showClock", value);
+}
+
+void SystemBridge::setShowShortcuts(bool value)
+{
+    if (value != m_showShortcuts) savePreference("showShortcuts", value);
+}
+
+void SystemBridge::setWallpaper(const QString &value)
+{
+    if (value != m_wallpaper && wallpapers.contains(value)) savePreference("wallpaper", value);
+}
+
+void SystemBridge::setAccent(const QString &value)
+{
+    const auto color = value.toLower();
+    if (color != m_accent && accents.contains(color)) savePreference("accent", color);
+}
+
+void SystemBridge::setPinnedApps(const QStringList &items)
+{
+    const auto filtered = knownPrograms(items);
+    if (filtered != m_pinnedApps) savePreference("pinnedApps", filtered);
+}
+
+void SystemBridge::setRememberApps(bool remember)
+{
+    changeHistory(remember ? HistoryChange::Resume : HistoryChange::Pause);
+}
+
+void SystemBridge::clearRecentApps()
+{
+    changeHistory(HistoryChange::Clear);
+}
+
+void SystemBridge::changeHistory(HistoryChange change, const QString &program, int retries)
+{
+    // Read the policy under the same lock as launches, even before a different
+    // process's preference change reaches our file watcher.
+    QLockFile lock(m_settingsPath + ".recents");
+    if (!lock.tryLock()) {
+        if (retries < 20) {
+            QTimer::singleShot(30, this, [this, change, program, retries] {
+                changeHistory(change, program, retries + 1);
+            });
+        } else {
+            emit operationFailed(tr("Não foi possível atualizar os aplicativos recentes."));
+        }
+        return;
+    }
+    QSettings settings(m_settingsPath, QSettings::IniFormat);
+    settings.sync();
+    if (settings.status() != QSettings::NoError) {
+        emit operationFailed(tr("Não foi possível ler as preferências de privacidade."));
+        return;
+    }
+    if (change == HistoryChange::Launch) {
+        if (!historyEnabled(settings) || !programs.contains(program)) return;
+        auto recent = knownPrograms(settings.value("recentApps").toStringList());
+        if (!recent.isEmpty() && recent.first() == program) return;
+        recent.removeAll(program);
+        recent.prepend(program);
+        settings.setValue("recentApps", recent);
+    } else {
+        if (change != HistoryChange::Clear) {
+            settings.setValue("rememberApps", change == HistoryChange::Resume);
+        }
+        if (change != HistoryChange::Resume) settings.remove("recentApps");
+    }
+    settings.sync();
+    if (settings.status() != QSettings::NoError) {
+        emit operationFailed(tr("Não foi possível atualizar os aplicativos recentes."));
+        return;
+    }
+    lock.unlock();
+    reloadPreferences();
 }
 
 QString SystemBridge::hostname() const
@@ -71,12 +271,7 @@ bool SystemBridge::wineInstalled() const
 
 bool SystemBridge::isInstalled(const QString &program) const
 {
-    static const QStringList apps = {
-        QStringLiteral("seven-files"), QStringLiteral("seven-settings"),
-        QStringLiteral("seven-monitor"), QStringLiteral("seven-store"),
-        QStringLiteral("seven-terminal"), QStringLiteral("seven-browser")
-    };
-    return apps.contains(program)
+    return programs.contains(program)
         && executableFile(QStringLiteral("/usr/bin/") + program)
         && (program != QStringLiteral("seven-terminal") || executableFile(QStringLiteral("/usr/bin/foot")));
 }
@@ -132,19 +327,152 @@ bool SystemBridge::openBrowser(const QString &address, bool newWindow)
 
     if (isInstalled(QStringLiteral("seven-browser"))
         && startClient(QStringLiteral("/usr/bin/seven-browser"), arguments)) {
+        changeHistory(HistoryChange::Launch, "seven-browser");
         return true;
     }
     emit operationFailed(tr("Não foi possível abrir o Seven Browser."));
     return false;
 }
 
+bool SystemBridge::openPrivateBrowser()
+{
+    if (isInstalled("seven-browser") && startClient("/usr/bin/seven-browser", {"--private"})) {
+        return true;
+    }
+    emit operationFailed(tr("Não foi possível abrir a janela privada."));
+    return false;
+}
+
 bool SystemBridge::launch(const QString &program)
 {
     if (isInstalled(program) && startClient(QStringLiteral("/usr/bin/") + program)) {
+        changeHistory(HistoryChange::Launch, program);
         return true;
     }
     emit operationFailed(tr("Não foi possível abrir %1.").arg(program));
     return false;
+}
+
+void SystemBridge::refreshDevices()
+{
+    for (auto control : {Control::Wifi, Control::Audio}) {
+        auto &queue = control == Control::Wifi ? m_wifi : m_audio;
+        if (!queue.busy) {
+            queue.read = true;
+            processControl(control);
+        }
+    }
+}
+
+void SystemBridge::toggleDesktopWifi()
+{
+    if (m_desktopWifi < 0) {
+        emit operationFailed(tr("O rádio Wi-Fi está indisponível."));
+        refreshDevices();
+        return;
+    }
+    m_wifi.toggle = !m_wifi.toggle;
+    processControl(Control::Wifi);
+}
+
+void SystemBridge::setDesktopVolume(int percent)
+{
+    // Combine rapid slider movement into one final command.
+    m_requestedVolume = std::clamp(percent, 0, 100);
+    m_volumeDelay.start(75);
+}
+
+void SystemBridge::toggleMute()
+{
+    m_audio.toggle = !m_audio.toggle;
+    processControl(Control::Audio);
+}
+
+void SystemBridge::processControl(Control control)
+{
+    const bool wifi = control == Control::Wifi;
+    auto &queue = wifi ? m_wifi : m_audio;
+    if (queue.busy) return;
+
+    const bool reading = queue.read;
+    const QString sink = QStringLiteral("@DEFAULT_AUDIO_SINK@");
+    QStringList args;
+    if (reading) {
+        queue.read = false;
+        args = wifi ? QStringList{"--terse", "--colors", "no", "--fields", "WIFI-HW,WIFI", "general", "status"}
+                    : QStringList{"get-volume", sink};
+    } else if (queue.toggle) {
+        queue.toggle = false;
+        if (wifi && m_desktopWifi < 0) {
+            emit operationFailed(tr("O rádio Wi-Fi está indisponível."));
+            return;
+        }
+        args = wifi ? QStringList{"radio", "wifi", m_desktopWifi == 1 ? "off" : "on"}
+                    : QStringList{"set-mute", sink, "toggle"};
+    } else if (!wifi && m_requestedVolume >= 0 && !m_volumeDelay.isActive()) {
+        args = {"set-volume", "--limit", "1.0", sink, QString::number(m_requestedVolume) + "%"};
+        m_requestedVolume = -1;
+    } else {
+        return;
+    }
+
+    queue.busy = true;
+    auto *process = new QProcess(this);
+    auto env = QProcessEnvironment::systemEnvironment();
+    env.insert("LC_ALL", "C");
+    process->setProcessEnvironment(env);
+    const auto complete = [this, control, process, reading](bool ok) {
+        const bool isWifi = control == Control::Wifi;
+        auto &pending = isWifi ? m_wifi : m_audio;
+        process->deleteLater();
+        if (reading) {
+            updateControl(control, ok ? QString::fromUtf8(process->readAllStandardOutput()).trimmed()
+                                      : QString{});
+        } else {
+            // Read back the actual state after each write, including denied operations.
+            pending.read = true;
+            if (!ok) {
+                emit operationFailed(isWifi ? tr("Não foi possível alterar o Wi-Fi.")
+                                            : tr("Não foi possível alterar o áudio."));
+            }
+        }
+        pending.busy = false;
+        processControl(control);
+    };
+    connect(process, &QProcess::errorOccurred, this, [complete](QProcess::ProcessError error) {
+        if (error == QProcess::FailedToStart) complete(false);
+    });
+    connect(process, &QProcess::finished, this, [complete](int code, QProcess::ExitStatus status) {
+        complete(status == QProcess::NormalExit && code == 0);
+    });
+    QTimer::singleShot(6000, process, &QProcess::kill);
+    process->start(wifi ? "/usr/bin/nmcli" : "/usr/bin/wpctl", args);
+}
+
+void SystemBridge::updateControl(Control control, const QString &output)
+{
+    if (control == Control::Wifi) {
+        int state = -1;
+        if (output == "enabled:enabled") {
+            state = 1;
+        } else if (output == "enabled:disabled" || output.startsWith("disabled:")) {
+            state = 0;
+        }
+        if (state == m_desktopWifi) return;
+        m_desktopWifi = state;
+    } else {
+        static const QRegularExpression volumePattern(
+            QStringLiteral(R"(^Volume:\s+([0-9]+(?:\.[0-9]+)?)(?:\s+(\[MUTED\]))?$)"));
+        const auto match = volumePattern.match(output);
+        bool valid = false;
+        const double ratio = match.captured(1).toDouble(&valid);
+        const int volume = valid ? qRound(std::clamp(ratio, 0.0, 1.0) * 100) : -1;
+        const bool muted = valid && !match.captured(2).isEmpty();
+        if (volume == m_desktopVolume && muted == m_desktopMuted) return;
+        m_desktopVolume = volume;
+        m_desktopMuted = muted;
+    }
+    emit desktopDevicesChanged();
 }
 
 void SystemBridge::refreshMetrics()

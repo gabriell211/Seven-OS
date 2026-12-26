@@ -1,0 +1,59 @@
+#!/usr/bin/env bash
+set -Eeuo pipefail
+tests="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+src="$tests/../package/seven-desktop/files/src"
+tmp="$(mktemp -d)"
+trap 'rm -rf -- "$tmp"' EXIT
+export HOME="$tmp/home" XDG_CONFIG_HOME="$tmp/config" XDG_RUNTIME_DIR="$tmp/runtime"
+export QT_QPA_PLATFORM=offscreen
+mkdir -m 700 "$HOME" "$XDG_CONFIG_HOME" "$XDG_RUNTIME_DIR" "$tmp/bin"
+
+# No real network, audio or application commands are allowed during this test.
+cp "$src/SystemBridge.hpp" "$tests/test-system-bridge.cpp" "$tmp/"
+sed "s|/usr/bin/|$tmp/bin/|g" "$src/SystemBridge.cpp" > "$tmp/SystemBridge.cpp"
+cat > "$tmp/bin/tool" <<'TOOL'
+#!/bin/sh
+set -eu
+case "${0##*/}" in
+    nmcli)
+        [ "$LC_ALL" = C ]
+        case "$1" in
+            radio) [ "$2" = wifi ] && [ "$3" = off ]; echo disabled > "$HOME/wifi" ;;
+            --terse) echo "enabled:$(cat "$HOME/wifi")" ;;
+            *) exit 1 ;;
+        esac ;;
+    wpctl)
+        [ "$LC_ALL" = C ]
+        case "$1" in
+            set-mute) echo '[MUTED]' > "$HOME/mute" ;;
+            set-volume)
+                [ "$2" = --limit ] && [ "$3" = 1.0 ] && [ "$4" = '@DEFAULT_AUDIO_SINK@' ]
+                echo "$5" >> "$HOME/requests"
+                [ "$5" = '73%' ] || exit 1
+                echo 0.73 > "$HOME/volume" ;;
+            get-volume) echo "Volume: $(cat "$HOME/volume") $(cat "$HOME/mute")" ;;
+            *) exit 1 ;;
+        esac ;;
+    seven-browser|seven-files) exit 0 ;;
+    *) exit 1 ;;
+esac
+TOOL
+chmod +x "$tmp/bin/tool"
+for command in nmcli wpctl seven-browser seven-files; do
+    ln -s tool "$tmp/bin/$command"
+done
+echo enabled > "$HOME/wifi"
+echo 0.30 > "$HOME/volume"
+: > "$HOME/mute"
+cat > "$tmp/CMakeLists.txt" <<'CMAKE'
+cmake_minimum_required(VERSION 3.21)
+project(SevenBridgeTest LANGUAGES CXX)
+set(CMAKE_AUTOMOC ON)
+find_package(Qt6 REQUIRED COMPONENTS Core DBus Gui)
+add_executable(bridge-test test-system-bridge.cpp SystemBridge.cpp SystemBridge.hpp)
+target_compile_features(bridge-test PRIVATE cxx_std_20)
+target_link_libraries(bridge-test PRIVATE Qt6::Core Qt6::DBus Qt6::Gui)
+CMAKE
+cmake -S "$tmp" -B "$tmp/build"
+cmake --build "$tmp/build" --parallel "${JOBS:-2}"
+"$tmp/build/bridge-test"

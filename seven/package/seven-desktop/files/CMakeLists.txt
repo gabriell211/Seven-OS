@@ -24,23 +24,24 @@ qt_add_executable(seven-desktop
     src/SystemBridge.hpp
 )
 
-foreach(component Main GlassPanel SidebarButton MetricCard)
+set(shell_components Main Desktop GlassPanel SidebarButton MetricCard
+    Taskbar StartMenu ControlCenter CalendarPanel WindowFrame)
+foreach(component IN LISTS shell_components)
+    list(APPEND shell_files "qml/${component}.qml")
     set_source_files_properties(qml/${component}.qml PROPERTIES QT_RESOURCE_ALIAS "${component}.qml")
 endforeach()
 
 qt_add_qml_module(seven-desktop
     URI Seven.Desktop
     VERSION 1.0
-    QML_FILES
-        qml/Main.qml
-        qml/GlassPanel.qml
-        qml/SidebarButton.qml
-        qml/MetricCard.qml
+    QML_FILES ${shell_files}
 )
 
+file(GLOB artwork CONFIGURE_DEPENDS "icons/*.svg" "wallpapers/*")
 qt_add_resources(seven-desktop "seven_desktop_icons"
     PREFIX "/seven"
-    FILES icons/seven-browser.svg
+    BASE "${CMAKE_CURRENT_SOURCE_DIR}"
+    FILES ${artwork}
 )
 install(FILES icons/seven-browser.svg DESTINATION share/icons/hicolor/scalable/apps)
 

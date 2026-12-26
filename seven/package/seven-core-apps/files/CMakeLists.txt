@@ -6,7 +6,7 @@ set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_AUTOMOC ON)
 
-find_package(Qt6 REQUIRED COMPONENTS Core DBus Gui Qml Quick)
+find_package(Qt6 REQUIRED COMPONENTS Core DBus Gui Network Qml Quick)
 
 qt_standard_project_setup(REQUIRES 6.5)
 
@@ -23,7 +23,11 @@ add_library(seven-app-common STATIC
 )
 
 target_include_directories(seven-app-common PUBLIC "${SEVEN_DESKTOP_SRC}")
-target_link_libraries(seven-app-common PUBLIC Qt6::Core Qt6::DBus Qt6::Gui)
+target_link_libraries(seven-app-common PUBLIC Qt6::Core Qt6::DBus Qt6::Gui Qt6::Network)
+
+get_filename_component(seven_shared "${SEVEN_DESKTOP_SRC}/.." ABSOLUTE)
+file(GLOB seven_icons CONFIGURE_DEPENDS "${seven_shared}/icons/*.svg")
+file(GLOB seven_wallpapers CONFIGURE_DEPENDS "${seven_shared}/wallpapers/*")
 
 function(add_seven_app target qml_file)
     qt_add_executable(${target} src/main.cpp)
@@ -39,11 +43,16 @@ function(add_seven_app target qml_file)
         FILES "qml/${qml_file}"
     )
 
-    if(NOT target STREQUAL "seven-monitor")
-        qt_add_resources(${target} "${target}_icons"
-            PREFIX "/seven/icons"
-            BASE "${SEVEN_DESKTOP_SRC}/../icons"
-            FILES "${SEVEN_DESKTOP_SRC}/../icons/seven-browser.svg"
+    qt_add_resources(${target} "${target}_icons"
+        PREFIX "/seven/icons"
+        BASE "${seven_shared}/icons"
+        FILES ${seven_icons}
+    )
+    if(target STREQUAL "seven-settings")
+        qt_add_resources(${target} "${target}_wallpapers"
+            PREFIX "/seven/wallpapers"
+            BASE "${seven_shared}/wallpapers"
+            FILES ${seven_wallpapers}
         )
     endif()
 

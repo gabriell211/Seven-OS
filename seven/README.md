@@ -7,8 +7,40 @@ instaladores. Não há um repositório remoto de aplicativos neste projeto.
 ## Seven Browser
 
 O [Seven Browser](package/seven-browser/README.md) abre links HTTP e HTTPS
-por padrão. Para iniciar uma nova janela, use o dock ou pressione Ctrl+Alt+B.
+por padrão. Para iniciar uma nova janela, use o menu de contexto na barra
+ou pressione Ctrl+Alt+B.
 As preferências do usuário no arquivo `mimeapps.list` têm prioridade.
+
+## Área de trabalho
+
+Pressione **Super** (tecla do Windows) ou **Ctrl+Esc** para abrir o Iniciar.
+Digite o nome de um aplicativo, navegue com as setas e confirme com Enter.
+O campo também aceita endereços HTTP e HTTPS. Se não encontrar um aplicativo
+ou endereço, oferece uma pesquisa no DuckDuckGo. O texto só é enviado ao
+confirmar. Para escolher os ícones da barra, abra **Todos os apps** e use
+os alfinetes. Um clique direito no ícone da barra abre as ações da janela.
+
+Em **Configurações → Personalização**, escolha um tema, a cor de destaque,
+o papel de parede e os itens visíveis na área de trabalho. Em
+**Privacidade**, limpe ou desative o registro de aplicativos recentes do
+Iniciar. Esse registro local contém apenas identificadores de aplicativos.
+As preferências são compartilhadas pela sessão e pelos aplicativos do
+sistema em `$XDG_CONFIG_HOME/seven/desktop.ini`, normalmente dentro de
+`~/.config`. Uma sessão Live sem persistência perde as alterações ao reiniciar.
+
+| Atalho | Ação |
+| --- | --- |
+| Super+D | Mostrar a área de trabalho ou restaurar as janelas |
+| Super+E | Abrir Arquivos |
+| Super+I | Abrir Configurações |
+| Super+A | Abrir os controles rápidos |
+| Super+Shift+B | Abrir uma janela privada do Seven Browser |
+| Alt+Tab | Alternar entre as janelas |
+| Alt+F4 | Fechar o painel ou a janela em foco |
+
+Clique no relógio da barra para abrir o calendário. Os controles rápidos
+usam o NetworkManager para o rádio Wi-Fi e o WirePlumber para a saída de som.
+As opções ficam inativas quando o serviço ou dispositivo está indisponível.
 
 ## Compilação
 
@@ -62,9 +94,12 @@ imagens de validação e seus checksums. Confira também o resultado do job
 - `bash seven/tests/test-seven-browser.sh` compila o navegador e verifica
   endereços, perfil, abas e janela privada. Com namespaces de usuário
   disponíveis, o teste também navega em um servidor HTTP local sob isolamento.
-- `bash seven/tests/test-seven-desktop.sh` requer Qt 6.5 ou superior com
-  Wayland Compositor, Qt Quick e D-Bus. Compila o compositor e os quatro
-  aplicativos e verifica os primeiros quadros dos aplicativos sem tela.
+- `bash seven/tests/test-seven-desktop.sh` usa Qt 6 com Wayland Compositor,
+  Qt Quick, Test, D-Bus, Network e os plugins de imagem SVG e JPEG.
+  O CI usa Qt 6.8 e renderização sem tela. Verifica os primeiros quadros
+  dos quatro aplicativos, o menu em dois tamanhos, o teclado, a troca de
+  tema, a sincronização entre processos e o controle de dispositivos com
+  comandos de teste isolados.
 - Para validar as mídias em QEMU, compile com `SEVEN_VALIDATE_VM=1` e
   execute `bash seven/tests/test-boot.sh` com o mesmo `SEVEN_BUILD_DIR`.
   A VM recebe 6 GiB de RAM. O modo Live extrai a raiz em RAM e usa memória

@@ -1,3 +1,5 @@
+pragma ComponentBehavior: Bound
+
 import QtQuick
 import QtQuick.Window
 import QtQuick.Controls
@@ -5,216 +7,1013 @@ import QtQuick.Layouts
 
 Window {
     id: root
-    width: 790
-    height: 580
+    width: 940
+    height: 656
+    minimumWidth: 590
+    minimumHeight: 380
     visible: true
     title: "Configurações"
-    color: "#071021"
+    color: light ? "#f7f9fc" : "#101827"
 
-    readonly property var pages: ["Sistema", "Tela", "Som", "Rede e Internet", "Aplicativos",
-                                  "Privacidade", "Atualizações", "Sobre"]
+    readonly property bool light: SevenSystem.lightTheme
+    readonly property color sidebar: light ? "#e9eff7" : "#0c1320"
+    readonly property color card: light ? "#ffffff" : "#192437"
+    readonly property color line: light ? "#d9e1ed" : "#2c3b52"
+    readonly property color ink: light ? "#172338" : "#f4f7ff"
+    readonly property color muted: light ? "#51627b" : "#aabbd3"
+    readonly property color accent: SevenSystem.accent
+    readonly property color activeInk: light ? Qt.darker(accent, 2) : accent
+    readonly property color selected: Qt.alpha(accent, light ? 0.24 : 0.13)
+    readonly property color hover: Qt.alpha(ink, 0.06)
+    readonly property bool narrow: width < 725
+    readonly property bool compact: height < 470
+    readonly property bool fitAppearance: page === 1 && height < 725
+    readonly property int pad: compact ? 9 : narrow || fitAppearance ? 12 : 16
+    readonly property int gap: compact ? 7 : narrow || fitAppearance ? 9 : 13
+    readonly property string computer: SevenSystem.hostname === "(none)" ? "Seven" : SevenSystem.hostname
+    readonly property string audioSummary: SevenSystem.desktopVolume < 0 ? "Saída indisponível"
+        : SevenSystem.desktopMuted ? "Silenciado" : "Volume em " + SevenSystem.desktopVolume + "%"
+    readonly property string wifiSummary: SevenSystem.desktopWifi < 0 ? "Estado indisponível"
+        : SevenSystem.desktopWifi === 1 ? "Ativado" : "Desativado"
+    readonly property var activeInterface: SevenSystem.networkInterfaces.find(device => device.active && device.addresses)
+    readonly property var sections: [
+        { name: "Sistema", icon: "system", details: "Memória, disco, armazenamento, processador, monitor, energia, desligar e reiniciar", terms: "ram cpu hd ssd", view: systemView },
+        { name: "Personalização", icon: "palette", details: "Tema claro ou escuro, cor, papel de parede, relógio, atalhos e aplicativos fixados", terms: "fixar desafixar fundo cores", view: appearanceView },
+        { name: "Tela", icon: "display", details: "Resolução, escala e plataforma gráfica", view: displayView },
+        { name: "Som", icon: "sound", details: "Áudio, volume e modo silencioso", terms: "mudo silenciar", view: audioView },
+        { name: "Rede e Internet", icon: "wifi", details: "Wi-Fi, interfaces e endereços IP", view: networkView },
+        { name: "Aplicativos", icon: "apps", details: "Seven Browser, loja, instalação e compatibilidade com Windows", view: appsView },
+        { name: "Privacidade", icon: "user", details: "Histórico de aplicativos recentes, conta, pasta pessoal e navegação privada", view: privacyView },
+        { name: "Atualizações", icon: "download", details: "Versão instalada e atualizações do sistema", view: updatesView },
+        { name: "Sobre", icon: "info", details: "Computador, arquitetura, kernel e tempo ligado", view: aboutView }
+    ]
     property int page: 0
+    readonly property string query: normalize(search.text)
+    readonly property var matches: sections.filter(section => {
+        const terms = normalize(section.name + " " + section.details + " " + (section.terms || "")).split(/[^a-z0-9]+/)
+        return query.split(/\s+/).every(word => terms.some(term => term.startsWith(word)))
+    })
 
+    function normalize(text) {
+        return text.trim().toLowerCase().normalize("NFD").replace(/[\u0300-\u036f-]/g, "")
+    }
+    function wallpaperSource(name) {
+        return "qrc:/seven/wallpapers/" + name + (name === "aurora" ? ".svg" : ".jpg")
+    }
+    function togglePinned(program) {
+        const pinned = SevenSystem.pinnedApps.slice()
+        const index = pinned.indexOf(program)
+        if (index < 0) pinned.push(program)
+        else pinned.splice(index, 1)
+        SevenSystem.pinnedApps = pinned
+    }
     function selectPage(index) {
+        if (index < 0 || index >= sections.length) return
+        search.clear()
+        search.focus = false
         page = index
-        if (page === 2) SevenSystem.checkAudio()
-        if (page === 3) SevenSystem.checkNetwork()
+        content.contentItem.contentY = 0
+        updateStatus()
+    }
+    function updateStatus() {
+        if (page === 0 || page === 8) SevenSystem.refresh()
+        if (page === 0 || page === 4) SevenSystem.refreshInterfaces()
     }
 
-    component Detail: Text {
-        Layout.fillWidth: true
-        color: "#bbd0ed"
-        font.pixelSize: 14
-        wrapMode: Text.Wrap
+    Component.onCompleted: updateStatus()
+    Timer {
+        interval: 6000
+        repeat: true
+        running: root.visible && !root.query && (root.page === 0 || root.page === 4 || root.page === 8)
+        onTriggered: root.updateStatus()
+    }
+    Shortcut { sequence: StandardKey.Find; onActivated: { search.forceActiveFocus(); search.selectAll() } }
+    Shortcut { sequence: "Alt+Left"; onActivated: root.selectPage(0) }
+
+    component Caption: Text {
+        color: root.ink
+        font.family: "Cantarell"
+        font.pixelSize: root.narrow ? 13 : 14
         textFormat: Text.PlainText
+        wrapMode: Text.Wrap
     }
-
-    component Gauge: ProgressBar {
-        id: gauge
+    component Note: Caption {
         Layout.fillWidth: true
-        Layout.preferredHeight: 9
-        background: Rectangle { color: "#1b3050"; radius: 4 }
-        contentItem: Item {
+        color: root.muted
+        font.pixelSize: root.narrow ? 12 : 13
+    }
+    component Heading: Caption {
+        Layout.fillWidth: true
+        font.weight: Font.DemiBold
+        font.pixelSize: root.narrow ? 14 : 16
+    }
+    component Glyph: Image {
+        property string name
+        property int size: 20
+        property bool dark: root.light && !name.startsWith("seven")
+        source: name ? "qrc:/seven/icons/" + name + (dark ? "-dark" : "") + ".svg" : ""
+        sourceSize: Qt.size(size * 2, size * 2)
+        width: size
+        height: size
+        Layout.preferredWidth: size
+        Layout.preferredHeight: size
+        fillMode: Image.PreserveAspectFit
+    }
+    component Panel: Rectangle {
+        default property alias contents: stack.data
+        Layout.fillWidth: true
+        implicitHeight: stack.implicitHeight + root.pad * 2
+        radius: 14
+        color: root.card
+        border.color: root.line
+        ColumnLayout {
+            id: stack
+            x: root.pad
+            y: root.pad
+            width: parent.width - 2 * root.pad
+            spacing: root.gap
+        }
+    }
+    component Clickable: AbstractButton {
+        hoverEnabled: true
+        Keys.onReturnPressed: click()
+    }
+    component Action: Clickable {
+        id: action
+        property bool primary: false
+        property bool danger: false
+        opacity: enabled ? 1 : 0.50
+        implicitWidth: label.implicitWidth + (root.narrow ? 18 : 26)
+        implicitHeight: root.narrow ? 32 : 35
+        background: Rectangle {
+            radius: 9
+            color: action.primary ? (action.hovered ? Qt.lighter(root.accent, 1.1) : root.accent)
+                : action.down ? root.selected : action.hovered ? root.hover : "transparent"
+            border.color: action.visualFocus ? root.activeInk : action.primary ? "transparent" : root.line
+            border.width: action.visualFocus ? 2 : 1
+        }
+        contentItem: Caption {
+            id: label
+            text: action.text
+            font.pixelSize: root.narrow ? 12 : 13
+            font.weight: Font.DemiBold
+            color: action.primary ? "#101827" : action.danger ? (root.light ? "#ae3042" : "#ffaaa8") : root.ink
+            verticalAlignment: Text.AlignVCenter
+            horizontalAlignment: Text.AlignHCenter
+        }
+    }
+    component Toggle: Clickable {
+        id: control
+        required property bool value
+        Accessible.role: Accessible.CheckBox
+        Accessible.checkable: true
+        Accessible.checked: value
+        implicitWidth: 42
+        implicitHeight: 30
+        opacity: enabled ? 1 : 0.5
+        Rectangle {
+            anchors.centerIn: parent
+            width: 40
+            height: 23
+            radius: 12
+            color: control.value ? root.accent : (root.light ? "#8191ac" : "#4d5f78")
+            border.color: control.visualFocus ? root.ink : "transparent"
             Rectangle {
-                width: gauge.visualPosition * parent.width
-                height: parent.height
-                color: "#5098ff"
-                radius: 4
+                x: control.value ? 20 : 3
+                y: 3
+                width: 17
+                height: 17
+                radius: 9
+                color: control.value ? "#101827" : "#ffffff"
             }
         }
     }
+    component Setting: RowLayout {
+        id: setting
+        property string icon
+        property string title
+        property string description
+        Layout.fillWidth: true
+        spacing: root.narrow ? 9 : 13
+        Glyph { visible: !!setting.icon; name: setting.icon; size: setting.icon.startsWith("seven") ? 35 : 22 }
+        ColumnLayout {
+            Layout.fillWidth: true
+            spacing: 2
+            Caption { Layout.fillWidth: true; text: setting.title; font.weight: Font.DemiBold }
+            Note { text: setting.description; visible: !!text }
+        }
+    }
+    component Link: Clickable {
+        id: link
+        property string iconName
+        property string description
+        Layout.fillWidth: true
+        implicitHeight: row.implicitHeight + 2 * root.pad
+        implicitWidth: 1
+        background: Rectangle {
+            radius: 13
+            color: link.down ? root.selected : link.hovered ? Qt.tint(root.card, root.hover) : root.card
+            border.color: link.visualFocus ? root.activeInk : root.line
+        }
+        contentItem: Item {
+            Setting {
+                id: row
+                anchors.verticalCenter: parent.verticalCenter
+                x: root.pad
+                width: parent.width - 2 * root.pad
+                icon: link.iconName
+                title: link.text
+                description: link.description
+                Glyph { name: "forward"; size: 16; opacity: 0.75 }
+            }
+        }
+    }
+    component Rule: Rectangle {
+        Layout.fillWidth: true
+        implicitHeight: 1
+        color: root.line
+    }
+    component Fact: RowLayout {
+        property string title
+        property string value
+        Layout.fillWidth: true
+        spacing: 12
+        Note { text: parent.title; Layout.fillWidth: false; Layout.preferredWidth: root.narrow ? 104 : 140 }
+        Caption { text: parent.value; Layout.fillWidth: true; horizontalAlignment: Text.AlignRight }
+    }
 
-    RowLayout {
-        anchors.fill: parent
-        anchors.margins: 16
-        spacing: 16
-
-        Rectangle {
-            Layout.preferredWidth: root.width < 670 ? 150 : 196
-            Layout.fillHeight: true
-            color: "#0d192e"
-            radius: 12
-
+    Rectangle {
+        id: navigation
+        anchors.top: parent.top
+        anchors.bottom: parent.bottom
+        width: root.narrow ? 161 : root.width < 900 ? 193 : 224
+        color: root.sidebar
+        Rectangle { width: 1; anchors.right: parent.right; height: parent.height; color: root.line }
+        ColumnLayout {
+            anchors.fill: parent
+            anchors.margins: root.narrow ? 9 : 14
+            spacing: root.compact ? 8 : 16
+            RowLayout {
+                Layout.topMargin: root.compact ? 0 : 6
+                Layout.leftMargin: 4
+                spacing: 8
+                Glyph { name: "seven-settings"; size: root.narrow ? 22 : 28 }
+                Heading { text: "Configurações"; font.pixelSize: root.narrow ? 15 : 18 }
+            }
+            TextField {
+                id: search
+                objectName: "settingsSearch"
+                maximumLength: 100
+                Layout.fillWidth: true
+                Layout.preferredHeight: root.compact ? 32 : 37
+                placeholderText: "Buscar ajustes"
+                Accessible.name: "Buscar configurações"
+                leftPadding: 31
+                rightPadding: text ? 27 : 6
+                selectByMouse: true
+                color: root.ink
+                placeholderTextColor: root.muted
+                selectionColor: root.selected
+                selectedTextColor: root.ink
+                font.family: "Cantarell"
+                font.pixelSize: root.narrow ? 12 : 13
+                background: Rectangle {
+                    color: root.card
+                    radius: 10
+                    border.color: search.activeFocus ? root.activeInk : root.line
+                }
+                Glyph { name: "search"; size: 15; x: 9; anchors.verticalCenter: parent.verticalCenter; opacity: 0.8 }
+                Clickable {
+                    anchors.right: parent.right
+                    width: 27
+                    height: parent.height
+                    visible: !!search.text
+                    Accessible.name: "Limpar busca"
+                    Glyph { name: "close"; size: 14; anchors.centerIn: parent }
+                    onClicked: { search.clear(); search.forceActiveFocus() }
+                }
+                onAccepted: if (root.matches.length) root.selectPage(root.sections.indexOf(root.matches[0]))
+                Keys.onEscapePressed: clear()
+            }
             ListView {
-                anchors.fill: parent
-                anchors.margins: 8
-                model: root.pages
-                currentIndex: root.page
+                id: categories
+                Layout.fillHeight: true
+                Layout.fillWidth: true
                 clip: true
-                spacing: 4
-                delegate: Button {
+                spacing: root.compact ? 1 : 4
+                model: root.sections
+                currentIndex: root.page
+                delegate: Clickable {
                     id: category
                     required property int index
-                    required property string modelData
-                    width: ListView.view.width
-                    height: 40
-                    highlighted: root.page === index
-                    text: modelData
+                    required property var modelData
+                    width: categories.width
+                    height: root.compact ? 29 : Math.min(43, Math.max(33, (categories.height - 32) / 9))
+                    readonly property bool selected: root.page === index && !root.query
+                    text: modelData.name
                     onClicked: root.selectPage(index)
                     background: Rectangle {
-                        color: category.highlighted ? "#155ee9" : category.hovered ? "#1a2d4f" : "transparent"
-                        border.color: category.visualFocus ? "#91bdff" : "transparent"
-                        radius: 8
+                        radius: 9
+                        color: category.selected ? root.selected : category.hovered ? root.hover : "transparent"
+                        border.color: category.visualFocus ? root.activeInk : "transparent"
+                        Rectangle {
+                            width: 3; height: 15; radius: 2
+                            anchors.verticalCenter: parent.verticalCenter
+                            color: root.activeInk; visible: category.selected
+                        }
                     }
-                    contentItem: Text {
-                        leftPadding: 6
-                        text: category.text
-                        color: "#eef5ff"
-                        verticalAlignment: Text.AlignVCenter
-                        elide: Text.ElideRight
+                    contentItem: RowLayout {
+                        spacing: root.narrow ? 8 : 12
+                        Glyph { name: category.modelData.icon; size: root.narrow ? 17 : 19; Layout.leftMargin: 10 }
+                        Caption {
+                            text: category.text
+                            color: category.selected ? root.activeInk : root.ink
+                            font.weight: category.selected ? Font.DemiBold : Font.Normal
+                            Layout.fillWidth: true
+                        }
+                    }
+                }
+                ScrollBar.vertical: ScrollBar {}
+            }
+            Setting {
+                visible: root.height >= 575
+                icon: "user"
+                title: SevenSystem.desktopUser
+                description: "Conta local"
+                Layout.leftMargin: 9
+                Layout.bottomMargin: 6
+            }
+        }
+    }
+
+    ColumnLayout {
+        anchors.left: navigation.right
+        anchors.right: parent.right
+        anchors.top: parent.top
+        anchors.bottom: parent.bottom
+        anchors.margins: root.narrow ? 14 : 24
+        spacing: root.gap
+        RowLayout {
+            Layout.fillWidth: true
+            spacing: 10
+            Clickable {
+                id: back
+                visible: root.page !== 0 && !root.query
+                implicitWidth: 29
+                implicitHeight: 29
+                Accessible.name: "Voltar para Sistema"
+                background: Rectangle {
+                    radius: 9
+                    color: back.hovered ? root.hover : root.card
+                    border.color: back.visualFocus ? root.activeInk : root.line
+                }
+                Glyph { name: "back"; size: 16; anchors.centerIn: parent }
+                onClicked: root.selectPage(0)
+            }
+            Heading {
+                text: root.query ? "Resultados da busca" : root.sections[root.page].name
+                font.pixelSize: root.narrow ? 22 : 26
+            }
+            Action {
+                text: "Atualizar"
+                visible: !root.query && (root.page === 3 || root.page === 4)
+                onClicked: { SevenSystem.refreshDevices(); root.updateStatus() }
+            }
+        }
+        ScrollView {
+            id: content
+            objectName: "settingsScroll"
+            Layout.fillHeight: true
+            Layout.fillWidth: true
+            contentWidth: availableWidth
+            contentHeight: pageLoader.implicitHeight
+            ScrollBar.vertical: ScrollBar {
+                policy: content.contentHeight > content.availableHeight ? ScrollBar.AlwaysOn : ScrollBar.AlwaysOff
+                contentItem: Rectangle { implicitWidth: 4; radius: 2; color: Qt.alpha(root.muted, 0.5) }
+            }
+            clip: true
+            Loader {
+                id: pageLoader
+                width: content.availableWidth - 6
+                sourceComponent: root.query ? resultsView : root.sections[root.page].view
+                onLoaded: content.contentItem.contentY = 0
+            }
+        }
+        Panel {
+            visible: !!error.text
+            RowLayout {
+                Note { id: error; color: root.light ? "#a62038" : "#ffaaa8" }
+                Action { text: "Fechar"; onClicked: error.text = "" }
+            }
+        }
+    }
+
+    Component {
+        id: resultsView
+        ColumnLayout {
+            spacing: root.gap
+            Note { visible: !root.matches.length; text: "Nenhuma configuração encontrada. Tente outra palavra." }
+            Repeater {
+                model: root.matches
+                Link {
+                    required property var modelData
+                    iconName: modelData.icon
+                    text: modelData.name
+                    description: modelData.details
+                    onClicked: root.selectPage(root.sections.findIndex(section => section.name === modelData.name))
+                }
+            }
+        }
+    }
+
+    component Meter: Panel {
+        id: meter
+        required property string title
+        required property string detail
+        required property real percent
+        required property string iconName
+        Layout.preferredWidth: 1
+        RowLayout {
+            Glyph { name: meter.iconName; size: 16 }
+            Caption { text: meter.title; font.weight: Font.DemiBold; Layout.fillWidth: true }
+            Caption { text: Math.round(meter.percent) + "%"; color: root.activeInk; font.weight: Font.DemiBold }
+        }
+        Rectangle {
+            Layout.fillWidth: true
+            height: 6
+            radius: 3
+            color: root.line
+            Rectangle {
+                height: parent.height
+                width: parent.width * Math.min(1, Math.max(0, meter.percent / 100))
+                radius: 3
+                color: root.accent
+            }
+        }
+        Note { text: meter.detail }
+    }
+
+    Component {
+        id: systemView
+        ColumnLayout {
+            spacing: root.gap
+            Rectangle {
+                Layout.fillWidth: true
+                implicitHeight: root.compact ? 65 : root.narrow ? 90 : 116
+                radius: 15
+                color: "#132338"
+                Image {
+                    anchors.fill: parent
+                    source: root.wallpaperSource(SevenSystem.wallpaper)
+                    fillMode: Image.PreserveAspectCrop
+                    sourceSize.width: 1100
+                    clip: true
+                }
+                Rectangle {
+                    anchors.fill: parent
+                    gradient: Gradient {
+                        orientation: Gradient.Horizontal
+                        GradientStop { position: 0.0; color: "#f70a182d" }
+                        GradientStop { position: 0.45; color: "#cf0c1a32" }
+                        GradientStop { position: 1.0; color: "#0e0c1429" }
+                    }
+                }
+                RowLayout {
+                    anchors.fill: parent
+                    anchors.margins: root.pad
+                    spacing: root.pad
+                    Glyph { name: "seven"; size: root.narrow ? 36 : 52 }
+                    ColumnLayout {
+                        Layout.fillWidth: true
+                        spacing: 3
+                        Heading {
+                            text: root.computer
+                            color: "#ffffff"
+                            font.pixelSize: root.narrow ? 17 : 21
+                            maximumLineCount: 1
+                            elide: Text.ElideRight
+                        }
+                        Note { text: SevenSystem.osName; color: "#ecf5ff"; maximumLineCount: 1; elide: Text.ElideRight }
+                        Note { text: "Ligado há " + SevenSystem.uptime; color: "#ccdbf0"; visible: !root.compact && !!SevenSystem.uptime }
+                    }
+                    Action {
+                        text: "Detalhes"
+                        primary: true
+                        onClicked: root.selectPage(8)
+                    }
+                }
+            }
+            RowLayout {
+                spacing: root.gap
+                Meter {
+                    visible: !root.narrow
+                    title: "CPU"
+                    iconName: "cpu"
+                    percent: SevenSystem.cpuPercent
+                    detail: SevenSystem.logicalProcessors === 1 ? "1 processador lógico"
+                        : SevenSystem.logicalProcessors > 1 ? SevenSystem.logicalProcessors + " processadores lógicos" : SevenSystem.architecture
+                }
+                Meter { title: "Memória"; iconName: "memory"; percent: SevenSystem.memoryPercent; detail: SevenSystem.memoryUsage }
+                Meter { title: "Disco"; iconName: "drive"; percent: SevenSystem.diskPercent; detail: SevenSystem.diskUsage }
+            }
+            RowLayout {
+                spacing: root.gap
+                Link {
+                    Layout.preferredWidth: 1
+                    iconName: root.activeInterface ? "network" : "wifi"
+                    text: "Rede"
+                    description: root.activeInterface ? root.activeInterface.name + " ativa" :
+                        SevenSystem.desktopWifi < 0 ? "Sem conexão ativa" : "Wi-Fi " + root.wifiSummary.toLowerCase()
+                    onClicked: root.selectPage(4)
+                }
+                Link {
+                    Layout.preferredWidth: 1
+                    iconName: "sound"
+                    text: "Som"
+                    description: root.audioSummary
+                    onClicked: root.selectPage(3)
+                }
+            }
+            Link {
+                iconName: "seven-monitor"
+                text: "Monitor do sistema"
+                description: "Acompanhar o uso de CPU, memória e disco."
+                onClicked: SevenSystem.launch("seven-monitor")
+            }
+            Panel {
+                Setting {
+                    icon: "power"
+                    title: "Energia"
+                    enabled: !SevenSystem.powerPending
+                    Action { text: "Reiniciar"; onClicked: power.ask(true) }
+                    Action { text: "Desligar"; danger: true; onClicked: power.ask(false) }
+                }
+            }
+        }
+    }
+
+    Component {
+        id: appearanceView
+        ColumnLayout {
+            spacing: root.gap
+            Panel {
+                Heading { text: "Papel de parede" }
+                RowLayout {
+                    spacing: root.gap
+                    Repeater {
+                        model: [{key: "laguna", label: "Laguna"}, {key: "horizonte", label: "Horizonte"}, {key: "aurora", label: "Aurora"}]
+                        Clickable {
+                            id: wallpaper
+                            required property var modelData
+                            Layout.fillWidth: true
+                            Layout.preferredWidth: 1
+                            implicitHeight: Math.max(56, Math.min(root.fitAppearance ? 112 : 129, width * 0.6)) + 26
+                            text: modelData.label
+                            checked: SevenSystem.wallpaper === modelData.key
+                            onClicked: SevenSystem.wallpaper = modelData.key
+                            Rectangle {
+                                width: parent.width
+                                height: parent.height - 26
+                                radius: 9
+                                color: root.sidebar
+                                border.color: wallpaper.checked ? root.activeInk : wallpaper.visualFocus ? root.ink : root.line
+                                border.width: wallpaper.checked || wallpaper.visualFocus ? 2 : 1
+                                Image {
+                                    anchors.fill: parent
+                                    anchors.margins: 4
+                                    clip: true
+                                    source: root.wallpaperSource(wallpaper.modelData.key)
+                                    sourceSize.width: 448
+                                    fillMode: Image.PreserveAspectCrop
+                                }
+                                Rectangle {
+                                    anchors.right: parent.right
+                                    anchors.bottom: parent.bottom
+                                    anchors.margins: 8
+                                    visible: wallpaper.checked
+                                    color: root.accent
+                                    width: 20
+                                    height: 20
+                                    radius: 10
+                                    Glyph { name: "check"; size: 14; dark: true; anchors.centerIn: parent }
+                                }
+                            }
+                            Caption {
+                                anchors.bottom: parent.bottom
+                                anchors.horizontalCenter: parent.horizontalCenter
+                                text: wallpaper.text
+                                color: wallpaper.checked ? root.activeInk : root.ink
+                                font.weight: wallpaper.checked ? Font.DemiBold : Font.Normal
+                            }
+                        }
+                    }
+                }
+            }
+            Panel {
+                Setting {
+                    title: "Tema claro"
+                    description: root.compact ? "" : SevenSystem.lightTheme ? "Fundos claros e texto escuro" : "Fundos escuros e texto claro"
+                    Toggle {
+                        Accessible.name: "Tema claro"
+                        value: SevenSystem.lightTheme
+                        onClicked: SevenSystem.lightTheme = !value
+                    }
+                }
+                Rule {}
+                Setting {
+                    title: "Cor de destaque"
+                    RowLayout {
+                        spacing: 6
+                        Repeater {
+                            model: [{color: "#58d6c7", label: "Turquesa"}, {color: "#73aaff", label: "Azul"},
+                                    {color: "#ac94ff", label: "Violeta"}, {color: "#ffad7c", label: "Pêssego"}]
+                            Clickable {
+                                id: swatch
+                                required property var modelData
+                                text: modelData.label
+                                implicitWidth: 31
+                                implicitHeight: 31
+                                checked: SevenSystem.accent === modelData.color
+                                onClicked: SevenSystem.accent = modelData.color
+                                ToolTip.visible: hovered || visualFocus
+                                ToolTip.text: text
+                                background: Rectangle {
+                                    radius: 16
+                                    color: "transparent"
+                                    border.color: swatch.checked || swatch.visualFocus ? root.ink : "transparent"
+                                    Rectangle {
+                                        anchors.fill: parent
+                                        anchors.margins: 3
+                                        color: swatch.modelData.color
+                                        radius: 13
+                                        Glyph { name: "check"; size: 15; dark: true; anchors.centerIn: parent; visible: swatch.checked }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+                Rule {}
+                RowLayout {
+                    spacing: root.narrow ? 14 : 24
+                    Setting {
+                        Layout.preferredWidth: 1
+                        title: "Mostrar relógio"
+                        Toggle {
+                            Accessible.name: "Mostrar relógio"
+                            value: SevenSystem.showClock
+                            onClicked: SevenSystem.showClock = !value
+                        }
+                    }
+                    Setting {
+                        Layout.preferredWidth: 1
+                        title: "Mostrar atalhos"
+                        Toggle {
+                            Accessible.name: "Mostrar atalhos"
+                            value: SevenSystem.showShortcuts
+                            onClicked: SevenSystem.showShortcuts = !value
+                        }
+                    }
+                }
+            }
+            Panel {
+                Heading { text: "Aplicativos fixados" }
+                Note { text: "Selecione os aplicativos que aparecem na barra de tarefas." }
+                GridLayout {
+                    Layout.fillWidth: true
+                    columns: root.narrow || root.width < 930 ? 2 : 3
+                    rowSpacing: 8
+                    columnSpacing: 8
+                    Repeater {
+                        model: [
+                            { program: "seven-browser", name: "Seven Browser" },
+                            { program: "seven-files", name: "Arquivos" },
+                            { program: "seven-terminal", name: "Terminal" },
+                            { program: "seven-store", name: "Loja" },
+                            { program: "seven-monitor", name: "Monitor" },
+                            { program: "seven-settings", name: "Configurações" }
+                        ]
+                        Clickable {
+                            id: pin
+                            required property var modelData
+                            readonly property bool pinned: SevenSystem.pinnedApps.includes(modelData.program)
+                            Layout.fillWidth: true
+                            Layout.preferredWidth: 1
+                            implicitHeight: 38
+                            text: modelData.name
+                            Accessible.name: (pinned ? "Desafixar " : "Fixar ") + text
+                            Accessible.checkable: true
+                            Accessible.checked: pinned
+                            onClicked: root.togglePinned(modelData.program)
+                            background: Rectangle {
+                                radius: 9
+                                color: pin.pinned ? root.selected : pin.hovered ? root.hover : "transparent"
+                                border.color: pin.visualFocus ? root.activeInk : root.line
+                            }
+                            contentItem: RowLayout {
+                                spacing: 6
+                                Glyph { name: pin.modelData.program; size: 22; Layout.leftMargin: 8 }
+                                Caption { text: pin.text; Layout.fillWidth: true; font.pixelSize: root.narrow ? 12 : 13 }
+                                Glyph { name: pin.pinned ? "check" : "plus"; size: 15; Layout.rightMargin: 8 }
+                            }
+                        }
                     }
                 }
             }
         }
+    }
 
+    Component {
+        id: displayView
         ColumnLayout {
-            Layout.fillHeight: true
-            Layout.fillWidth: true
-            spacing: 14
-
-            Text {
-                text: root.pages[root.page]
-                color: "#ffffff"
-                font.pixelSize: 23
-                font.bold: true
+            spacing: root.gap
+            Panel {
+                RowLayout {
+                    spacing: root.pad
+                    Rectangle {
+                        Layout.preferredWidth: root.narrow ? 105 : 160
+                        Layout.preferredHeight: width * 0.6
+                        color: "#08111e"
+                        radius: 7
+                        Image {
+                            anchors.fill: parent
+                            anchors.margins: 5
+                            clip: true
+                            sourceSize.width: 350
+                            source: root.wallpaperSource(SevenSystem.wallpaper)
+                            fillMode: Image.PreserveAspectCrop
+                        }
+                    }
+                    ColumnLayout {
+                        Heading { text: "Tela atual" }
+                        Note { text: Screen.width + " × " + Screen.height + " pixels lógicos" }
+                    }
+                }
+                Rule {}
+                Fact { title: "Escala da tela"; value: Math.round(Screen.devicePixelRatio * 100) + "%" }
+                Fact { title: "Plataforma gráfica"; value: SevenSystem.platform }
             }
+            Link {
+                text: "Personalização"
+                iconName: "palette"
+                description: "Mudar o tema e o papel de parede."
+                onClicked: root.selectPage(1)
+            }
+        }
+    }
 
-            ScrollView {
-                Layout.fillWidth: true
-                Layout.fillHeight: true
-                contentWidth: availableWidth
-                clip: true
-
+    Component {
+        id: audioView
+        ColumnLayout {
+            spacing: root.gap
+            Panel {
+                Setting {
+                    icon: "sound"
+                    title: "Saída de áudio padrão"
+                    description: root.audioSummary
+                }
+                Rule {}
+                Note {
+                    visible: SevenSystem.desktopVolume < 0
+                    text: "Verifique a saída de áudio e o serviço PipeWire antes de atualizar."
+                }
                 ColumnLayout {
-                    width: parent.width
-                    spacing: 12
-
-                    ColumnLayout {
-                        visible: root.page === 0
+                    Layout.fillWidth: true
+                    spacing: root.gap
+                    visible: SevenSystem.desktopVolume >= 0
+                    RowLayout {
                         Layout.fillWidth: true
-                        spacing: 12
-                        Detail { text: SevenSystem.hostname + "  •  " + SevenSystem.osName }
-                        Detail { text: "Tempo ligado  " + SevenSystem.uptime }
-                        Detail { text: "Memória em uso  " + Math.round(SevenSystem.memoryPercent) + "%" }
-                        Gauge { value: SevenSystem.memoryPercent / 100; Accessible.name: "Memória em uso" }
-                        Detail { text: "Disco em uso  " + Math.round(SevenSystem.diskPercent) + "%" }
-                        Gauge { value: SevenSystem.diskPercent / 100; Accessible.name: "Disco em uso" }
-                        Button { text: "Abrir Monitor"; onClicked: SevenSystem.launch("seven-monitor") }
-                        RowLayout {
-                            enabled: !SevenSystem.powerPending
-                            Button { text: "Reiniciar"; onClicked: power.ask(true) }
-                            Button { text: "Desligar"; onClicked: power.ask(false) }
+                        Action {
+                            text: "−5%"
+                            Accessible.name: "Diminuir volume"
+                            onClicked: SevenSystem.setDesktopVolume(Math.max(0, SevenSystem.desktopVolume - 5))
                         }
-                    }
-
-                    ColumnLayout {
-                        visible: root.page === 1
-                        Layout.fillWidth: true
-                        Detail { text: "Resolução lógica  " + Screen.width + " × " + Screen.height }
-                        Detail { text: "Escala da tela  " + Math.round(Screen.devicePixelRatio * 100) + "%" }
-                        Detail { text: "Plataforma gráfica  " + SevenSystem.platform }
-                    }
-
-                    ColumnLayout {
-                        visible: root.page === 2 || root.page === 3
-                        Layout.fillWidth: true
-                        spacing: 14
-                        Detail { text: root.page === 2 ? "Saída de áudio padrão" : "Interfaces de rede" }
-                        Detail { text: SevenSystem.deviceStatus; font.family: "monospace" }
-                        Flow {
+                        Slider {
+                            id: volume
                             Layout.fillWidth: true
-                            enabled: !SevenSystem.deviceBusy
-                            spacing: 6
-                            Button { visible: root.page === 2; text: "−5%"; onClicked: SevenSystem.adjustVolume(-1) }
-                            Button { visible: root.page === 2; text: "+5%"; onClicked: SevenSystem.adjustVolume(1) }
-                            Button { visible: root.page === 2; text: "Alternar mudo"; onClicked: SevenSystem.adjustVolume(0) }
-                            Button { visible: root.page === 3; text: "Ativar Wi-Fi"; onClicked: SevenSystem.setWifi(true) }
-                            Button { visible: root.page === 3; text: "Desativar Wi-Fi"; onClicked: SevenSystem.setWifi(false) }
-                            Button {
-                                text: "Atualizar"
-                                onClicked: root.page === 2 ? SevenSystem.checkAudio() : SevenSystem.checkNetwork()
-                            }
-                        }
-                    }
-
-                    ColumnLayout {
-                        visible: root.page === 4
-                        Layout.fillWidth: true
-                        RowLayout {
-                            Layout.fillWidth: true
-                            spacing: 10
-                            Image {
-                                source: "qrc:/seven/icons/seven-browser.svg"
-                                sourceSize: Qt.size(80, 80)
-                                Layout.preferredWidth: 40
-                                Layout.preferredHeight: 40
-                            }
-                            ColumnLayout {
-                                Layout.fillWidth: true
-                                Detail { text: "Navegador de fábrica"; font.pixelSize: 12 }
-                                Detail {
-                                    text: SevenSystem.isInstalled("seven-browser") ? "Seven Browser" : "Seven Browser indisponível"
-                                    font.bold: true
-                                    color: "#ffffff"
+                            from: 0
+                            to: 100
+                            stepSize: 1
+                            value: Math.max(0, SevenSystem.desktopVolume)
+                            Accessible.name: "Volume"
+                            onMoved: SevenSystem.setDesktopVolume(Math.round(value))
+                            Connections {
+                                target: SevenSystem
+                                function onOperationFailed() {
+                                    volume.value = Qt.binding(() => Math.max(0, SevenSystem.desktopVolume))
                                 }
                             }
-                            Button {
-                                enabled: SevenSystem.isInstalled("seven-browser")
-                                text: "Nova janela"
-                                onClicked: SevenSystem.openBrowser("", true)
+                            background: Rectangle {
+                                x: volume.leftPadding
+                                y: (volume.height - 6) / 2
+                                width: volume.availableWidth
+                                height: 6
+                                radius: 3
+                                color: root.line
+                                Rectangle { width: parent.width * volume.visualPosition; height: 6; radius: 3; color: root.accent }
+                            }
+                            handle: Rectangle {
+                                x: volume.leftPadding + volume.visualPosition * (volume.availableWidth - width)
+                                y: (volume.height - height) / 2
+                                implicitWidth: 18
+                                implicitHeight: 18
+                                radius: 9
+                                color: root.accent
+                                border.color: volume.visualFocus ? root.ink : root.activeInk
                             }
                         }
-                        Detail { text: "Ctrl+Alt+B abre uma nova janela a partir da área de trabalho." }
-                        Detail { text: SevenSystem.wineInstalled ? "Wine detectado. A compatibilidade varia por programa." : "Wine indisponível." }
-                        Button { text: "Ver aplicativos locais"; onClicked: SevenSystem.launch("seven-store") }
+                        Action {
+                            text: "+5%"
+                            Accessible.name: "Aumentar volume"
+                            onClicked: SevenSystem.setDesktopVolume(Math.min(100, SevenSystem.desktopVolume + 5))
+                        }
                     }
-
-                    ColumnLayout {
-                        visible: root.page === 5
-                        Layout.fillWidth: true
-                        Detail { text: "Pasta pessoal  " + SevenSystem.account }
-                        Detail { text: "Programas iniciados nesta sessão podem acessar seus arquivos. Use apenas instaladores de fontes confiáveis." }
-                        Button { text: "Abrir pasta pessoal"; onClicked: SevenSystem.launch("seven-files") }
-                    }
-
-                    ColumnLayout {
-                        visible: root.page === 6
-                        Layout.fillWidth: true
-                        Detail { text: SevenSystem.osName + "  •  " + SevenSystem.kernel }
-                        Detail { text: "Esta imagem não possui um repositório remoto de atualizações configurado." }
-                    }
-
-                    ColumnLayout {
-                        visible: root.page === 7
-                        Layout.fillWidth: true
-                        Detail { text: SevenSystem.osName }
-                        Detail { text: "Kernel  " + SevenSystem.kernel }
-                        Detail { text: "Computador  " + SevenSystem.hostname }
-                        Detail { text: "Interface  Seven Desktop" }
+                    Setting {
+                        title: "Silenciar saída"
+                        Toggle {
+                            Accessible.name: "Silenciar saída"
+                            value: SevenSystem.desktopMuted
+                            onClicked: SevenSystem.toggleMute()
+                        }
                     }
                 }
             }
-            Detail { id: error; visible: text.length > 0; color: "#ff9d9d" }
+        }
+    }
+
+    Component {
+        id: networkView
+        ColumnLayout {
+            spacing: root.gap
+            Panel {
+                Setting {
+                    icon: "wifi"
+                    title: "Wi-Fi"
+                    description: root.wifiSummary
+                    Toggle {
+                        Accessible.name: "Wi-Fi"
+                        enabled: SevenSystem.desktopWifi >= 0
+                        value: SevenSystem.desktopWifi === 1
+                        onClicked: SevenSystem.toggleDesktopWifi()
+                    }
+                }
+            }
+            Heading { text: "Interfaces de rede" }
+            Note {
+                visible: !SevenSystem.networkInterfaces.length
+                text: "Nenhuma interface de rede encontrada."
+            }
+            Repeater {
+                model: SevenSystem.networkInterfaces
+                Panel {
+                    id: device
+                    required property var modelData
+                    Setting {
+                        title: device.modelData.name
+                        description: device.modelData.addresses || "Sem endereço IP"
+                        Caption {
+                            text: device.modelData.active ? "Ativa" : "Inativa"
+                            color: device.modelData.active ? root.activeInk : root.muted
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    Component {
+        id: appsView
+        ColumnLayout {
+            spacing: root.gap
+            Panel {
+                Setting {
+                    title: "Seven Browser"
+                    description: "Navegador de fábrica"
+                    icon: "seven-browser"
+                    Action {
+                        text: "Nova janela"
+                        enabled: SevenSystem.isInstalled("seven-browser")
+                        onClicked: SevenSystem.openBrowser("", true)
+                    }
+                }
+                Rule {}
+                Fact { title: "Atalho no teclado"; value: "Ctrl + Alt + B" }
+            }
+            Link {
+                text: "Loja"
+                iconName: "seven-store"
+                description: "Consultar aplicativos locais e escolher um instalador."
+                onClicked: SevenSystem.launch("seven-store")
+            }
+            Panel {
+                Setting {
+                    title: "Programas do Windows"
+                    icon: "windows"
+                    description: SevenSystem.wineInstalled ? "Wine instalado. A compatibilidade varia conforme o programa."
+                        : "O Wine não está disponível nesta imagem."
+                }
+            }
+        }
+    }
+    Component {
+        id: privacyView
+        ColumnLayout {
+            spacing: root.gap
+            Panel {
+                Setting {
+                    icon: "clock"
+                    title: "Lembrar aplicativos recentes"
+                    description: "Desativar apaga a lista e pausa o registro."
+                    Toggle {
+                        Accessible.name: "Lembrar aplicativos recentes"
+                        value: SevenSystem.rememberApps
+                        onClicked: SevenSystem.rememberApps = !value
+                    }
+                }
+                Note { text: "O Seven registra apenas os nomes dos aplicativos. Endereços e arquivos abertos ficam fora da lista." }
+                Rule {}
+                Setting {
+                    title: SevenSystem.recentApps.length ? "Aplicativos recentes" : "Lista vazia"
+                    Action {
+                        text: "Limpar recentes"
+                        enabled: SevenSystem.recentApps.length > 0
+                        onClicked: SevenSystem.clearRecentApps()
+                    }
+                }
+            }
+            Panel {
+                Setting {
+                    title: SevenSystem.desktopUser
+                    description: "Conta local"
+                    icon: "user"
+                    Action { text: "Abrir pasta"; onClicked: SevenSystem.launch("seven-files") }
+                }
+                Rule {}
+                Fact { title: "Pasta pessoal"; value: SevenSystem.account }
+                Note { text: "Os programas iniciados nesta sessão podem acessar seus arquivos. Use instaladores de fontes confiáveis." }
+            }
+            Panel {
+                Setting {
+                    icon: "seven-browser"
+                    title: "Navegação privada"
+                    description: "Seven Browser"
+                    Action {
+                        text: "Abrir janela"
+                        enabled: SevenSystem.isInstalled("seven-browser")
+                        onClicked: SevenSystem.openPrivateBrowser()
+                    }
+                }
+                Note { text: "As páginas da janela privada ficam fora do histórico. Os arquivos baixados permanecem no computador." }
+            }
+        }
+    }
+    Component {
+        id: updatesView
+        ColumnLayout {
+            spacing: root.gap
+            Panel {
+                Setting {
+                    title: "Atualização do sistema"
+                    icon: "download"
+                    description: "Esta imagem não tem um repositório de atualizações configurado."
+                }
+                Rule {}
+                Fact { title: "Sistema instalado"; value: SevenSystem.osName }
+                Fact { title: "Kernel"; value: SevenSystem.kernel }
+            }
+            Link {
+                text: "Sobre este computador"
+                description: "Ver detalhes da instalação atual."
+                iconName: "info"
+                onClicked: root.selectPage(8)
+            }
+        }
+    }
+    Component {
+        id: aboutView
+        ColumnLayout {
+            spacing: root.gap
+            Panel {
+                RowLayout {
+                    spacing: root.pad
+                    Glyph { name: "seven"; size: 48 }
+                    ColumnLayout {
+                        Heading { text: SevenSystem.osName }
+                        Note { text: "Seven Desktop" }
+                    }
+                }
+                Rule {}
+                Fact { title: "Computador"; value: root.computer }
+                Fact { title: "Arquitetura"; value: SevenSystem.architecture }
+                Fact { title: "Kernel"; value: SevenSystem.kernel }
+                Fact { title: "Tempo ligado"; value: SevenSystem.uptime || "Indisponível" }
+            }
+            Link {
+                text: "Atualizações"
+                iconName: "download"
+                description: "Ver a configuração de atualização."
+                onClicked: root.selectPage(7)
+            }
         }
     }
 
@@ -228,21 +1027,25 @@ Window {
         }
         modal: true
         anchors.centerIn: parent
-        title: restart ? "Reiniciar o computador?" : "Desligar o computador?"
-        standardButtons: Dialog.Yes | Dialog.Cancel
-        Label { text: "Salve seus arquivos antes de continuar." }
+        width: Math.min(370, root.width - 40)
+        padding: 22
+        background: Rectangle { radius: 16; color: root.card; border.color: root.line }
+        contentItem: ColumnLayout {
+            spacing: 16
+            Heading { text: power.restart ? "Reiniciar o computador?" : "Desligar o computador?" }
+            Note { text: "Salve seus arquivos antes de continuar." }
+            RowLayout {
+                Layout.alignment: Qt.AlignRight
+                spacing: 9
+                Action { text: "Cancelar"; onClicked: power.reject() }
+                Action { text: power.restart ? "Reiniciar" : "Desligar"; primary: true; onClicked: power.accept() }
+            }
+        }
         onAccepted: restart ? SevenSystem.reboot() : SevenSystem.powerOff()
     }
 
     Connections {
         target: SevenSystem
         function onOperationFailed(message) { error.text = message }
-    }
-
-    Timer {
-        interval: 5000
-        running: root.page === 0
-        repeat: true
-        onTriggered: SevenSystem.refresh()
     }
 }

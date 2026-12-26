@@ -2,13 +2,17 @@
 
 #include "SystemBridge.hpp"
 #include <QUrl>
+#include <QVariantList>
 
 class SystemInfo final : public SystemBridge
 {
     Q_OBJECT
     Q_PROPERTY(QString uptime READ uptime NOTIFY changed)
-    Q_PROPERTY(QString deviceStatus READ deviceStatus NOTIFY changed)
-    Q_PROPERTY(bool deviceBusy READ deviceBusy NOTIFY changed)
+    Q_PROPERTY(QString memoryUsage READ memoryUsage NOTIFY metricsChanged)
+    Q_PROPERTY(QString diskUsage READ diskUsage NOTIFY metricsChanged)
+    Q_PROPERTY(QString architecture READ architecture CONSTANT)
+    Q_PROPERTY(int logicalProcessors READ logicalProcessors CONSTANT)
+    Q_PROPERTY(QVariantList networkInterfaces READ networkInterfaces NOTIFY networkInterfacesChanged)
     Q_PROPERTY(QString platform READ platform CONSTANT)
     Q_PROPERTY(QString account READ account CONSTANT)
 
@@ -16,26 +20,23 @@ public:
     explicit SystemInfo(QObject *parent = nullptr);
 
     QString uptime() const { return m_uptime; }
-    QString deviceStatus() const { return m_deviceStatus; }
-    bool deviceBusy() const { return m_deviceBusy; }
+    QString memoryUsage() const;
+    QString diskUsage() const;
+    QString architecture() const;
+    int logicalProcessors() const;
+    QVariantList networkInterfaces() const { return m_interfaces; }
     QString platform() const;
     QString account() const;
 
     Q_INVOKABLE void refresh();
-    Q_INVOKABLE void checkAudio();
-    Q_INVOKABLE void adjustVolume(int direction);
-    Q_INVOKABLE void checkNetwork();
-    Q_INVOKABLE void setWifi(bool enabled);
+    Q_INVOKABLE void refreshInterfaces();
     Q_INVOKABLE bool installWindows(const QUrl &url);
 
 signals:
     void changed();
+    void networkInterfacesChanged();
 
 private:
-    enum class Device { Audio, Network };
-    void query(Device device, const QStringList &arguments, bool modifying = false);
     QString m_uptime;
-    QString m_deviceStatus;
-    bool m_deviceBusy{false};
-    Device m_requestedDevice{Device::Audio};
+    QVariantList m_interfaces;
 };

@@ -1,0 +1,23 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1920" height="1080" viewBox="0 0 1920 1080">
+  <defs>
+    <linearGradient id="sky" x2=".87" y2="1">
+      <stop stop-color="#0a1430"/><stop offset=".52" stop-color="#24306d"/><stop offset=".8" stop-color="#aa85ee"/><stop offset="1" stop-color="#193158"/>
+    </linearGradient>
+    <linearGradient id="a" x1=".23" y1="0" x2=".76" y2=".87">
+      <stop stop-color="#68f7db"/><stop offset=".19" stop-color="#2aabb7"/><stop offset=".5" stop-color="#165da2"/><stop offset="1" stop-color="#211951"/>
+    </linearGradient>
+    <linearGradient id="b" x1=".22" y1=".12" x2=".63" y2=".82">
+      <stop stop-color="#9abfff"/><stop offset=".24" stop-color="#716cf9"/><stop offset=".66" stop-color="#4936a4"/><stop offset="1" stop-color="#201448"/>
+    </linearGradient>
+    <linearGradient id="c" x1=".45" y1=".22" x2=".62" y2=".85">
+      <stop stop-color="#ebaaff"/><stop offset=".18" stop-color="#ac7bee"/><stop offset=".6" stop-color="#6845d2"/><stop offset="1" stop-color="#352585"/>
+    </linearGradient>
+  </defs>
+  <path fill="url(#sky)" d="M0 0h1920v1080H0z"/>
+  <path fill="url(#a)" d="M-90 1120C870 1200 1040 -510 2100 88L2100 1220H-90Z"/>
+  <path fill="url(#b)" d="M150 1100C840 1040 1010 -490 2080 186L2080 1200H150Z"/>
+  <path fill="url(#c)" d="M390 1180C950 1040 950 -310 2020 236L2020 1200Z"/>
+  <path fill="url(#b)" d="M665 1150C1180 930 980 -120 2020 270V1160Z"/>
+  <path fill="url(#sky)" d="M865 1160C1280 740 1200 26 2060 368V1160Z"/>
+  <path fill="url(#a)" d="M1050 1180C1550 400 1530 260 2090 410V1180Z"/>
+</svg>
