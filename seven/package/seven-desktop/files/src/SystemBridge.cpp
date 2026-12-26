@@ -4,6 +4,7 @@
 #include <QDBusMessage>
 #include <QDBusPendingCallWatcher>
 #include <QDBusPendingReply>
+#include <QDesktopServices>
 #include <QFile>
 #include <QFileInfo>
 #include <QProcessEnvironment>
@@ -17,6 +18,8 @@
 SystemBridge::SystemBridge(QObject *parent)
     : QObject(parent)
 {
+    QDesktopServices::setUrlHandler(QStringLiteral("http"), this, "handleWebAddress");
+    QDesktopServices::setUrlHandler(QStringLiteral("https"), this, "handleWebAddress");
     refreshMetrics();
 }
 
@@ -71,7 +74,7 @@ bool SystemBridge::isInstalled(const QString &program) const
     static const QStringList apps = {
         QStringLiteral("seven-files"), QStringLiteral("seven-settings"),
         QStringLiteral("seven-monitor"), QStringLiteral("seven-store"),
-        QStringLiteral("seven-terminal")
+        QStringLiteral("seven-terminal"), QStringLiteral("seven-browser")
     };
     return apps.contains(program)
         && executableFile(QStringLiteral("/usr/bin/") + program)
@@ -90,6 +93,49 @@ bool SystemBridge::startClient(const QString &program, const QStringList &argume
     process.setProgram(program);
     process.setArguments(arguments);
     return process.startDetached();
+}
+
+static bool isWebAddress(const QUrl &url)
+{
+    return url.isValid() && !url.host().isEmpty() && !url.authority().contains('@')
+        && (url.scheme() == QStringLiteral("https") || url.scheme() == QStringLiteral("http"));
+}
+
+bool SystemBridge::openWebLink(const QUrl &url)
+{
+    // Let GIO resolve the user's preferred browser for links and .url files.
+    return isWebAddress(url)
+        && startClient(QStringLiteral("/usr/bin/xdg-open"), {url.toString(QUrl::FullyEncoded)});
+}
+
+void SystemBridge::handleWebAddress(const QUrl &url)
+{
+    if (!openWebLink(url)) {
+        emit operationFailed(tr("Não foi possível abrir o link no navegador padrão."));
+    }
+}
+
+bool SystemBridge::openBrowser(const QString &address, bool newWindow)
+{
+    QStringList arguments;
+    if (newWindow) {
+        arguments << QStringLiteral("--new-window");
+    }
+    if (!address.isEmpty()) {
+        const QUrl url(address.trimmed(), QUrl::StrictMode);
+        if (!isWebAddress(url)) {
+            emit operationFailed(tr("Informe um endereço HTTP ou HTTPS válido, sem credenciais."));
+            return false;
+        }
+        arguments << url.toString(QUrl::FullyEncoded);
+    }
+
+    if (isInstalled(QStringLiteral("seven-browser"))
+        && startClient(QStringLiteral("/usr/bin/seven-browser"), arguments)) {
+        return true;
+    }
+    emit operationFailed(tr("Não foi possível abrir o Seven Browser."));
+    return false;
 }
 
 bool SystemBridge::launch(const QString &program)

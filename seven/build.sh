@@ -141,7 +141,7 @@ prepare_llvm_mingw() {
 
 stage="${1:-all}"
 case "$stage" in
-    all|kernel|configure|base|tools|llvm|graphics|qt-tools|desktop|wine|image) ;;
+    all|kernel|configure|base|tools|llvm|graphics|qt-tools|desktop|web-deps|webkit|wine|image) ;;
     *) die "Unknown build stage: $stage" ;;
 esac
 [[ "$JOBS" =~ ^[1-9][0-9]*$ ]] || die "JOBS must be a positive integer."
@@ -173,6 +173,12 @@ br() {
     make -C "$BUILDROOT_SRC" O="$BUILDROOT_OUT" BR2_EXTERNAL="$SEVEN_DIR" BR2_JLEVEL="$JOBS" "$@"
 }
 
+build_webkit() {
+    # WebCore's large translation units can exhaust a runner at full parallelism.
+    # Limit this invocation only, including Buildroot's explicit cmake --build -j.
+    JOBS=$(( JOBS > 2 ? 2 : JOBS )) MALLOC_ARENA_MAX=2 br webkitgtk
+}
+
 python3 "$SEVEN_DIR/scripts/patch-buildroot-wine.py" "$BUILDROOT_SRC"
 br seven_x86_64_defconfig
 config="$BUILDROOT_OUT/.config"
@@ -190,6 +196,12 @@ case "$stage" in
     graphics) br mesa3d; exit ;;
     qt-tools) br host-qt6declarative qt6base; exit ;;
     desktop) br seven-desktop seven-core-apps seven-system-tools; exit ;;
+    web-deps)
+        br webkitgtk-depends librsvg glib-networking ca-certificates bubblewrap xdg-dbus-proxy \
+            gst1-plugins-good pipewire adwaita-icon-theme hicolor-icon-theme cantarell shared-mime-info
+        exit ;;
+    webkit) build_webkit; br seven-browser; exit ;;
+    all|image) br webkitgtk-depends; build_webkit ;;
 esac
 
 prepare_llvm_mingw
@@ -225,7 +237,7 @@ elif [[ -e "$target/usr/libexec/seven-guest-smoke" ]]; then
 fi
 
 # Local Buildroot packages use stamp files. Refresh these after source edits.
-for pkg in seven-win seven-system-tools seven-core-apps seven-desktop; do
+for pkg in seven-win seven-system-tools seven-core-apps seven-desktop seven-browser; do
     if [[ -d "$BUILDROOT_OUT/build/$pkg-0.1.0" ]]; then br "$pkg-dirclean"; fi
 done
 br
@@ -235,6 +247,15 @@ for executable in wine wineserver seven-winexec seven-wininstall seven-desktop s
     nmcli wpctl dd lsblk findmnt sfdisk blockdev sgdisk parted e2fsck resize2fs setpriv journalctl; do
     [[ -x "$target/usr/bin/$executable" || -x "$target/usr/sbin/$executable" ]] ||
         die "Required runtime command missing: $executable"
+done
+for executable in usr/bin/{seven-browser,bwrap,xdg-dbus-proxy,gio,xdg-open} usr/libexec/gio-launch-desktop \
+    usr/libexec/webkit2gtk-4.1/{WebKitWebProcess,WebKitNetworkProcess}; do
+    [[ -x "$target/$executable" ]] || die "Missing browser executable: /$executable"
+done
+for resource in etc/ssl/certs/ca-certificates.crt etc/xdg/mimeapps.list \
+    usr/share/applications/seven-browser.desktop usr/share/seven-browser/{style.css,horizonte.jpg} \
+    usr/share/icons/hicolor/scalable/apps/seven-browser.svg; do
+    [[ -s "$target/$resource" ]] || die "Missing browser resource: /$resource"
 done
 [[ -x "$target/usr/bin/dd" && ! -L "$target/usr/bin/dd" ]] ||
     die "The installer requires the individual coreutils dd binary in /usr/bin."

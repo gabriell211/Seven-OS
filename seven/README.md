@@ -1,15 +1,21 @@
 # Seven OS Developer Preview
 
 O Seven OS combina o kernel x86-64 deste repositório com o Buildroot 2026.08,
-systemd, Qt 6, Wayland e Wine 11. A Loja lista os aplicativos locais e abre
+systemd, Qt 6, Wayland, WebKitGTK e Wine 11. A Loja lista os aplicativos locais e abre
 instaladores. Não há um repositório remoto de aplicativos neste projeto.
+
+## Seven Browser
+
+O [Seven Browser](package/seven-browser/README.md) abre links HTTP e HTTPS
+por padrão. Para iniciar uma nova janela, use o dock ou pressione Ctrl+Alt+B.
+As preferências do usuário no arquivo `mimeapps.list` têm prioridade.
 
 ## Compilação
 
 Use um checkout dedicado em Linux x86-64. A etapa do kernel recupera arquivos
 ausentes da versão Linux v7.3-rc5 fixada em `build.sh` e restaura permissões
 de execução de scripts. O diretório de trabalho precisa comportar os fontes e
-objetos do kernel, LLVM, Clang, Mesa, Qt e Wine. As dependências de host estão
+objetos do kernel, LLVM, Clang, Mesa, Qt, WebKitGTK e Wine. As dependências de host estão
 em [seven-stage](../.github/actions/seven-stage/action.yml). Em outras
 distribuições, ajuste os nomes de pacotes e, se preciso, `SEVEN_GRUB_EFI_DIR`.
 
@@ -32,7 +38,7 @@ A compilação por etapas usa o mesmo diretório de trabalho em todas as fases.
 ```sh
 set -e
 bash seven/build.sh kernel
-for phase in base tools llvm graphics qt-tools desktop wine image; do
+for phase in base tools llvm graphics qt-tools desktop web-deps webkit wine image; do
     bash seven/build.sh "$phase"
 done
 ```
@@ -53,6 +59,9 @@ imagens de validação e seus checksums. Confira também o resultado do job
   software e enviam os quadros ao compositor Wayland por memória compartilhada.
   O compositor continua usando EGLFS. Definir `QSG_RHI_BACKEND=opengl` ao
   iniciar um aplicativo permite testar a aceleração do cliente.
+- `bash seven/tests/test-seven-browser.sh` compila o navegador e verifica
+  endereços, perfil, abas e janela privada. Com namespaces de usuário
+  disponíveis, o teste também navega em um servidor HTTP local sob isolamento.
 - `bash seven/tests/test-seven-desktop.sh` requer Qt 6.5 ou superior com
   Wayland Compositor, Qt Quick e D-Bus. Compila o compositor e os quatro
   aplicativos e verifica os primeiros quadros dos aplicativos sem tela.

@@ -3,6 +3,7 @@
 #include <QObject>
 #include <QString>
 #include <QStringList>
+#include <QUrl>
 
 class SystemBridge : public QObject
 {
@@ -30,6 +31,9 @@ public:
 
     static bool startClient(const QString &program, const QStringList &arguments = {});
 
+    static bool openWebLink(const QUrl &url);
+
+    Q_INVOKABLE bool openBrowser(const QString &address, bool newWindow);
     Q_INVOKABLE bool launch(const QString &program);
     Q_INVOKABLE bool isInstalled(const QString &program) const;
     Q_INVOKABLE void refreshMetrics();
@@ -40,6 +44,9 @@ signals:
     void metricsChanged();
     void operationFailed(const QString &message);
     void powerPendingChanged();
+
+private slots:
+    void handleWebAddress(const QUrl &url);
 
 private:
     quint64 m_previousCpuTotal{0};

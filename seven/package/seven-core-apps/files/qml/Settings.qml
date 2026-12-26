@@ -160,6 +160,31 @@ Window {
                     ColumnLayout {
                         visible: root.page === 4
                         Layout.fillWidth: true
+                        RowLayout {
+                            Layout.fillWidth: true
+                            spacing: 10
+                            Image {
+                                source: "qrc:/seven/icons/seven-browser.svg"
+                                sourceSize: Qt.size(80, 80)
+                                Layout.preferredWidth: 40
+                                Layout.preferredHeight: 40
+                            }
+                            ColumnLayout {
+                                Layout.fillWidth: true
+                                Detail { text: "Navegador de fábrica"; font.pixelSize: 12 }
+                                Detail {
+                                    text: SevenSystem.isInstalled("seven-browser") ? "Seven Browser" : "Seven Browser indisponível"
+                                    font.bold: true
+                                    color: "#ffffff"
+                                }
+                            }
+                            Button {
+                                enabled: SevenSystem.isInstalled("seven-browser")
+                                text: "Nova janela"
+                                onClicked: SevenSystem.openBrowser("", true)
+                            }
+                        }
+                        Detail { text: "Ctrl+Alt+B abre uma nova janela a partir da área de trabalho." }
                         Detail { text: SevenSystem.wineInstalled ? "Wine detectado. A compatibilidade varia por programa." : "Wine indisponível." }
                         Button { text: "Ver aplicativos locais"; onClicked: SevenSystem.launch("seven-store") }
                     }

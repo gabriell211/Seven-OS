@@ -13,6 +13,7 @@ Window {
     color: "#071021"
 
     readonly property var catalog: [
+        { title: "Seven Browser", description: "Navegador de fábrica para links HTTP e HTTPS.", command: "seven-browser" },
         { title: "Arquivos", description: "Navegue pelas pastas e abra programas.", command: "seven-files" },
         { title: "Configurações", description: "Consulte o sistema e ajuste som e Wi-Fi.", command: "seven-settings" },
         { title: "Terminal", description: "Abra o terminal de comandos.", command: "seven-terminal" },
@@ -46,7 +47,8 @@ Window {
             Layout.fillHeight: true
             spacing: 6
             clip: true
-            model: root.catalog.filter(app => app.title.toLowerCase().includes(search.text.trim().toLowerCase()))
+            model: root.catalog.filter(app => (app.title + " " + app.description).toLowerCase()
+                                       .includes(search.text.trim().toLowerCase()))
             ScrollBar.vertical: ScrollBar {}
             Text {
                 anchors.centerIn: parent
@@ -66,6 +68,13 @@ Window {
                     anchors.fill: parent
                     anchors.margins: 10
                     spacing: 12
+                    Image {
+                        visible: modelData.command === "seven-browser"
+                        source: visible ? "qrc:/seven/icons/seven-browser.svg" : ""
+                        sourceSize: Qt.size(80, 80)
+                        Layout.preferredWidth: 40
+                        Layout.preferredHeight: 40
+                    }
                     ColumnLayout {
                         id: details
                         Layout.fillWidth: true

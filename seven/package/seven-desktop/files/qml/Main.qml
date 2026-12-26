@@ -34,6 +34,11 @@ WaylandCompositor {
             id: rootWindow
             objectName: "sevenCompositorWindow"
 
+            Shortcut {
+                sequence: "Ctrl+Alt+B"
+                onActivated: SevenSystem.openBrowser("", true)
+            }
+
             function showHome() {
                 for (let i = 0; i < shellSurfaces.count; ++i)
                     shellSurfaces.setProperty(i, "minimized", true)
@@ -242,7 +247,46 @@ WaylandCompositor {
                 anchors.top: parent.top
                 color: "#b0050b1a"
 
+                TextField {
+                    id: webAddress
+                    anchors.left: parent.left
+                    anchors.leftMargin: 18
+                    anchors.verticalCenter: parent.verticalCenter
+                    width: Math.min(390, topBar.width - topStatus.width - 54)
+                    height: 32
+                    visible: width >= 220
+                    leftPadding: 36
+                    rightPadding: 12
+                    color: "#eff8ff"
+                    placeholderTextColor: "#adc5e8"
+                    placeholderText: "Abrir endereço no Seven Browser"
+                    Accessible.name: placeholderText
+                    maximumLength: 4096
+                    selectByMouse: true
+                    onAccepted: {
+                        if (SevenSystem.openBrowser(text, false)) {
+                            clear()
+                            focus = false
+                        }
+                    }
+                    background: Rectangle {
+                        radius: 16
+                        color: "#122441"
+                        border.color: webAddress.activeFocus ? "#42dfde" : "#294b72"
+                        Image {
+                            anchors.left: parent.left
+                            anchors.leftMargin: 9
+                            anchors.verticalCenter: parent.verticalCenter
+                            source: "qrc:/seven/icons/seven-browser.svg"
+                            sourceSize: Qt.size(40, 40)
+                            width: 20
+                            height: 20
+                        }
+                    }
+                }
+
                 Row {
+                    id: topStatus
                     anchors.right: parent.right
                     anchors.rightMargin: 18
                     anchors.verticalCenter: parent.verticalCenter
@@ -321,6 +365,13 @@ WaylandCompositor {
                     }
 
                     SidebarButton { text: "Início"; glyph: "⌂"; selected: shellSurfaces.count === 0; onClicked: rootWindow.showHome() }
+                    SidebarButton {
+                        text: "Seven Browser"
+                        imageSource: "qrc:/seven/icons/seven-browser.svg"
+                        ToolTip.visible: hovered
+                        ToolTip.text: "Nova janela  •  Ctrl+Alt+B"
+                        onClicked: SevenSystem.launch("seven-browser")
+                    }
                     SidebarButton { text: "Arquivos"; glyph: "▰"; onClicked: SevenSystem.launch("seven-files") }
                     SidebarButton { text: "Configurações"; glyph: "⚙"; onClicked: SevenSystem.launch("seven-settings") }
                     SidebarButton { text: "Loja"; glyph: "▣"; onClicked: SevenSystem.launch("seven-store") }
@@ -334,7 +385,7 @@ WaylandCompositor {
                         opacity: 0.8
                     }
 
-                    Item { width: 1; height: Math.max(0, sidebar.height - 490) }
+                    Item { width: 1; height: Math.max(0, sidebar.height - 536) }
 
                     Row {
                         width: parent.width
@@ -575,6 +626,7 @@ WaylandCompositor {
                     Repeater {
                         model: [
                             { glyph: "7", color: "#147cff", command: "" },
+                            { glyph: "", color: "#33dadd", command: "seven-browser" },
                             { glyph: "▰", color: "#f5b536", command: "seven-files" },
                             { glyph: "▤", color: "#1ebcff", command: "seven-terminal" },
                             { glyph: "▣", color: "#5796ff", command: "seven-store" },
@@ -582,31 +634,43 @@ WaylandCompositor {
                             { glyph: "▥", color: "#4aa7ff", command: "seven-monitor" }
                         ]
 
-                        Rectangle {
+                        Button {
+                            id: launcher
                             required property var modelData
+                            readonly property bool browser: modelData.command === "seven-browser"
                             width: 42
                             height: 42
-                            radius: 10
-                            color: mouse.containsMouse ? "#274678" : "transparent"
-
-                            Text {
-                                anchors.centerIn: parent
-                                text: modelData.glyph
-                                color: modelData.color
-                                font.pixelSize: 22
-                                font.bold: true
+                            padding: 0
+                            Accessible.name: browser ? "Seven Browser" : (modelData.command || "Início")
+                            ToolTip.visible: browser && hovered
+                            ToolTip.text: "Seven Browser"
+                            background: Rectangle {
+                                color: launcher.hovered || launcher.visualFocus ? "#274678" : "transparent"
+                                radius: 10
                             }
-
-                            MouseArea {
-                                id: mouse
-                                anchors.fill: parent
-                                hoverEnabled: true
-                                onClicked: {
-                                    if (modelData.command !== "") {
-                                        SevenSystem.launch(modelData.command)
-                                    } else {
-                                        rootWindow.showHome()
-                                    }
+                            contentItem: Item {
+                                Image {
+                                    visible: launcher.browser
+                                    source: launcher.browser ? "qrc:/seven/icons/seven-browser.svg" : ""
+                                    sourceSize: Qt.size(64, 64)
+                                    anchors.centerIn: parent
+                                    width: 32
+                                    height: 32
+                                }
+                                Text {
+                                    visible: !launcher.browser
+                                    anchors.centerIn: parent
+                                    text: launcher.modelData.glyph
+                                    color: launcher.modelData.color
+                                    font.pixelSize: 22
+                                    font.bold: true
+                                }
+                            }
+                            onClicked: {
+                                if (modelData.command !== "") {
+                                    SevenSystem.launch(modelData.command)
+                                } else {
+                                    rootWindow.showHome()
                                 }
                             }
                         }

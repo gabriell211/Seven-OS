@@ -78,7 +78,17 @@ Window {
                     anchors.centerIn: parent
                     spacing: 7
 
+                    Image {
+                        visible: !isDirectory && extension === "url"
+                        anchors.horizontalCenter: parent.horizontalCenter
+                        width: 32
+                        height: 32
+                        sourceSize: Qt.size(64, 64)
+                        source: visible ? "qrc:/seven/icons/seven-browser.svg" : ""
+                    }
+
                     Text {
+                        visible: isDirectory || extension !== "url"
                         anchors.horizontalCenter: parent.horizontalCenter
                         text: isDirectory ? "▰" : extension === "exe" || extension === "msi" ? "▣" : "◆"
                         color: isDirectory ? "#9b62ff" : extension === "exe" || extension === "msi" ? "#45a8ff" : "#b8c6de"

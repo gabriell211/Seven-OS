@@ -1,0 +1,7 @@
+[Default Applications]
+x-scheme-handler/http=seven-browser.desktop;
+x-scheme-handler/https=seven-browser.desktop;
+
+[Added Associations]
+x-scheme-handler/http=seven-browser.desktop;
+x-scheme-handler/https=seven-browser.desktop;

@@ -1,8 +1,35 @@
 #include "FileModel.hpp"
 
-#include <QDir>
-#include <QFileInfo>
 #include "SystemBridge.hpp"
+
+#include <QDir>
+#include <QFile>
+#include <QFileInfo>
+
+static QUrl readInternetShortcut(const QFileInfo &entry)
+{
+    QFile file(entry.absoluteFilePath());
+    constexpr qint64 maximumSize = 16384;
+    if (!entry.isFile() || !file.open(QIODevice::ReadOnly)) {
+        return {};
+    }
+    const QByteArray bytes = file.read(maximumSize + 1);
+    if (bytes.size() > maximumSize) {
+        return {};
+    }
+
+    bool inShortcut = false;
+    const auto lines = QString::fromUtf8(bytes).split('\n');
+    for (const auto &raw : lines) {
+        const auto line = raw.trimmed();
+        if (line.startsWith('[')) {
+            inShortcut = line.compare(QStringLiteral("[InternetShortcut]"), Qt::CaseInsensitive) == 0;
+        } else if (inShortcut && line.startsWith(QStringLiteral("URL="), Qt::CaseInsensitive)) {
+            return QUrl(line.mid(4).trimmed(), QUrl::StrictMode);
+        }
+    }
+    return {};
+}
 
 FileModel::FileModel(QObject *parent)
     : QAbstractListModel(parent),
@@ -107,6 +134,15 @@ bool FileModel::activate(int row)
 
     QString program;
     const QString extension = entry.suffix().toLower();
+
+    // A web shortcut is data even when it carries an executable permission bit.
+    if (extension == QStringLiteral("url")) {
+        if (!SystemBridge::openWebLink(readInternetShortcut(entry))) {
+            emit error(tr("Falha ao abrir o atalho. Verifique o endereço HTTP ou HTTPS."));
+            return false;
+        }
+        return true;
+    }
 
     if (extension == QStringLiteral("exe")) {
         program = QStringLiteral("/usr/bin/seven-winexec");

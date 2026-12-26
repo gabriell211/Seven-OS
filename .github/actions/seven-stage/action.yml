@@ -17,7 +17,7 @@ runs:
       run: |
         set -euo pipefail
         if [[ "$PHASE" != configure ]]; then
-          # Ephemeral hosted runner. LLVM and Qt need room for their object files.
+          # Ephemeral hosted runner. LLVM, Qt and WebKit need room for object files.
           sudo rm -rf /usr/local/lib/android /opt/ghc /usr/share/dotnet /opt/hostedtoolcache/CodeQL
         fi
         sudo apt-get update -qq
@@ -76,14 +76,16 @@ runs:
             paths=(workspace rootfs)
             ;;
         esac
-        # Several LLVM packages unpack the entire monorepo. No remaining
-        # phase needs these copies after both Clang variants are installed.
+        # Skip the unpacked LLVM and WebKit trees once installed. Later phases
+        # only use their libraries, headers and tools from the installed trees.
         # Keep Buildroot's .stamp_* and .files-list* and all installed trees.
         exclude=()
-        for dir in rootfs/build/{host-llvm-cmake,host-llvm,host-clang,host-libclc,libclc,llvm,clang}-[0-9]*; do
+        for dir in rootfs/build/{host-llvm-cmake,host-llvm,host-clang,host-libclc,libclc,llvm,clang,webkitgtk}-[0-9]*; do
           [[ -f "$dir/.stamp_installed" ]] || continue
           case "$PHASE" in
-            llvm|graphics|qt-tools|desktop|wine) exclude+=("--exclude=$dir/[!.]*") ;;
+            llvm|graphics|qt-tools|desktop|web-deps|webkit|wine)
+              exclude+=("--exclude=$dir/[!.]*" "--exclude=$dir/.ninja_*")
+              ;;
           esac
         done
         tar --sparse --exclude='*/CMakeFiles/*.dir/*.o' "${exclude[@]}" \

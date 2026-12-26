@@ -1,0 +1,261 @@
+#include "browser.hpp"
+#include <algorithm>
+
+static Widget option(Widget list, const string &glyph, const string &title, const string &hint, Action fn) {
+    auto *row = box(false,10);
+    pack(row,icon(glyph,17));
+    pack(row,label(title,nullptr,0),true);
+    if (!hint.empty()) pack(row,label(hint,"muted"));
+    auto *item = button(row,"",std::move(fn),"row");
+    pack(list,item);
+    return item;
+}
+
+static Widget detail(const string &text) {
+    auto *w = label(text,"secondary",0);
+    gtk_label_set_max_width_chars(GTK_LABEL(w),32);
+    gtk_label_set_line_wrap(GTK_LABEL(w),TRUE);
+    gtk_label_set_line_wrap_mode(GTK_LABEL(w),PANGO_WRAP_WORD_CHAR);
+    return w;
+}
+
+void Browser::dismiss() {
+    if (pop) {
+        auto *previous = pop;
+        pop = nullptr;
+        gtk_widget_destroy(previous);
+    }
+}
+
+Widget Browser::panel(Widget anchor,const string &title) {
+    dismiss();
+    pop = gtk_popover_new(anchor);
+    css(pop,"seven-panel");
+    g_signal_connect(pop,"destroy",G_CALLBACK(+[](Widget w,gpointer p){
+        auto *b = static_cast<Browser*>(p);
+        if (b->pop == w) b->pop = nullptr;
+    }),this);
+    gtk_popover_set_position(GTK_POPOVER(pop), GTK_POS_BOTTOM);
+    auto *content = box(true,6,"panel-body");
+    gtk_widget_set_size_request(content,280,-1);
+    auto *head = box(false,8);
+    pack(head,label(title,"heading",0),true);
+    pack(head,tool("close","Fechar",[this]{ dismiss(); },15));
+    pack(content,head);
+    auto *scroll = gtk_scrolled_window_new(nullptr,nullptr);
+    gtk_scrolled_window_set_policy(GTK_SCROLLED_WINDOW(scroll),GTK_POLICY_NEVER,GTK_POLICY_AUTOMATIC);
+    gtk_scrolled_window_set_propagate_natural_height(GTK_SCROLLED_WINDOW(scroll),TRUE);
+    gtk_scrolled_window_set_max_content_height(GTK_SCROLLED_WINDOW(scroll),
+        std::clamp(gtk_widget_get_allocated_height(window)-175,170,460));
+    auto *body = box(true,3);
+    gtk_container_add(GTK_CONTAINER(scroll),body);
+    pack(content,scroll,true);
+    gtk_container_add(GTK_CONTAINER(pop),content);
+    return body;
+}
+
+void Browser::menu() {
+    auto *list = panel(menuBtn,"Seven Browser");
+    option(list,"plus","Nova aba","Ctrl+T",[this]{add();});
+    option(list,"window","Nova janela","Ctrl+N",[this]{dismiss(); spawn(app,incognito);});
+    option(list,"private","Janela privada","Ctrl+Shift+N",[this]{dismiss(); spawn(app,true);});
+    pack(list,line());
+    option(list,"bookmark","Favoritos","Ctrl+B",[this]{links(true);});
+    option(list,"history","Histórico","Ctrl+H",[this]{links(false);});
+    option(list,"download","Downloads","Ctrl+J",[this]{downloads();});
+    pack(list,line());
+    if (!current->home) {
+        option(list,"search","Buscar na página","Ctrl+F",[this]{
+            dismiss();
+            gtk_widget_show(findBox);
+            gtk_widget_grab_focus(findEntry);
+            searchPage();
+        });
+        auto *row = box(false,5);
+        pack(row,label("Zoom",nullptr,0),true);
+        pack(row,tool("minus","Diminuir",[this]{zoom(-.1);menu();}));
+        int percent = static_cast<int>(webkit_web_view_get_zoom_level(current->view)*100+.5);
+        pack(row,button(label(std::to_string(percent)+"%"),"Restaurar zoom",[this]{zoom(0);menu();}));
+        pack(row,tool("plus","Aumentar",[this]{zoom(.1);menu();}));
+        pack(list,row);
+    }
+    option(list,"fullscreen",fullscreen ? "Sair da tela cheia" : "Tela cheia","F11",[this]{dismiss();fullScreen();});
+    option(list,"sliders","Personalizar","",[this]{customize(menuBtn);});
+    option(list,"close","Fechar aba","Ctrl+W",[this]{dismiss();close(current);});
+    gtk_widget_show_all(pop);
+}
+
+void Browser::customize(Widget anchor) {
+    auto *list = panel(anchor,"Personalizar");
+    if (incognito) {
+        pack(list,detail("As preferências são alteradas em uma janela normal."));
+    } else {
+        pack(list,label("Busca padrão","subhead",0));
+        for (int i=0; i<3; ++i) {
+            auto *item = option(list,engines[i].icon,engines[i].name,library.engine == i ? "Atual" : "",
+                [this,i]{library.engine=i;library.save();dismiss();syncLibrary();});
+            css(item,"chosen",library.engine == i);
+        }
+        pack(list,line());
+        pack(list,label("Nova aba","subhead",0));
+        auto toggle = [this,list](const string &name,bool *value) {
+            auto *row = box(false,16,"pref-row");
+            pack(row,label(name,nullptr,0),true);
+            auto *control = gtk_switch_new();
+            gtk_switch_set_active(GTK_SWITCH(control),*value);
+            tip(control,name);
+            g_object_set_data(G_OBJECT(control),"setting",value);
+            g_signal_connect(control,"notify::active",G_CALLBACK(+[](GtkSwitch *sw,GParamSpec*,gpointer p) {
+                auto *b = static_cast<Browser*>(p);
+                auto *setting = static_cast<bool*>(g_object_get_data(G_OBJECT(sw),"setting"));
+                *setting = gtk_switch_get_active(sw);
+                b->library.save();
+                b->syncLibrary();
+            }),this);
+            pack(row,control);
+            pack(list,row);
+        };
+        toggle("Mostrar relógio",&library.clock);
+        toggle("Mostrar atalhos",&library.showLinks);
+        toggle("Escurecer paisagem",&library.twilight);
+        pack(list,line());
+        pack(list,detail("Clique com o botão direito em um atalho para editar ou remover."));
+    }
+    gtk_widget_show_all(pop);
+}
+
+void Browser::mark() {
+    if (current->home || current->failed || !webAddress(current->uri)) return;
+    if (incognito) { message("Abra uma janela normal para editar favoritos."); return; }
+    auto &items = library.favorites;
+    bool saved = library.favorite(current->uri);
+    if (saved) {
+        items.erase(std::remove_if(items.begin(),items.end(),[this](const Link &l){return l.uri==current->uri;}),items.end());
+    } else items.insert(items.begin(),{current->title,current->uri});
+    if (library.save()) message(saved ? "Favorito removido" : "Página salva nos favoritos");
+    else message("Não foi possível gravar os favoritos.");
+    refresh();
+}
+
+void Browser::links(bool bookmarks) {
+    Widget list = panel(bookmarks ? favoriteBtn : menuBtn, bookmarks ? "Favoritos" : "Histórico");
+    auto &items = bookmarks ? library.favorites : library.history;
+    if (incognito && !bookmarks) pack(list,detail("Esta janela não salva seu histórico."));
+    else if (items.empty()) pack(list,detail(bookmarks ? "Use a estrela da barra de endereços para salvar páginas." : "As páginas que você visitar aparecerão aqui."));
+    else {
+        if (!bookmarks) {
+            option(list,"close","Limpar histórico","",[this]{
+                auto *confirm = panel(menuBtn,"Limpar histórico?");
+                pack(confirm,detail("Os endereços visitados serão removidos da lista neste dispositivo."));
+                pack(confirm,button(label("Limpar histórico"),"",[this]{
+                    library.history.clear(); closed.clear(); library.save(); dismiss();
+                },"primary"));
+                gtk_widget_show_all(pop);
+            });
+            pack(list,line());
+        }
+        for (const auto &link: items) {
+            auto *text = box(true,3);
+            auto *caption = label(link.name,nullptr,0);
+            auto *url = label(hostOf(link.uri),"muted",0);
+            for (auto *part:{caption,url}) {
+                gtk_label_set_ellipsize(GTK_LABEL(part),PANGO_ELLIPSIZE_END);
+                gtk_label_set_max_width_chars(GTK_LABEL(part),26);
+                pack(text,part);
+            }
+            auto *row = box();
+            pack(row,button(text,link.uri,[this,link]{open(link.uri);},"row"),true);
+            if (bookmarks && !incognito) {
+                pack(row,tool("close","Remover favorito",[this,link]{
+                    auto &favs = library.favorites;
+                    favs.erase(std::remove_if(favs.begin(),favs.end(),[&](const Link &l){
+                        return l.uri == link.uri;
+                    }),favs.end());
+                    library.save();
+                    refresh();
+                    links(true);
+                },14));
+            }
+            pack(list,row);
+        }
+    }
+    gtk_widget_show_all(pop);
+}
+
+void Browser::siteDetails() {
+    auto *area = panel(site,"Privacidade e conexão");
+    auto *manager = webkit_web_context_get_website_data_manager(context);
+    if (!current->home) {
+        pack(area,detail(hostOf(current->uri)));
+        GTlsCertificateFlags errors{};
+        GTlsCertificate *certificate = nullptr;
+        bool secure = !webkit_web_view_is_loading(current->view) && !current->failed &&
+            webkit_web_view_get_tls_info(current->view,&certificate,&errors) && !errors;
+        pack(area,label(secure ? "Conexão HTTPS" : "HTTPS não confirmado","subhead",0));
+        pack(area,line());
+    }
+    pack(area,detail(webkit_website_data_manager_get_itp_enabled(manager) ?
+        "A prevenção de rastreamento do WebKit está ativa." : "A prevenção de rastreamento está desativada."));
+    if (incognito) pack(area,detail("O histórico desta janela não é gravado. Arquivos baixados ficam no dispositivo."));
+    else option(area,"private","Abrir janela privada","",[this]{dismiss();spawn(app,true);});
+    gtk_widget_show_all(pop);
+}
+
+void Browser::downloads() {
+    auto *area = panel(downloadsBtn,"Downloads");
+    if (transfers.empty()) pack(area,detail("Os downloads desta janela aparecerão aqui."));
+    for (const auto &file : transfers) {
+        pack(area,detail(file->name));
+        pack(area,label(file->status,"muted",0));
+        pack(area,line());
+    }
+    gtk_widget_show_all(pop);
+}
+
+void Browser::watchDownloads() {
+    g_signal_connect(context,"download-started",G_CALLBACK(+[](WebKitWebContext*, WebKitDownload *d,gpointer p) {
+        auto *b = static_cast<Browser*>(p);
+        auto *v = webkit_download_get_web_view(d);
+        if (!v || gtk_widget_get_toplevel(GTK_WIDGET(v)) != b->window) return;
+        g_signal_connect_object(d,"decide-destination",G_CALLBACK(+[](WebKitDownload *download,const char *name,gpointer parent)->gboolean {
+            auto *owner = static_cast<Browser*>(g_object_get_data(G_OBJECT(parent),"browser"));
+            if (!owner) { webkit_download_cancel(download); return TRUE; }
+            auto *dialog = gtk_file_chooser_native_new("Salvar arquivo",GTK_WINDOW(parent),GTK_FILE_CHOOSER_ACTION_SAVE,"Salvar","Cancelar");
+            auto *chooser = GTK_FILE_CHOOSER(dialog);
+            gchar *base = g_path_get_basename(name && *name ? name : "download");
+            gtk_file_chooser_set_current_name(chooser,base);
+            g_free(base);
+            auto *folder = g_get_user_special_dir(G_USER_DIRECTORY_DOWNLOAD);
+            if (folder && g_file_test(folder,G_FILE_TEST_IS_DIR)) gtk_file_chooser_set_current_folder(chooser,folder);
+            gtk_file_chooser_set_do_overwrite_confirmation(chooser,TRUE);
+            int response = gtk_native_dialog_run(GTK_NATIVE_DIALOG(dialog));
+            gchar *uri = response == GTK_RESPONSE_ACCEPT ? gtk_file_chooser_get_uri(chooser) : nullptr;
+            g_object_unref(dialog);
+            if (!uri || !g_object_get_data(G_OBJECT(parent),"browser")) {
+                g_free(uri);
+                webkit_download_cancel(download);
+                return TRUE;
+            }
+            auto transfer = std::make_shared<Transfer>();
+            transfer->name = name ? name : "Download";
+            transfer->status = "Em andamento";
+            owner->transfers.insert(owner->transfers.begin(),transfer);
+            auto *hold = new std::shared_ptr<Transfer>(transfer);
+            g_object_set_data_full(G_OBJECT(download),"transfer",hold,+[](gpointer h){delete static_cast<std::shared_ptr<Transfer>*>(h);});
+            g_signal_connect(download,"failed",G_CALLBACK(+[](WebKitDownload*,GError*,gpointer f){
+                auto *item = static_cast<Transfer*>(f);
+                item->failed = true;
+                item->status = "Interrompido";
+            }),transfer.get());
+            g_signal_connect(download,"finished",G_CALLBACK(+[](WebKitDownload*,gpointer f){
+                auto *item = static_cast<Transfer*>(f);
+                if (!item->failed) item->status = "Concluído";
+            }),transfer.get());
+            webkit_download_set_allow_overwrite(download,TRUE);
+            webkit_download_set_destination(download,uri);
+            g_free(uri);
+            owner->message("Download iniciado");
+            return TRUE;
+        }), b->window,GConnectFlags(0));
+    }),this);
+}

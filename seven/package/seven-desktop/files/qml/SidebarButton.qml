@@ -5,6 +5,7 @@ Button {
     id: control
 
     property string glyph: ""
+    property url imageSource: ""
     property bool selected: false
 
     implicitHeight: 44
@@ -24,7 +25,17 @@ Button {
     contentItem: Row {
         spacing: 12
 
+        Image {
+            visible: control.imageSource.toString() !== ""
+            width: 24
+            height: 24
+            source: control.imageSource
+            sourceSize: Qt.size(48, 48)
+            anchors.verticalCenter: parent.verticalCenter
+        }
+
         Text {
+            visible: control.imageSource.toString() === ""
             width: 24
             text: control.glyph
             color: control.selected ? "#dff0ff" : "#8ebaff"
@@ -34,9 +45,10 @@ Button {
         }
 
         Text {
+            width: control.availableWidth - 36
             text: control.text
             color: "#f3f7ff"
-            font.pixelSize: 14
+            font.pixelSize: 13
             elide: Text.ElideRight
             anchors.verticalCenter: parent.verticalCenter
         }

@@ -38,6 +38,12 @@ qt_add_qml_module(seven-desktop
         qml/MetricCard.qml
 )
 
+qt_add_resources(seven-desktop "seven_desktop_icons"
+    PREFIX "/seven"
+    FILES icons/seven-browser.svg
+)
+install(FILES icons/seven-browser.svg DESTINATION share/icons/hicolor/scalable/apps)
+
 target_link_libraries(seven-desktop PRIVATE
     Qt6::Core
     Qt6::DBus

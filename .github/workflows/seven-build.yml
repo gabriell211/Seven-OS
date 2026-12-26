@@ -2,7 +2,7 @@ name: Seven OS Build Validation
 
 on:
   pull_request:
-    branches: [main]
+    branches: [main, fix/seven-os-boot-build-validation]
   push:
     branches: [main]
   workflow_dispatch:
@@ -36,7 +36,7 @@ jobs:
         run: |
           apt-get update -qq
           apt-get install -y --no-install-recommends ca-certificates git bash cmake make g++ \
-            qt6-base-dev qt6-declarative-dev qt6-wayland-dev libwayland-dev libgl-dev libxkbcommon-dev \
+            qt6-base-dev qt6-declarative-dev qt6-wayland-dev qt6-svg-plugins libwayland-dev libgl-dev libxkbcommon-dev \
             qml6-module-qtquick qml6-module-qtquick-window qml6-module-qtquick-layouts \
             qml6-module-qtquick-controls qml6-module-qtquick-dialogs qml6-module-qtquick-templates \
             qml6-module-qtqml-workerscript qml6-module-qtwayland-compositor
@@ -44,6 +44,27 @@ jobs:
         with:
           persist-credentials: false
       - run: bash seven/tests/test-seven-desktop.sh
+
+  browser-test:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+          sparse-checkout: seven
+      - name: Install native GTK and WebKit dependencies
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends \
+            build-essential ca-certificates cmake ninja-build pkg-config python3 \
+            libgtk-3-dev libwebkit2gtk-4.1-dev librsvg2-dev libglib2.0-bin glib-networking \
+            adwaita-icon-theme fonts-cantarell fonts-dejavu-core desktop-file-utils \
+            bubblewrap xdg-dbus-proxy dbus-daemon dbus-x11 xvfb xauth xdotool x11-utils
+      - name: Check browser registration and run native tests
+        run: |
+          desktop-file-validate seven/board/seven/rootfs-overlay/usr/share/applications/seven-browser.desktop
+          bash seven/tests/test-seven-browser.sh
 
   kernel:
     needs: preflight
@@ -58,7 +79,7 @@ jobs:
           stage: kernel
 
   base:
-    needs: [preflight, qt-test]
+    needs: [preflight, qt-test, browser-test]
     runs-on: ubuntu-24.04
     timeout-minutes: 350
     steps:
@@ -152,7 +173,7 @@ jobs:
           stage: desktop
           previous: qt-tools
 
-  wine:
+  web-deps:
     needs: desktop
     runs-on: ubuntu-24.04
     timeout-minutes: 350
@@ -165,8 +186,40 @@ jobs:
             seven
       - uses: ./.github/actions/seven-stage
         with:
-          stage: wine
+          stage: web-deps
           previous: desktop
+
+  webkit:
+    needs: web-deps
+    runs-on: ubuntu-24.04
+    timeout-minutes: 350
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+          sparse-checkout: |
+            .github
+            seven
+      - uses: ./.github/actions/seven-stage
+        with:
+          stage: webkit
+          previous: web-deps
+
+  wine:
+    needs: webkit
+    runs-on: ubuntu-24.04
+    timeout-minutes: 350
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+          sparse-checkout: |
+            .github
+            seven
+      - uses: ./.github/actions/seven-stage
+        with:
+          stage: wine
+          previous: webkit
 
   image:
     needs: [kernel, wine]

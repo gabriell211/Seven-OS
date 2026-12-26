@@ -39,6 +39,14 @@ function(add_seven_app target qml_file)
         FILES "qml/${qml_file}"
     )
 
+    if(NOT target STREQUAL "seven-monitor")
+        qt_add_resources(${target} "${target}_icons"
+            PREFIX "/seven/icons"
+            BASE "${SEVEN_DESKTOP_SRC}/../icons"
+            FILES "${SEVEN_DESKTOP_SRC}/../icons/seven-browser.svg"
+        )
+    endif()
+
     target_link_libraries(${target} PRIVATE
         seven-app-common
         Qt6::Qml

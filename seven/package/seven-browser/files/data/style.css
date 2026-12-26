@@ -1,0 +1,106 @@
+.browser, .seven-panel {
+    background-color: #171d2b;
+    color: #f2f5ff;
+    font-family: Cantarell, "DejaVu Sans", sans-serif;
+    font-size: 14px;
+}
+.browser button, .seven-panel button {
+    background: transparent;
+    color: #eaf0ff;
+    border: 0;
+    border-radius: 9px;
+    padding: 0;
+    min-width: 0;
+    min-height: 0;
+    box-shadow: none;
+    text-shadow: none;
+    transition: background-color 140ms ease;
+}
+.browser button:hover, .seven-panel button:hover { background-color: rgba(192,214,255,0.12); }
+.browser button:active, .seven-panel button:active { background-color: rgba(179,205,255,0.23); }
+.browser button:disabled { opacity: 0.46; }
+.browser button:focus, .seven-panel button:focus { outline: 1px solid #81c9ff; outline-offset: -2px; }
+.browser .tool, .seven-panel .tool { min-width: 33px; min-height: 32px; }
+.browser .tab-strip { background: #101421; padding: 7px 12px 5px 15px; }
+.browser .private-tag { background: #392961; border-radius: 11px; padding: 2px 12px; color: #dbc8ff; }
+.browser .brand { margin-right: 13px; }
+.browser .wordmark { color: #fafbff; font-weight: 800; font-size: 17px; letter-spacing: -0.5px; }
+.browser .tab { border-radius: 10px; padding: 0 4px 0 0; }
+.browser .tab:hover { background: #202737; }
+.browser .tab.selected { background: #2a3347; box-shadow: inset 0 1px rgba(255,255,255,0.06); }
+.browser .tab-strip .tab-open { padding: 0 13px; min-height: 34px; }
+.browser .tab-open:hover { background: none; }
+.browser .tab .tool { min-width: 26px; min-height: 26px; margin: 4px 0; }
+.browser .caption { font-size: 13px; color: #a2aec8; font-weight: 500; }
+.browser .selected .caption { color: white; }
+.browser .nav { padding: 7px 12px 9px; background: #191f2f; }
+.browser .nav separator { background: #374052; margin: 9px 4px; }
+.browser .omni { padding: 0 5px; min-height: 34px; margin: 0 5px; background: #101523; border: 1px solid #30384c; border-radius: 22px; }
+.browser entry, .seven-panel entry {
+    background: #101522; border: 1px solid #394257; border-radius: 9px; min-height: 34px;
+    padding: 2px 10px; color: #e5edff; box-shadow: none; text-shadow: none; caret-color: #7baeff;
+}
+.browser .omni entry, .browser .omni entry:focus, .browser .home-search entry, .browser .home-search entry:focus {
+    background: transparent; border: none; padding: 0; min-height: 20px; box-shadow: none;
+}
+.browser entry selection, .seven-panel entry selection { color: white; background: #2865c8; }
+.browser .omni entry { font-size: 14px; }
+.browser .omni entry placeholder { color: #94a3be; }
+.browser .home-search entry { font-size: 16px; color: #131b32; caret-color: #1852ab; }
+.browser .home-search entry placeholder { color: #626d84; }
+.browser .find { padding: 4px 14px; }
+.browser progressbar, .browser progressbar trough, .browser progressbar progress { min-height: 2px; border: 0; border-radius: 0; }
+.browser progressbar progress { background: #56d9e5; }
+.browser .landing { margin-bottom: 48px; }
+.browser .clock { color: white; font-size: 90px; font-weight: 300; letter-spacing: -3.7px; text-shadow: 0 3px 24px rgba(19,28,61,0.26); }
+.browser .date { color: #fff; font-size: 17px; font-weight: 500; margin: -6px 0 0; text-shadow: 0 1px 6px rgba(21,25,50,0.53); }
+.browser .home-search {
+    background: rgba(251,252,255,0.97); padding: 6px 8px 6px 16px; border: 1px solid rgba(255,255,255,0.85);
+    border-radius: 34px; min-height: 42px; margin: 31px 0 0; box-shadow: 0 8px 32px rgba(9,21,58,0.23);
+}
+.browser .provider { padding: 1px 6px; margin-right: 3px; }
+.browser .provider:hover { background: #e0e7f3; }
+.browser .go { min-height: 39px; min-width: 39px; border-radius: 50%; background: #213252; }
+.browser .go:hover { background: #2d5ea6; }
+.browser .shortcuts { margin-top: 25px; }
+.browser .shortcut { min-width: 77px; padding: 6px 0; border-radius: 14px; }
+.browser .shortcut:hover { background: rgba(17,28,56,0.25); }
+.browser .plate, .browser .add-plate {
+    min-width: 49px; min-height: 49px; border-radius: 16px; background: rgba(250,252,255,0.96);
+    box-shadow: 0 4px 14px rgba(12,23,60,0.23);
+}
+.browser .add-plate { background: rgba(27,38,67,0.56); border: 1px solid rgba(255,255,255,0.42); min-width: 47px; min-height: 47px; }
+.browser .shortcut-name { color: white; font-weight: 600; font-size: 13px; text-shadow: 0 1px 4px #14203c; }
+.browser .footer { margin: 18px 23px; }
+.browser .credit { color: white; text-shadow: 0 1px 5px #0c1b35; font-size: 13px; font-weight: 500; }
+.browser .custom { border-radius: 19px; background: rgba(13,25,51,0.62); padding: 8px 14px; border: 1px solid rgba(230,239,255,0.26); font-size: 13px; font-weight: 600; color: white; }
+.browser .custom:hover { background: rgba(24,43,78,0.84); }
+.browser .compact .clock { font-size: 64px; }
+.browser .compact .date { font-size: 15px; }
+.browser .compact .home-search { margin-top: 20px; min-height: 36px; padding: 5px 7px 5px 12px; }
+.browser .compact .go { min-width: 34px; min-height: 34px; }
+.browser .compact .shortcut { min-width: 62px; }
+.browser .compact .landing { margin-bottom: 28px; }
+.browser .compact .shortcuts { margin-top: 14px; }
+.browser .error-title { font-size: 22px; font-weight: bold; }
+.browser .notice { background: #202c42; color: white; border: 1px solid #485578; border-radius: 12px; padding: 11px 18px; margin-bottom: 25px; }
+.seven-panel { background: #192234; border: 1px solid #3b4963; border-radius: 16px; }
+.seven-panel .panel-body { padding: 12px; }
+.seven-panel .heading { padding: 0 8px; font-size: 17px; font-weight: bold; color: #f6f8ff; }
+.seven-panel .subhead { padding: 5px 9px; color: #8adcd8; font-weight: bold; }
+.seven-panel .row { min-height: 36px; padding: 2px 10px; }
+.seven-panel .chosen { background: #283853; }
+.seven-panel .secondary { padding: 7px 10px; color: #d0d9eb; }
+.seven-panel .muted { color: #adbdd5; font-size: 12px; }
+.seven-panel separator { background: #35425b; margin: 3px 6px; }
+.seven-panel .invalid { border-color: #ec8084; }
+.seven-panel .primary, .browser .primary { background: #3f69cf; padding: 9px 14px; color: white; font-weight: bold; }
+.seven-panel .primary:hover, .browser .primary:hover { background: #557ee3; }
+.seven-panel .pref-row { padding: 8px 10px; }
+.seven-panel switch { min-width: 38px; min-height: 20px; border: 0; background: #485574; border-radius: 16px; }
+.seven-panel switch:checked { background: #278e86; }
+.seven-panel switch slider { min-width: 17px; min-height: 17px; margin: 2px; background: white; border: 0; border-radius: 50%; }
+.seven-panel switch image { color: transparent; }
+.browser.private .tab-strip { background: #171329; }
+.browser.private .nav { background: #25223d; }
+.browser.private .tab.selected { background: #44366c; }

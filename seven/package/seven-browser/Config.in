@@ -1,0 +1,16 @@
+config BR2_PACKAGE_SEVEN_BROWSER
+	bool "Seven Browser"
+	depends on BR2_PACKAGE_LIBGTK3_WAYLAND
+	depends on !BR2_PACKAGE_LIBGTK4 # WebKitGTK switches to its GTK 4 API
+	depends on BR2_PACKAGE_LIBRSVG
+	depends on BR2_PACKAGE_WEBKITGTK_WAYLAND
+	depends on BR2_PACKAGE_WEBKITGTK_HTTPS
+	depends on BR2_PACKAGE_WEBKITGTK_SANDBOX
+	depends on BR2_PACKAGE_WEBKITGTK_MULTIMEDIA
+	select BR2_PACKAGE_ADWAITA_ICON_THEME
+	select BR2_PACKAGE_CANTARELL
+	select BR2_PACKAGE_HICOLOR_ICON_THEME
+	select BR2_PACKAGE_SHARED_MIME_INFO
+	help
+	  Seven's Wayland browser, using the GTK 3 WebKitGTK 4.1 API,
+	  HTTPS, sandboxed web processes and GStreamer media playback.

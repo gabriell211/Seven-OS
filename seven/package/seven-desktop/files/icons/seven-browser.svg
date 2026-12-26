@@ -1,0 +1,23 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="128" height="128" viewBox="0 0 128 128">
+  <title>Seven Browser</title>
+  <defs>
+    <linearGradient id="sea" x1="0" y1="0" x2=".8" y2="1">
+      <stop stop-color="#23efdc"/>
+      <stop offset=".48" stop-color="#1488ff"/>
+      <stop offset="1" stop-color="#2437bd"/>
+    </linearGradient>
+    <linearGradient id="orbit" x1="0" y1="0" x2="1" y2="0">
+      <stop stop-color="#8dfff4"/>
+      <stop offset="1" stop-color="#16ebd7"/>
+    </linearGradient>
+  </defs>
+  <circle cx="64" cy="64" r="52" fill="url(#sea)"/>
+  <circle cx="64" cy="64" r="40" fill="#071d6b" fill-opacity=".55"/>
+  <path d="M17 66C-12 114 62 87 97 61C117 46 129 25 107 29" fill="none" stroke="url(#orbit)" stroke-width="7" stroke-linecap="round"/>
+  <path d="M39 90L54 53L92 35L75 74Z" fill="#072772" stroke="#103b85" stroke-width="4" stroke-linejoin="round"/>
+  <path d="M39 90L54 53L92 35L75 74Z" fill="#a5fff1"/>
+  <path d="M54 53L92 35L75 74Z" fill="#fff"/>
+  <path d="M39 90L64 63L75 74Z" fill="#24d9d8"/>
+  <circle cx="64" cy="63" r="6" fill="#0c459d"/>
+  <circle cx="103" cy="56" r="6" fill="#fff"/>
+</svg>
