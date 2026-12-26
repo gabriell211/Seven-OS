@@ -2,6 +2,11 @@
 set -Eeuo pipefail
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 BUILD="${SEVEN_BUILD_DIR:-$ROOT-build}"
+rootfs="${SEVEN_ROOT_FS:-apfs}"
+case "$rootfs" in
+    apfs|ext4) ;;
+    *) echo "Unsupported SEVEN_ROOT_FS: $rootfs" >&2; exit 1 ;;
+esac
 logs="$BUILD/logs"
 mkdir -p "$logs"
 
@@ -10,14 +15,18 @@ check_log() {
     [[ "$status" == 0 ]] || return 1
     # Reject stale markers, messages printed as part of the command line and
     # truncated runs. A timeout always fails, even after a positive marker.
-    tr -d '\r' < "$log" | awk -v mode="$mode" '
-      /Kernel panic|not syncing|VFS: Unable to mount root|SEVEN_BOOT_FAILED/ { failed=1 }
+    tr -d '\r' < "$log" | awk -v mode="$mode" -v rootfs="$rootfs" '
+      /Kernel panic|not syncing|VFS: Unable to mount root|SEVEN_BOOT_FAILED|SEVEN_APFS_FAILED/ { failed=1 }
       $0 == "SEVEN_INIT_STARTED " mode { if (step != 0) failed=1; step=1 }
+      /^SEVEN_ROOT_OK / {
+          if (mode != "disk" || step != 1 || seen || $0 != "SEVEN_ROOT_OK " rootfs) failed=1
+          seen=1
+      }
       $0 == "SEVEN_BINDER_OK " mode && step == 1 { step=2 }
       $0 == "SEVEN_DESKTOP_OK " mode && step == 2 { step=3 }
       $0 == "SEVEN_WIN_SMOKE_OK" && step == 3 && mode == "disk" { step=4 }
       $0 == "SEVEN_BOOT_OK " mode && step == (mode == "disk" ? 4 : 3) { step=5 }
-      END { exit (failed || step != 5) }'
+      END { exit (failed || step != 5 || (mode == "disk" && !seen)) }'
 }
 
 if [[ "${1:-}" == --check-log ]]; then

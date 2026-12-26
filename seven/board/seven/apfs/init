@@ -1,0 +1,125 @@
+#!/bin/sh
+# The APFS container stays read-only. Only the paired ext4 volume can change.
+set -eu
+PATH=/bin
+export PATH
+
+root_id=4e34a8f4-7ef0-48c8-b16a-860bd251e70a
+data_id=913470cf-3cb8-461c-858e-d5d38b0e869b
+
+check_args() {
+    have_root='' have_data='' have_type='' have_ro=''
+    for arg do
+        case "$arg" in
+            root=PARTUUID="$root_id") [ -z "$have_root" ] || return 1; have_root=1 ;;
+            seven.data=PARTUUID="$data_id") [ -z "$have_data" ] || return 1; have_data=1 ;;
+            rootfstype=apfs) [ -z "$have_type" ] || return 1; have_type=1 ;;
+            ro) have_ro=1 ;;
+            root=*|seven.data=*|rootfstype=*|rootflags=*|rw) return 1 ;;
+        esac
+    done
+    [ "$have_root$have_data$have_type$have_ro" = 1111 ]
+}
+
+# Return 1 while devices are being enumerated, 2 for a conflicting layout.
+# Use kernel partition metadata, never source uevent text as shell commands.
+scan() {
+    root_dev='' data_dev='' root_disk='' data_disk=''
+    for part in "$1"/*/*; do
+        [ -f "$part/partition" ] || continue
+        IFS= read -r number < "$part/partition" || return 1
+        uuid=
+        while IFS= read -r line; do
+            case "$line" in
+                PARTUUID=*)
+                    [ -z "$uuid" ] || return 2
+                    uuid=${line#PARTUUID=}
+                    ;;
+            esac
+        done < "$part/uevent" || return 1
+        case "$uuid" in
+            "$root_id")
+                [ -z "$root_dev" ] && [ "$number" = 2 ] || return 2
+                root_dev=/dev/${part##*/}
+                root_disk=${part%/*}
+                ;;
+            "$data_id")
+                [ -z "$data_dev" ] && [ "$number" = 3 ] || return 2
+                data_dev=/dev/${part##*/}
+                data_disk=${part%/*}
+                ;;
+        esac
+    done
+    [ -n "$root_dev" ] && [ -n "$data_dev" ] || return 1
+    [ "$root_disk" = "$data_disk" ] || return 2
+}
+
+fail() {
+    echo "SEVEN_APFS_FAILED $*" >&2
+    sync
+    poweroff -f || :
+    while :; do sleep 3600; done
+}
+
+boot() {
+    [ "$$" = 1 ] || exit 1
+    mount -t devtmpfs -o nosuid devtmpfs /dev || fail devtmpfs
+    exec </dev/console >/dev/console 2>&1
+    mount -t proc -o nosuid,nodev,noexec proc /proc || fail proc
+    mount -t sysfs -o nosuid,nodev,noexec sysfs /sys || fail sysfs
+    mount -t tmpfs -o mode=0755,nosuid,nodev tmpfs /run || fail tmpfs
+
+    IFS= read -r cmdline </proc/cmdline || fail cmdline
+    set -f
+    # Split only into kernel arguments. The paths below are never taken from them.
+    # shellcheck disable=SC2086
+    check_args $cmdline || fail cmdline
+    set +f
+    insmod /lib/apfs.ko || fail apfs-module
+
+    # Require two consecutive matching scans to catch concurrently probing disks.
+    attempts=30
+    previous=
+    while :; do
+        if scan /sys/block; then
+            if [ -b "$root_dev" ] && [ -b "$data_dev" ]; then
+                [ "$previous" != "$root_dev:$data_dev" ] || break
+                previous=$root_dev:$data_dev
+            else
+                previous=
+            fi
+        else
+            [ "$?" = 1 ] || fail ambiguous-partitions
+            previous=
+        fi
+        [ "$attempts" -gt 0 ] || fail missing-partitions
+        attempts=$((attempts - 1))
+        sleep 1
+    done
+
+    base=/run/seven-root
+    system=$base/system
+    data=$base/data
+    mkdir -m 0700 "$base" || fail run-directory
+    mkdir "$system" "$data" || fail mountpoints
+    blockdev --setro "$root_dev" || fail read-only
+    mount -t apfs -o ro,nodev "$root_dev" "$system" || fail apfs
+    [ -x "$system/sbin/init" ] || [ -L "$system/sbin/init" ] ||
+        [ -x "$system/usr/sbin/init" ] || [ -L "$system/usr/sbin/init" ] || fail system-init
+    mount -t ext4 -o rw,nodev,errors=remount-ro "$data_dev" "$data" || fail ext4
+    if [ -L "$data/upper" ] || [ -L "$data/work" ]; then fail unsafe-overlay; fi
+    mkdir -p "$data/upper" "$data/work" || fail overlay-directories
+    mount -t overlay -o "lowerdir=$system,upperdir=$data/upper,workdir=$data/work" \
+        overlay /newroot || fail overlay
+
+    # Move /run last with both backing mounts still attached for systemd.
+    for tree in dev proc sys run; do
+        [ ! -L "/newroot/$tree" ] || fail unsafe-mountpoint
+        mkdir -p "/newroot/$tree" || fail "$tree-directory"
+        mount -o move "/$tree" "/newroot/$tree" || fail "$tree-move"
+    done
+    echo "SEVEN_APFS_ROOT $root_dev $data_dev"
+    exec switch_root /newroot /sbin/init
+}
+
+boot

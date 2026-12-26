@@ -1,0 +1,30 @@
+#!/bin/busybox sh
+set -eu
+export PATH=/bin
+/bin/busybox --install -s /bin
+mount -t devtmpfs devtmpfs /dev
+exec >/dev/ttyS0 2>&1 </dev/null
+trap 'sync; poweroff -f' EXIT
+mount -t proc proc /proc
+mount -t sysfs sysfs /sys
+for _ in $(seq 1 20); do
+    [ -b /dev/vdb ] && break
+    sleep 1
+done
+[ "$(cat /sys/block/vda/ro)" = 1 ]
+[ "$(cat /sys/block/vdb/ro)" = 0 ]
+insmod /apfs.ko
+mount -t ext4 -o ro,noload /dev/vda /src
+[ -d /src/usr ] || exit 1
+[ -x /src/usr/lib/systemd/systemd ] || [ -x /src/sbin/init ] || exit 1
+mount -t apfs -o rw,readwrite /dev/vdb /dst
+echo "[Seven] Copying the system tree to the blank APFS build image"
+cp -a /src/. /dst/
+verify-apfs --attributes
+sync
+umount /dst
+mount -t apfs -o ro /dev/vdb /dst
+verify-apfs --verify
+umount /dst
+umount /src
+echo SEVEN_APFS_POPULATED

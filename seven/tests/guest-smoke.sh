@@ -18,6 +18,41 @@ echo "SEVEN_INIT_STARTED $mode"
 [ "$(uname -s)" = Linux ]
 case "$(uname -r)" in *-seven*) ;; *) exit 1 ;; esac
 [ "$(cat /proc/1/comm)" = systemd ]
+
+check_partition() {
+    identity="$(lsblk -dnro PARTUUID,PARTTYPE "$1")"
+    [ "$(printf '%s' "$identity" | tr 'A-F' 'a-f')" = "$2 $3" ]
+}
+check_mount() {
+    [ "$(findmnt -nro FSTYPE -M "$1")" = "$2" ]
+    options="$(findmnt -nro VFS-OPTIONS -M "$1")"
+    case ",$options," in *",$3,"*) ;; *) exit 1 ;; esac
+}
+check_overlay() {
+    system=/run/seven-root/system
+    data=/run/seven-root/data
+    check_mount "$system" apfs ro
+    [ "$(findmnt -nro SOURCE -M "$system")" = /dev/nvme0n1p2 ]
+    [ "$(blockdev --getro /dev/nvme0n1p2)" = 1 ]
+    check_mount "$data" ext4 rw
+    [ "$(findmnt -nro MAJ:MIN -M "$data")" = "$(cat /sys/class/block/nvme0n1p3/dev)" ]
+    check_mount / overlay rw
+    layers="$(findmnt -nro FS-OPTIONS -M /)"
+    for option in "lowerdir=$system" "upperdir=$data/upper" "workdir=$data/work"; do
+        case ",$layers," in *",$option,"*) ;; *) exit 1 ;; esac
+    done
+
+    # Exercise a write through / in QEMU's disposable disk snapshot. /tmp and
+    # /run may be separate tmpfs mounts, so neither would test the overlay.
+    (
+        probe="$(mktemp /.seven-overlay-XXXXXX)"
+        trap 'rm -f "$probe"' EXIT
+        echo Seven > "$probe"
+        [ "$(cat "$data/upper$probe")" = Seven ]
+        [ ! -e "$system$probe" ]
+    )
+}
+
 if [ "$mode" = live ]; then
     grep -qw 'seven.live=1' /proc/cmdline
     [ -x /init ]
@@ -26,12 +61,21 @@ if [ "$mode" = live ]; then
     (cd /run/seven-smoke-media/seven && sha256sum -c seven-os.img.sha256)
     umount /run/seven-smoke-media
 else
-    [ "$(findmnt -nro FSTYPE /)" = ext4 ]
-    root=/dev/nvme0n1p2
-    [ "$(findmnt -nro MAJ:MIN /)" = "$(cat /sys/class/block/nvme0n1p2/dev)" ]
-    uuid="$(lsblk -dnro PARTUUID "$root")"
-    [ -n "$uuid" ]
-    grep -qiw "root=PARTUUID=$uuid" /proc/cmdline
+    root_id=4e34a8f4-7ef0-48c8-b16a-860bd251e70a
+    grep -Fqw "root=PARTUUID=$root_id" /proc/cmdline
+    if grep -Fqw 'rootfstype=apfs' /proc/cmdline; then
+        data_id=913470cf-3cb8-461c-858e-d5d38b0e869b
+        grep -Fqw "seven.data=PARTUUID=$data_id" /proc/cmdline
+        check_partition /dev/nvme0n1p2 "$root_id" 7c3457ef-0000-11aa-aa11-00306543ecac
+        check_partition /dev/nvme0n1p3 "$data_id" 0fc63daf-8483-4772-8e79-3d69d8477de4
+        check_overlay
+        echo "SEVEN_ROOT_OK apfs"
+    else
+        check_partition /dev/nvme0n1p2 "$root_id" 4f68bce3-e8cd-4db1-96e7-fbcaf984b709
+        check_mount / ext4 rw
+        [ "$(findmnt -nro MAJ:MIN -M /)" = "$(cat /sys/class/block/nvme0n1p2/dev)" ]
+        echo "SEVEN_ROOT_OK ext4"
+    fi
 fi
 
 # Android's low-memory daemon must be able to observe pressure during boot.

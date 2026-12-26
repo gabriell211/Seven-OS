@@ -3,6 +3,10 @@ set -eu
 
 MEDIA_MOUNT="/run/seven-install-media"
 ROOT_PARTUUID="4e34a8f4-7ef0-48c8-b16a-860bd251e70a"
+DATA_PARTUUID="913470cf-3cb8-461c-858e-d5d38b0e869b"
+APFS_TYPE="7c3457ef-0000-11aa-aa11-00306543ecac"
+LINUX_DATA_TYPE="0fc63daf-8483-4772-8e79-3d69d8477de4"
+LINUX_ROOT_TYPE="4f68bce3-e8cd-4db1-96e7-fbcaf984b709"
 # BusyBox ash can resolve an internal dd even when coreutils is first in PATH.
 # The installer requires GNU dd's nocreat protection and progress reporting.
 DD_BIN=/usr/bin/dd
@@ -46,6 +50,33 @@ list_disks() {
 	printf '\n'
 }
 
+partition_guid() {
+	guid="$(sfdisk "$1" "$2" "$3")" || return 1
+	printf '%s' "$guid" | tr 'A-F' 'a-f'
+}
+
+# Only the writable partition grows. Both image formats use the same root UUID.
+writable_partition() {
+	[ "$(partition_guid --part-uuid "$1" 2)" = "$ROOT_PARTUUID" ] ||
+		die "$2 root partition UUID differs from the Seven layout."
+	case "$(partition_guid --part-type "$1" 2)" in
+		"$LINUX_ROOT_TYPE") echo 2 ;;
+		"$APFS_TYPE")
+			[ "$(partition_guid --part-uuid "$1" 3)" = "$DATA_PARTUUID" ] ||
+				die "$2 data partition UUID differs from the Seven layout."
+			[ "$(partition_guid --part-type "$1" 3)" = "$LINUX_DATA_TYPE" ] ||
+				die "unexpected $2 data partition type."
+			echo 3
+			;;
+		*) die "unexpected $2 root partition type." ;;
+	esac
+}
+
+check_written_layout() {
+	written="$(writable_partition "$target" installed)" || exit 1
+	[ "$written" = "$expand_number" ] || die "installed partition layout differs from image."
+}
+
 check_target() {
 	current_image="$(stat -Lc '%d:%i:%s:%y:%z' "$image")" || die "cannot identify image."
 	[ "$current_image" = "$original_image" ] || die "installation image changed."
@@ -53,13 +84,15 @@ check_target() {
 	[ ! -e "/sys/class/block/$name/partition" ] || die "target must be a whole disk."
 	# The sequence changes when a removable disk is replaced at the same path.
 	sequence="$(cat "/sys/class/block/$name/diskseq")" || die "cannot identify disk."
-	[ -n "$sequence" ] && [ "$sequence" = "$original_sequence" ] || die "target disk changed."
+	[ -n "$sequence" ] || die "missing disk sequence."
+	[ "$sequence" = "$original_sequence" ] || die "target disk changed."
 
 	info="$(lsblk -dnbr -o TYPE,RO,SIZE,LOG-SEC "$target")" || die "cannot inspect target."
 	read -r kind readonly capacity sector <<END_INFO
 $info
 END_INFO
-	[ "$kind" = disk ] && [ "$readonly" = 0 ] || die "target must be a writable disk."
+	[ "$kind" = disk ] || die "target must be a disk."
+	[ "$readonly" = 0 ] || die "target must be writable."
 	[ "$sector" = 512 ] || die "the GPT image requires 512-byte logical sectors."
 	[ "$capacity" -ge "$bytes" ] || die "target is smaller than the installation image."
 
@@ -103,6 +136,8 @@ Usage:
 
 Include the matching .sha256 file alongside the image.
 The target must be a whole disk, not a partition.
+On APFS images the system stays read-only and only the ext4 data partition grows.
+On ext4 images the root partition grows.
 ALL DATA ON THE TARGET DISK WILL BE DESTROYED.
 HELP
 		exit 0
@@ -110,16 +145,22 @@ HELP
 esac
 
 [ "$#" -eq 1 ] || die "specify exactly one target disk."
-for tool in lsblk findmnt stat sha256sum sfdisk sync sgdisk parted blockdev e2fsck resize2fs; do
+[ "$(uname -s)" = Linux ] || die "installation requires Linux."
+for tool in lsblk findmnt stat sha256sum sfdisk sync sgdisk parted blockdev blkid e2fsck resize2fs; do
 	command -v "$tool" >/dev/null 2>&1 || die "missing required tool: $tool"
 done
 if ! "$DD_BIN" --help 2>/dev/null | grep -Fq nocreat; then
 	die "GNU dd is required at $DD_BIN."
 fi
+# Invoke the installed util-linux tool through PATH, bypassing ash applets.
+if ! env blkid --help 2>/dev/null | grep -Fq -- '--probe'; then
+	die "util-linux blkid with low-level probing is required."
+fi
 
 target="$(readlink -f -- "$1")" || die "invalid destination."
 name="${target##*/}"
-[ "$target" = "/dev/$name" ] && [ -b "$target" ] || die "invalid destination: $target"
+[ "$target" = "/dev/$name" ] || die "invalid destination: $target"
+[ -b "$target" ] || die "invalid destination: $target"
 case "$name" in
 	sr*|loop*|ram*|zram*|mmcblk*boot*|mmcblk*rpmb) die "refusing unsafe target type: $target" ;;
 esac
@@ -127,7 +168,8 @@ original_sequence="$(cat "/sys/class/block/$name/diskseq")" || die "cannot ident
 
 path="$(find_image)" || die "Seven installation image was not found."
 image="$(readlink -f -- "$path")" || die "invalid image path."
-[ -f "$image" ] && [ -s "$image" ] || die "missing or empty image."
+[ -f "$image" ] || die "missing image."
+[ -s "$image" ] || die "empty image."
 # Keep the same file open through validation and writing.
 exec 3< "$image"
 image_fd=/proc/self/fd/3
@@ -144,11 +186,15 @@ expected="${checksum_line%% *}"
 printf '%s\n' "$expected" | grep -Eq '^[a-f0-9]{64}$' || die "invalid SHA-256."
 echo "[Seven Installer] Verifying image checksum..."
 printf '%s  %s\n' "$expected" "$image_fd" | sha256sum -c - || die "installation image checksum failed."
-uuid="$(sfdisk --part-uuid "$image_fd" 2)" || die "cannot read image partition table."
-[ "$(printf '%s' "$uuid" | tr 'A-F' 'a-f')" = "$ROOT_PARTUUID" ] || die "unexpected root partition UUID."
+expand_number="$(writable_partition "$image_fd" image)" || exit 1
 
 list_disks
 printf 'Image:  %s\n' "$image"
+if [ "$expand_number" = 3 ]; then
+	echo "System: read-only APFS (partition 2) with persistent ext4 data (partition 3)"
+else
+	echo "System: ext4 (partition 2)"
+fi
 printf 'Target: %s\n\n' "$target"
 printf 'THIS WILL DESTROY ALL DATA ON %s.\n' "$target"
 printf 'Type exactly: INSTALL SEVEN TO %s\n> ' "$target"
@@ -160,11 +206,13 @@ echo "[Seven Installer] Writing system image..."
 "$DD_BIN" if="$image_fd" of="$target" bs=16M conv=nocreat,notrunc,fsync status=progress || die "image write failed."
 sync
 
+check_target
 echo "[Seven Installer] Relocating GPT backup header..."
 sgdisk -e "$target" >/dev/null || die "cannot relocate GPT backup header."
+check_written_layout
 if [ "$capacity" -gt "$bytes" ]; then
-	echo "[Seven Installer] Expanding root partition..."
-	parted -s "$target" resizepart 2 100% || die "cannot resize root partition."
+	echo "[Seven Installer] Expanding partition $expand_number..."
+	parted -s "$target" resizepart "$expand_number" 100% || die "cannot resize writable partition."
 fi
 blockdev --rereadpt "$target" || die "cannot reload partition table."
 if command -v udevadm >/dev/null 2>&1; then
@@ -172,22 +220,25 @@ if command -v udevadm >/dev/null 2>&1; then
 fi
 
 case "$name" in
-	*[0-9]) root_partition="${target}p2" ;;
-	*) root_partition="${target}2" ;;
+	*[0-9]) partition="${target}p$expand_number" ;;
+	*) partition="${target}$expand_number" ;;
 esac
-[ -b "$root_partition" ] || die "root partition not found after image write: $root_partition"
-partno="$(cat "/sys/class/block/$name/${root_partition##*/}/partition")" || die "cannot identify root partition."
-[ "$partno" = 2 ] || die "unexpected root partition."
-written_uuid="$(sfdisk --part-uuid "$target" 2)" || die "cannot read installed partition table."
-[ "$written_uuid" = "$uuid" ] || die "installed root partition UUID differs from image."
 check_target
+check_written_layout
+[ -b "$partition" ] || die "missing partition device: $partition"
+[ ! -L "$partition" ] || die "refusing linked partition device: $partition"
+partno="$(cat "/sys/class/block/$name/${partition##*/}/partition")" || die "cannot identify writable partition."
+[ "$partno" = "$expand_number" ] || die "unexpected writable partition."
+# Probe the disk directly. A GPT type or cached udev entry cannot prove ext4.
+filesystem="$(env blkid -p -s TYPE -o value "$partition")" || die "cannot identify filesystem on $partition."
+[ "$filesystem" = ext4 ] || die "expected ext4 on $partition."
 
-echo "[Seven Installer] Expanding Seven root filesystem..."
-e2fsck -fy "$root_partition" >/dev/null || {
+echo "[Seven Installer] Expanding ext4 filesystem on $partition..."
+e2fsck -fy "$partition" >/dev/null || {
 	status=$?
 	[ "$status" -le 1 ] || die "filesystem check failed with status $status"
 }
-resize2fs "$root_partition" || die "cannot resize root filesystem."
+resize2fs "$partition" || die "cannot resize ext4 filesystem."
 sync
 
 echo

@@ -9,7 +9,7 @@ for path in Path("seven").rglob("*"):
     if not path.is_file():
         continue
     data = path.read_bytes()
-    if data.startswith(b"#!/bin/sh"):
+    if data.startswith((b"#!/bin/sh", b"#!/bin/busybox sh")):
         subprocess.run(["dash", "-n", path], check=True)
     elif data.startswith((b"#!/bin/bash", b"#!/usr/bin/env bash")):
         subprocess.run(["bash", "-n", path], check=True)

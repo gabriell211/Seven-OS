@@ -18,11 +18,13 @@ sed -e "s@/sys/class/block/@$TEMP/sys/@g" -e "s@/dev/@$TEMP/dev/@g" \
 grep -Fxq "DD_BIN=$TEMP/bin/dd" "$TEMP/install"
 sh -n "$TEMP/install"
 
-export UUID
-UUID="$(sed -n 's/.*partition-uuid = "\([^"]*\)".*/\1/p' "$BOARD/genimage-efi.cfg")"
-[[ "$UUID" =~ ^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$ ]]
-[[ "$(grep -c "root=PARTUUID=$UUID " "$BOARD/grub-efi.cfg")" == 3 ]]
+export UUID="4e34a8f4-7ef0-48c8-b16a-860bd251e70a"
+export DATA_UUID="913470cf-3cb8-461c-858e-d5d38b0e869b"
+export EXT4_TYPE="4f68bce3-e8cd-4db1-96e7-fbcaf984b709"
+export APFS_TYPE="7C3457EF-0000-11AA-AA11-00306543ECAC"
+export DATA_TYPE="0FC63DAF-8483-4772-8E79-3D69D8477DE4"
 grep -q "ROOT_PARTUUID=\"$UUID\"" "$INSTALL"
+grep -q "DATA_PARTUUID=\"$DATA_UUID\"" "$INSTALL"
 
 cat > "$TEMP/bin/stub" <<'STUB'
 #!/bin/sh
@@ -30,6 +32,9 @@ set -eu
 cmd="${0##*/}"
 case "$cmd" in
     id) echo 0 ;;
+    uname)
+        [ "$1" = -s ] || exit 1
+        if [ "$SCENARIO" = unsupported ]; then echo Darwin; else echo Linux; fi ;;
     lsblk)
         case "$*" in
             *TYPE,RO,SIZE,LOG-SEC*)
@@ -38,6 +43,7 @@ case "$cmd" in
                     readonly) echo "disk 1 65536 512" ;;
                     sectors) echo "disk 0 65536 4096" ;;
                     partition) echo "part 0 65536 512" ;;
+                    exact) echo "disk 0 $(stat -c %s "$SEVEN_INSTALL_IMAGE") 512" ;;
                     *) echo "disk 0 65536 512" ;;
                 esac ;;
             *MAJ:MIN,TYPE,MOUNTPOINTS*)
@@ -65,11 +71,45 @@ case "$cmd" in
         esac ;;
     sfdisk)
         [ "$SCENARIO" != invalidgpt ] || exit 1
-        if [ "$SCENARIO" = wronguuid ] && [ "$2" = "$TEMP/dev/$DISK" ]; then
-            echo changed
+        case "$2" in
+            /proc/self/fd/3) source=image ;;
+            "$TEMP/dev/$DISK") source=disk ;;
+            *) exit 1 ;;
+        esac
+        case "$1:$3" in
+            --part-uuid:2) value="$UUID" ;;
+            --part-type:2)
+                if [ "$FORMAT" = apfs ]; then value="$APFS_TYPE"; else value="$EXT4_TYPE"; fi ;;
+            --part-uuid:3) value="$DATA_UUID" ;;
+            --part-type:3) value="$DATA_TYPE" ;;
+            *) exit 1 ;;
+        esac
+        case "$source:$SCENARIO:$1:$3" in
+            image:badroot:--part-uuid:2|image:unknown:--part-type:2|\
+            image:baddata:--part-uuid:3|image:badtype:--part-type:3|\
+            disk:wronguuid:--part-uuid:2|disk:wrongdata:--part-uuid:3|disk:wrongtype:--part-type:3)
+                value=changed ;;
+            image:missingdata:*:3) exit 1 ;;
+            disk:changedlayout:--part-type:2) value="$EXT4_TYPE" ;;
+            disk:afterresize:--part-uuid:3)
+                if grep -q '^parted ' "$TEMP/calls"; then value=changed; fi ;;
+        esac
+        if [ "$source" = image ]; then
+            printf '%s\n' "$value" | tr 'a-f' 'A-F'
         else
-            echo "$UUID"
+            printf '%s\n' "$value" | tr 'A-F' 'a-f'
         fi ;;
+    blkid)
+        if [ "$1" = --help ]; then
+            [ "$SCENARIO" = noblkidprobe ] || echo '-p, --probe'
+            exit 0
+        fi
+        [ "$*" = "-p -s TYPE -o value $EXPECTED_PARTITION" ] || exit 1
+        case "$SCENARIO" in
+            unprobeable) exit 2 ;;
+            notext4) echo apfs ;;
+            *) echo ext4 ;;
+        esac ;;
     dd|sgdisk|parted|blockdev|e2fsck|resize2fs|sync|udevadm)
         if [ "$cmd" = dd ] && [ "$1" = --help ]; then
             [ "$SCENARIO" = busybox ] || echo "nocreat   do not create the output file"
@@ -82,7 +122,7 @@ case "$cmd" in
 esac
 STUB
 chmod +x "$TEMP/bin/stub"
-for command in id lsblk findmnt sfdisk dd sgdisk parted blockdev e2fsck resize2fs sync udevadm mount umount; do
+for command in id uname lsblk findmnt sfdisk dd sgdisk parted blockdev blkid e2fsck resize2fs sync udevadm mount umount; do
     ln -s stub "$TEMP/bin/$command"
 done
 
@@ -90,15 +130,20 @@ sh "$TEMP/install" > "$TEMP/log" 2>&1
 grep -q 'Usage:' "$TEMP/log"
 count=0
 run_case() {
-    export SCENARIO="$1" DISK="${2:-vda}"
+    export SCENARIO="$1" DISK="${2:-vda}" FORMAT="${3:-ext4}"
     local target="$TEMP/dev/$DISK" confirmation="INSTALL SEVEN TO $TEMP/dev/$DISK" status=0
-    local partition="${target}2"
-    [[ "$DISK" != *[0-9] ]] || partition="${target}p2"
-    mkdir -p "$TEMP/sys/$DISK/${partition##*/}"
-    echo 2 > "$TEMP/sys/$DISK/${partition##*/}/partition"
+    local prefix="$target" number=2 i
+    [[ "$DISK" != *[0-9] ]] || prefix="${target}p"
+    [[ "$FORMAT" != apfs ]] || number=3
+    export EXPECTED_PARTITION="$prefix$number"
+    for ((i=2; i<=number; i++)); do
+        mkdir -p "$TEMP/sys/$DISK/${prefix##*/}$i"
+        echo "$i" > "$TEMP/sys/$DISK/${prefix##*/}$i/partition"
+        rm -f "$prefix$i"
+        : > "$prefix$i"
+    done
     echo 1 > "$TEMP/sys/$DISK/diskseq"
     : > "$target"
-    : > "$partition"
     : > "$TEMP/calls"
     printf 'fixture image\n' > "$SEVEN_INSTALL_IMAGE"
     (cd "$TEMP" && sha256sum seven-os.img > seven-os.img.sha256)
@@ -108,17 +153,39 @@ run_case() {
         corrupt) echo x >> "$SEVEN_INSTALL_IMAGE" ;;
         declined) confirmation="NO" ;;
         alias) ln -sf "$target" "$TEMP/dev/alias"; target="$TEMP/dev/alias" ;;
+        wrongnumber) echo 2 > "$TEMP/sys/$DISK/${EXPECTED_PARTITION##*/}/partition" ;;
+        missingnode) rm "$EXPECTED_PARTITION" ;;
+        linkednode) ln -sf "${prefix}2" "$EXPECTED_PARTITION" ;;
     esac
     sh "$TEMP/install" "$target" <<<"$confirmation" > "$TEMP/log" 2>&1 && status=0 || status=$?
+    # Enforce the partition boundary on every failure path, too.
+    while read -r tool args; do
+        case "$tool" in
+            parted) [[ "$args" == "-s $TEMP/dev/$DISK resizepart $number 100%" ]] ;;
+            e2fsck) [[ "$args" == "-fy $EXPECTED_PARTITION" ]] ;;
+            resize2fs) [[ "$args" == "$EXPECTED_PARTITION" ]] ;;
+        esac
+    done < "$TEMP/calls"
     case "$SCENARIO" in
-        ok|alias)
+        ok|alias|exact)
             [[ $status == 0 ]] || { cat "$TEMP/log" >&2; exit 1; }
             grep -q "^dd .*of=$TEMP/dev/$DISK " "$TEMP/calls"
-            grep -qx "resize2fs $partition" "$TEMP/calls" ;;
-        wronguuid)
+            if [[ "$SCENARIO" == exact ]]; then
+                if grep -q '^parted ' "$TEMP/calls"; then exit 1; fi
+            else
+                grep -q '^parted ' "$TEMP/calls"
+            fi
+            grep -Fxq "e2fsck -fy $EXPECTED_PARTITION" "$TEMP/calls"
+            grep -Fxq "resize2fs $EXPECTED_PARTITION" "$TEMP/calls" ;;
+        wronguuid|wrongtype|wrongdata|changedlayout|afterresize|wrongnumber|missingnode|linkednode|notext4|unprobeable)
             [[ $status != 0 ]]
-            grep -q 'installed root partition UUID differs' "$TEMP/log"
-            if grep -q '^e2fsck ' "$TEMP/calls"; then exit 1; fi ;;
+            grep -q '^dd ' "$TEMP/calls"
+            if grep -Eq '^(e2fsck|resize2fs) ' "$TEMP/calls"; then exit 1; fi
+            case "$SCENARIO" in
+                wronguuid|wrongtype|wrongdata|changedlayout)
+                    if grep -q '^parted ' "$TEMP/calls"; then exit 1; fi ;;
+                *) grep -q '^parted ' "$TEMP/calls" ;;
+            esac ;;
         dd|sgdisk|parted|blockdev|e2fsck)
             [[ $status != 0 ]]
             grep -q "^$SCENARIO " "$TEMP/calls"
@@ -133,15 +200,43 @@ run_case() {
     count=$((count + 1))
 }
 
-for scenario in small readonly sectors partition noinfo empty mounted swap holder onsource \
-                nosource invalidgpt nochecksum wrongfile corrupt declined changed changedimage busybox dd sgdisk parted blockdev wronguuid e2fsck; do
+for scenario in unsupported small readonly sectors partition noinfo empty mounted swap holder onsource \
+                nosource invalidgpt badroot unknown nochecksum wrongfile corrupt declined changed changedimage \
+                busybox noblkidprobe dd sgdisk parted blockdev wronguuid notext4 unprobeable e2fsck; do
     run_case "$scenario"
 done
 run_case unsafe loop0
 run_case ok vda
 run_case ok nvme0n1
 run_case alias sda
-echo "Seven installer: $count cases passed, GPT and GRUB agree."
+run_case exact vda
+for scenario in missingdata baddata badtype wronguuid wrongtype wrongdata changedlayout afterresize \
+                wrongnumber missingnode linkednode notext4 unprobeable e2fsck exact ok; do
+    run_case "$scenario" nvme0n1 apfs
+done
+run_case ok vda apfs
+run_case ok mmcblk0 apfs
+run_case alias sda apfs
+echo "Seven installer: $count cases passed for APFS and ext4."
+
+for layout in efi apfs; do
+    config="$BOARD/genimage-$layout.cfg"
+    # A UUID in the wrong partition would still match a whole-file search.
+    table="$(awk '
+        $1 == "partition" { n++ }
+        $1 == "partition-uuid" { gsub(/"/, "", $3); id[n] = tolower($3) }
+        $1 == "partition-type-uuid" { type[n] = tolower($3) }
+        END { for (i = 2; i <= n; i++) print i, id[i], type[i] }
+    ' "$config")"
+    [[ "$(grep -ic "root=PARTUUID=$UUID " "$BOARD/grub-$layout.cfg")" == 3 ]]
+    if [[ "$layout" == apfs ]]; then
+        [[ "$table" == "2 $UUID ${APFS_TYPE,,}"$'\n'"3 $DATA_UUID ${DATA_TYPE,,}" ]]
+        [[ "$(grep -ic "seven.data=PARTUUID=$DATA_UUID " "$BOARD/grub-$layout.cfg")" == 3 ]]
+    else
+        [[ "$table" == "2 $UUID $EXT4_TYPE" ]]
+    fi
+done
+echo "Seven installer: GPT and GRUB agree."
 
 verify="$ROOT/package/seven-system-tools/files/seven-image-verify"
 mkdir -p "$TEMP/manifests"

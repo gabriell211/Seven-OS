@@ -108,6 +108,46 @@ Clique no relógio da barra para abrir o calendário. Os controles rápidos
 usam o NetworkManager para o rádio Wi-Fi e o WirePlumber para a saída de som.
 As opções ficam inativas quando o serviço ou dispositivo está indisponível.
 
+## Partição principal APFS
+
+O perfil padrão de disco UEFI usa três partições GPT. A primeira contém o
+GRUB, o kernel e o initramfs de partida. A segunda contém a árvore do sistema
+em APFS, incluindo o executável do systemd. O initramfs bloqueia a escrita no
+dispositivo e monta essa base em `/run/seven-root/system`. A terceira partição
+é ext4 e fica em `/run/seven-root/data`. O OverlayFS combina a base e as
+alterações em `/`. Arquivos pessoais, APKs, dados do Android e atualizações
+persistem na terceira partição. Uma partição ausente, duplicada ou em outro
+disco interrompe o boot.
+
+O [driver APFS](https://github.com/linux-apfs/linux-apfs-rw) é experimental.
+Uma gravação direta pode corromper o volume. Apenas o construtor de imagens
+habilita a escrita sobre um arquivo novo em uma VM sem rede. Ele usa
+`rootfs.ext2` (ext4 intermediário do Buildroot) como origem somente leitura,
+remonta o destino em leitura e compara o conteúdo, os links, os proprietários,
+as permissões e os atributos antes de executar o `apfsck`. Um atributo Linux
+incompatível interrompe a geração da imagem. O perfil não suporta APFS
+criptografado nem converte discos existentes. A ISO Live continua usando RAM.
+
+O instalador expande apenas a partição de dados. A imagem bruta tem 512 MiB
+nessa partição antes da expansão. Para usar Android, instale em um disco com
+pelo menos 4 GiB livres além do tamanho da imagem e reserve espaço adicional
+para os aplicativos. Dados de versões anteriores precisam de cópia de segurança
+antes de uma instalação nova. Para gerar o perfil anterior com a raiz ext4,
+exporte `SEVEN_ROOT_FS=ext4` antes de compilar e de testar, em outro diretório
+de build.
+
+O perfil APFS exige `busybox-static`, `e2fsprogs`, `fdisk`, `qemu-system-x86`
+e suporte a linkedição estática no host. O módulo e as ferramentas APFS usam
+revisões e hashes fixados em [build-apfs-tools.sh](scripts/build-apfs-tools.sh).
+Depois da etapa do kernel, os testes abaixo exercitam a seleção do disco, a
+cópia da raiz e dois boots com comparação byte a byte da partição APFS.
+
+```sh
+kernel="${SEVEN_BUILD_DIR:-$PWD-build}/kernel-install"
+bash seven/tests/test-apfs-initramfs.sh "$kernel/apfs.ko"
+bash seven/tests/test-apfs-root.sh "$kernel"
+```
+
 ## Compilação
 
 Use um checkout dedicado em Linux x86-64. A etapa do kernel recupera arquivos

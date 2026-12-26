@@ -146,6 +146,8 @@ case "$stage" in
 esac
 [[ "$JOBS" =~ ^[1-9][0-9]*$ ]] || die "JOBS must be a positive integer."
 [[ "$BUILD_ROOT" = /* && "$BUILD_ROOT" != / ]] || die "Use an absolute SEVEN_BUILD_DIR."
+export SEVEN_ROOT_FS="${SEVEN_ROOT_FS:-apfs}"
+case "$SEVEN_ROOT_FS" in apfs|ext4) ;; *) die "SEVEN_ROOT_FS must be apfs or ext4." ;; esac
 export JOBS SEVEN_BUILD_DIR="$BUILD_ROOT"
 mkdir -p "$BUILD_ROOT"
 
@@ -157,6 +159,9 @@ if [[ "$stage" == kernel || "$stage" == all ]]; then
     repair_kernel_source_tree
     restore_source_executable_bits
     bash "$SEVEN_DIR/scripts/build-kernel.sh"
+    if [[ "$SEVEN_ROOT_FS" == apfs ]]; then
+        bash "$SEVEN_DIR/scripts/build-apfs-tools.sh" "$ROOT_DIR" "$BUILD_ROOT/kernel" "$KERNEL_INSTALL"
+    fi
     if [[ "$stage" == kernel ]]; then exit 0; fi
 fi
 
@@ -220,6 +225,9 @@ target="$BUILDROOT_OUT/target"
 install -D -m 0644 "$KERNEL_INSTALL/seven-kernel" "$target/boot/seven-kernel"
 mkdir -p "$target/usr/lib/modules/$release"
 rsync -a --delete "$KERNEL_INSTALL/lib/modules/$release/" "$target/usr/lib/modules/$release/"
+if [[ "$SEVEN_ROOT_FS" == apfs ]]; then
+    install -D -m 0644 "$KERNEL_INSTALL/apfs.ko" "$target/usr/lib/modules/$release/extra/apfs.ko"
+fi
 depmod="$BUILDROOT_OUT/host/sbin/depmod"
 if [[ ! -x "$depmod" ]]; then depmod="$BUILDROOT_OUT/host/bin/depmod"; fi
 [[ -x "$depmod" ]] || die "Missing host depmod."
@@ -244,7 +252,7 @@ br
 for executable in wine wineserver seven-winexec seven-wininstall seven-desktop seven-session \
     seven-files seven-settings seven-monitor seven-store seven-terminal seven-install \
     seven-doctor seven-recovery seven-image-install seven-image-verify dbus-run-session dbus-daemon \
-    nmcli wpctl dd lsblk findmnt sfdisk blockdev sgdisk parted e2fsck resize2fs setpriv journalctl; do
+    nmcli wpctl dd lsblk blkid findmnt sfdisk blockdev sgdisk parted e2fsck resize2fs setpriv journalctl; do
     [[ -x "$target/usr/bin/$executable" || -x "$target/usr/sbin/$executable" ]] ||
         die "Required runtime command missing: $executable"
 done

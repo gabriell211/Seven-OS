@@ -23,9 +23,9 @@ runs:
         sudo apt-get update -qq
         sudo apt-get install -y --no-install-recommends \
           autoconf automake bc bison build-essential ca-certificates cmake cpio curl \
-          device-tree-compiler dosfstools fdisk file flex gawk git grub-common grub-efi-amd64-bin \
+          busybox-static device-tree-compiler dosfstools e2fsprogs fdisk file flex gawk git grub-common grub-efi-amd64-bin \
           gzip libelf-dev libssl-dev meson mtools ninja-build patch perl pkg-config \
-          python3 rsync tar unzip wget wixl xorriso xz-utils zstd
+          python3 qemu-system-x86 rsync tar unzip wget wixl xorriso xz-utils zstd
         df -h .
     - name: Download previous checkpoint
       if: inputs.previous != ''
@@ -62,6 +62,10 @@ runs:
         if [[ "$PHASE" == image ]]; then restore kernel; fi
         bash seven/build.sh "$PHASE" 2>&1 | tee "$RUNNER_TEMP/build.log" | \
           awk '/^>>>|^\[Seven|error:|[Ff]ailed|\*\*\*/ || NR % 500 == 0 { print; fflush() }'
+        if [[ "$PHASE" == kernel && "${SEVEN_ROOT_FS:-apfs}" == apfs ]]; then
+          bash seven/tests/test-apfs-initramfs.sh "$SEVEN_BUILD_DIR/kernel-install/apfs.ko"
+          bash seven/tests/test-apfs-root.sh "$SEVEN_BUILD_DIR/kernel-install"
+        fi
         cd "$SEVEN_BUILD_DIR"
         case "$PHASE" in
           configure) exit 0 ;;
