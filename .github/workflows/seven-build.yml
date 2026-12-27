@@ -246,6 +246,8 @@ jobs:
 
   boot:
     needs: image
+    env:
+      SEVEN_BUILD_DIR: ${{ github.workspace }}/seven-boot
     runs-on: ubuntu-24.04
     timeout-minutes: 75
     steps:
@@ -263,9 +265,9 @@ jobs:
           name: seven-stage-image
       - name: Boot the NVMe disk and Live ISO through OVMF
         run: |
-          mkdir -p ../Seven-OS-build/images
-          tar --zstd -xf image.tar.zst -C ../Seven-OS-build/images
-          (cd ../Seven-OS-build/images && sha256sum -c SHA256SUMS)
+          mkdir -p "$SEVEN_BUILD_DIR/images"
+          tar --zstd -xf image.tar.zst -C "$SEVEN_BUILD_DIR/images"
+          (cd "$SEVEN_BUILD_DIR/images" && sha256sum -c SHA256SUMS)
           bash seven/tests/test-boot.sh
       - name: Save QEMU logs and checksums
         if: always()
@@ -274,6 +276,6 @@ jobs:
           name: seven-boot-results
           overwrite: true
           path: |
-            ../Seven-OS-build/logs/*.log
-            ../Seven-OS-build/images/SHA256SUMS
+            seven-boot/logs/*.log
+            seven-boot/images/SHA256SUMS
           retention-days: 7

@@ -210,8 +210,17 @@ case "$stage" in
 esac
 
 prepare_llvm_mingw
+# An old local checkpoint may predate Wine's NLS data. A defconfig change
+# alone does not invalidate Buildroot's package configuration stamp.
+for stamp in "$BUILDROOT_OUT"/build/wine-[0-9]*/.stamp_configured; do
+    if [[ -f "$stamp" && ! -s "$BUILDROOT_OUT/target/usr/share/wine/nls/l_intl.nls" ]]; then
+        br wine-reconfigure
+        break
+    fi
+done
 if [[ "$stage" == wine ]]; then
     br wine seven-win
+    bash "$SEVEN_DIR/scripts/check-runtime-data.sh" "$BUILDROOT_OUT/target" wine
     exit
 fi
 
@@ -249,6 +258,7 @@ for pkg in seven-win seven-system-tools seven-core-apps seven-desktop seven-brow
     if compgen -G "$BUILDROOT_OUT/build/$pkg-[0-9]*" >/dev/null; then br "$pkg-dirclean"; fi
 done
 br
+bash "$SEVEN_DIR/scripts/check-runtime-data.sh" "$target"
 for executable in wine wineserver seven-winexec seven-wininstall seven-desktop seven-session \
     seven-files seven-settings seven-monitor seven-store seven-terminal seven-install \
     seven-doctor seven-recovery seven-image-install seven-image-verify dbus-run-session dbus-daemon \
