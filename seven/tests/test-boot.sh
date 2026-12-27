@@ -33,6 +33,7 @@ trap 'rm -rf "$tmp"' EXIT
 # Use the tested baseline for emulation and the native CPU for KVM.
 accel=(-accel "tcg,thread=multi" -cpu Nehalem)
 if [[ -w /dev/kvm && -r /dev/kvm ]]; then accel=(-enable-kvm -cpu host); fi
+result=0
 for mode in disk live; do
     log="$logs/boot-$mode.log"
     : > "$log"
@@ -54,6 +55,8 @@ for mode in disk live; do
     cat "$log"
     if ! check_log "$log" "$mode" "$status"; then
         echo "UEFI $mode boot did not complete successfully (QEMU status $status)." >&2
-        exit 1
+        # Preserve both diagnostics even if one medium fails its checks.
+        result=1
     fi
 done
+exit "$result"
