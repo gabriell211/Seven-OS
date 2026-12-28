@@ -13,7 +13,8 @@ failure() {
     systemctl poweroff --no-block || true
 }
 trap failure EXIT
-echo "SEVEN_INIT_STARTED $mode"
+# GRUB may leave a partial line on the serial console.
+printf '\nSEVEN_INIT_STARTED %s\n' "$mode"
 [ -d /sys/firmware/efi ]
 [ "$(uname -s)" = Seven ]
 [ "$(cat /proc/1/comm)" = systemd ]
