@@ -1,4 +1,4 @@
-name: Seven Aura · Buildroot
+name: Seven Aura · ISO x86-64
 on:
   push:
     branches: [feat/seven-aura]
@@ -9,7 +9,7 @@ permissions:
   actions: read
 
 jobs:
-  wine:
+  image:
     runs-on: ubuntu-24.04
     timeout-minutes: 350
     steps:
@@ -19,19 +19,98 @@ jobs:
           sparse-checkout: |
             .github
             seven
-      - name: Verify the WebKit checkpoint built by the Seven Setup branch
+      - name: Verify trusted kernel and Wine inputs
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/17996643764" | jq -e '
-            .name == "seven-stage-webkit" and (.expired | not)
-            and .workflow_run.head_repository_id == 1401502604
-            and .workflow_run.id == 52071915686
-            and .workflow_run.head_sha == "2a71aa438ace3d90ec7f728a5970464af2b51436"
-            and .digest == "sha256:ae646c2b378555ab509c010768dfec50ebe1e06c0e09c1de1f3e6635bece57a3"'
+          verify() {
+            gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/$1" | jq -e \
+              --arg name "$2" --arg sha "$3" --arg digest "$4" --argjson run "$5" '
+              .name == $name and (.expired | not) and .workflow_run.head_repository_id == 1401502604
+              and .workflow_run.id == $run and .workflow_run.head_sha == $sha and .digest == $digest'
+          }
+          verify 18029975653 seven-stage-kernel 3f9d47aa61753e0d13ac37a05efd3c1da2694c43 sha256:2163f890476867f3cbb64f504cc1160edf883e9aa6d5c9a99ef28933067a0192 52241697106
+          verify 18073409434 seven-stage-wine 48b9cd8528d2269f1414a99b01923bcab3e0114b sha256:d9bbb18df279c48a048bc49ee68e42c9147149a24049e05a4edc325f5c0d0ae3 52348937922
+      - name: Test inputs
+        run: bash seven/tests/check-source.sh
       - uses: ./.github/actions/seven-stage
         with:
-          stage: wine
-          previous: webkit
-          previous-run: '52071915686'
+          stage: image
+          previous: wine
+          previous-run: '52348937922'
+          kernel-run: '52241697106'
+
+  verify:
+    needs: image
+    runs-on: ubuntu-24.04
+    timeout-minutes: 170
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+          sparse-checkout: |
+            .github
+            seven/tests
+      - uses: ./.github/actions/seven-boot
+      - name: Install on disposable NVMe, grow ext4 and boot the installed copy
+        env:
+          SEVEN_BUILD_DIR: ${{ github.workspace }}/seven-boot
+        run: |
+          sudo apt-get install -y --no-install-recommends cpio
+          bash seven/tests/test-live-install.sh
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: seven-install-results
+          path: seven-boot/logs/*.log
+          retention-days: 14
+      - name: Compress and verify the exact ISO that passed boot
+        run: |
+          set -euo pipefail
+          cd seven-boot/images
+          sha256sum -c SHA256SUMS
+          mkdir -p ../../release
+          mv seven-os-live.iso ../../release/seven-os-aura-x86_64.iso
+          cd ../../release
+          iso=seven-os-aura-x86_64.iso
+          sha256sum "$iso" > "$iso.sha256"
+          xz -T3 -4 --keep "$iso"
+          xz -dc "$iso.xz" | cmp "$iso" -
+          rm -- "$iso"
+          if [[ $(stat -c%s "$iso.xz") -ge 2147483648 ]]; then
+            split -b 1900M -d -a 2 "$iso.xz" "$iso.xz.part-"
+            cat "$iso.xz.part-"* | cmp "$iso.xz" -
+            rm -- "$iso.xz"
+          fi
+          sha256sum "$iso.xz"* > SHA256SUMS
+      - uses: actions/upload-artifact@v7
+        with:
+          name: Seven-OS-Aura
+          path: release/
+          compression-level: 0
+          if-no-files-found: error
+          retention-days: 14
+
+  draft:
+    needs: verify
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+      actions: read
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          name: Seven-OS-Aura
+          path: candidate
+          digest-mismatch: error
+      - name: Stage verified media for final Cloud checks
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          cd candidate
+          sha256sum -c SHA256SUMS
+          gh release create "aura-preview-$GITHUB_RUN_ID" --repo "$GITHUB_REPOSITORY" \
+            --target "$GITHUB_SHA" --draft --prerelease --title "Seven OS Aura · x86-64 UEFI" \
+            --notes "Candidata a testes do Seven OS Aura." ./seven-os-aura-x86_64.iso.* ./SHA256SUMS
