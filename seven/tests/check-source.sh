@@ -18,5 +18,7 @@ for path in Path("seven").rglob("*"):
 PY
 bash seven/tests/test-seven-install.sh
 bash seven/tests/test-seven-win.sh
+python3 seven/tests/test-seven-steam.py
+python3 seven/tests/test-seven-guard.py
 bash seven/tests/test-boot-checks.sh
 bash seven/tests/test-runtime-data.sh

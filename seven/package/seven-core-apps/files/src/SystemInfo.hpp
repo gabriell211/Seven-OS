@@ -7,6 +7,9 @@
 class SystemInfo final : public SystemBridge
 {
     Q_OBJECT
+    Q_PROPERTY(QVariantMap guard READ guard NOTIFY guardChanged)
+    Q_PROPERTY(bool guardBusy READ guardBusy NOTIFY guardChanged)
+    Q_PROPERTY(QString guardError READ guardError NOTIFY guardChanged)
     Q_PROPERTY(QString uptime READ uptime NOTIFY changed)
     Q_PROPERTY(QString memoryUsage READ memoryUsage NOTIFY metricsChanged)
     Q_PROPERTY(QString diskUsage READ diskUsage NOTIFY metricsChanged)
@@ -28,15 +31,24 @@ public:
     QString platform() const;
     QString account() const;
 
+    QVariantMap guard() const { return m_guard; }
+    bool guardBusy() const { return m_guardBusy; }
+    QString guardError() const { return m_guardError; }
+    Q_INVOKABLE bool launchOffline(const QString &program);
+    Q_INVOKABLE void guardRequest(const QString &operation, const QString &value);
     Q_INVOKABLE void refresh();
     Q_INVOKABLE void refreshInterfaces();
     Q_INVOKABLE bool installWindows(const QUrl &url);
 
 signals:
+    void guardChanged();
     void changed();
     void networkInterfacesChanged();
 
 private:
+    bool m_guardBusy{false};
+    QVariantMap m_guard;
+    QString m_guardError;
     QString m_uptime;
     QVariantList m_interfaces;
 };

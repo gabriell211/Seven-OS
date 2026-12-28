@@ -1,0 +1,332 @@
+#!/usr/bin/python3 -I
+"""Seven Guard. Manage only our own filter chains, never flush other tables."""
+import fcntl
+import ipaddress
+import json
+import os
+from pathlib import Path
+import re
+import shutil
+import subprocess
+import sys
+import tempfile
+
+STATE = Path("/var/lib/seven-guard")
+POLICY = STATE / "policy.json"
+SNAPSHOT = STATE / "installed.json"
+MODES = ("standard", "web", "offline")
+HOOKS = {"INPUT": "SG_IN", "OUTPUT": "SG_OUT", "FORWARD": "SG_FWD"}
+BUS = "org.seven.Guard"
+OBJECT = "/org/seven/Guard"
+DEFAULT = {"mode": "standard", "blocked": [], "rules": [], "locked": False}
+PATH = "/usr/sbin:/usr/bin:/sbin:/bin"
+
+
+def network(value):
+    if not isinstance(value, str) or len(value) > 64 or "%" in value:
+        raise ValueError("Endereço inválido.")
+    try:
+        net = ipaddress.ip_network(value.strip(), strict=True)
+    except ValueError:
+        raise ValueError("Digite um IP ou uma rede CIDR válida, sem bits de host.") from None
+    if net.prefixlen == 0 or net.is_loopback:
+        raise ValueError("Use o modo Offline para isolar a rede. O endereço local é reservado.")
+    return str(net)
+
+
+def parse_rule(value):
+    if not isinstance(value, str) or len(value) > 128 or not value.isascii():
+        raise ValueError("Regra inválida.")
+    fields = value.split()
+    if len(fields) not in (5, 6):
+        raise ValueError("Informe ação, direção, protocolo, porta e endereço.")
+    action, direction, protocol, port, peer, *device = fields
+    if (action not in ("allow", "deny") or direction not in ("in", "out")
+            or protocol not in ("tcp", "udp")):
+        raise ValueError("Ação, direção ou protocolo inválido.")
+    if not re.fullmatch(r"[1-9][0-9]{0,4}", port) or int(port) > 65535:
+        raise ValueError("A porta deve estar entre 1 e 65535.")
+    if action == "allow" and (direction != "in" or peer == "*"):
+        raise ValueError("Para liberar uma entrada, indique uma origem específica.")
+    if device and (not re.fullmatch(r"[A-Za-z0-9_][A-Za-z0-9_.-]{0,14}", device[0])
+                   or device[0] == "lo"):
+        raise ValueError("Interface inválida. Use o nome exato da placa de rede.")
+    return " ".join([action, direction, protocol, port,
+                     network(peer) if peer != "*" else peer, *device])
+
+
+def validate(policy):
+    if policy["mode"] not in MODES:
+        raise ValueError("Modo desconhecido.")
+    entries = policy["blocked"]
+    if not isinstance(entries, list) or len(entries) > 64:
+        raise ValueError("O limite é de 64 redes.")
+    custom = policy.get("rules", [])
+    if not isinstance(custom, list) or len(custom) > 64:
+        raise ValueError("O limite é de 64 regras de porta.")
+    locked = policy.get("locked", False)
+    if not isinstance(locked, bool):
+        raise ValueError("Estado do bloqueio administrativo inválido.")
+    return {"mode": policy["mode"], "blocked": list(dict.fromkeys(network(n) for n in entries)),
+            "rules": list(dict.fromkeys(parse_rule(r) for r in custom)), "locked": locked}
+
+
+def change(policy, operation, value):
+    result = validate(policy)
+    if operation in ("lock", "unlock"):
+        result["locked"] = operation == "lock"
+    elif operation in ("rule", "remove"):
+        rule = parse_rule(value)
+        if operation == "rule" and rule not in result["rules"]:
+            result["rules"].append(rule)
+        if operation == "remove" and rule in result["rules"]:
+            result["rules"].remove(rule)
+    elif operation == "mode":
+        result["mode"] = value
+    elif operation == "block":
+        entry = network(value)
+        if entry not in result["blocked"]:
+            result["blocked"].append(entry)
+    elif operation == "unblock":
+        entry = network(value)
+        if entry in result["blocked"]:
+            result["blocked"].remove(entry)
+    else:
+        raise ValueError("Operação inválida.")
+    return validate(result)
+
+
+def rules(policy, version, positions=None):
+    mode = policy["mode"]
+    incoming = ["-i lo -j RETURN"]
+    outgoing = ["-o lo -j RETURN"]
+    forward = []
+    result = {"SG_IN": incoming, "SG_OUT": outgoing, "SG_FWD": forward}
+    if mode == "offline":
+        for chain in result.values():
+            chain.append("-j DROP")
+        return result
+    for address in policy["blocked"]:
+        if ipaddress.ip_network(address).version == version:
+            incoming.append(f"-s {address} -j DROP")
+            outgoing.append(f"-d {address} -j DROP")
+            forward.extend([f"-s {address} -j DROP", f"-d {address} -j DROP"])
+    incoming.append("-m conntrack --ctstate INVALID -j DROP")
+    # Denials precede exceptions and established connections. "allow" only
+    # returns to the host policy, so it never overrides a third-party firewall.
+    for entry in sorted(policy.get("rules", []), key=lambda r: r.startswith("allow ")):
+        action, direction, proto, port, peer, *device = entry.split()
+        if action == "allow" and mode != "standard":
+            continue
+        if peer != "*" and ipaddress.ip_network(peer).version != version:
+            continue
+        target, address, interface = ("SG_IN", "-s", "-i") if direction == "in" else ("SG_OUT", "-d", "-o")
+        options = f"{interface} {device[0]} " if device else ""
+        if peer != "*":
+            options += f"{address} {peer} "
+        jump = "RETURN" if action == "allow" else "DROP"
+        if positions is not None:
+            positions[entry] = (target, len(result[target]))
+        result[target].append(f"{options}-p {proto} --dport {port} -j {jump}")
+    incoming.append("-m conntrack --ctstate ESTABLISHED,RELATED -j RETURN")
+    # DHCP renewal, path MTU discovery, SLAAC and neighbour discovery.
+    client, server = (68, 67) if version == 4 else (546, 547)
+    incoming.append(f"-p udp --sport {server} --dport {client} -j RETURN")
+    if version == 6:
+        for kind in (1, 2, 3, 4, 130, 134, 135, 136):
+            incoming.append(f"-p ipv6-icmp --icmpv6-type {kind} -j RETURN")
+    else:
+        for kind in (3, 11, 12):
+            incoming.append(f"-p icmp --icmp-type {kind} -j RETURN")
+        # Host-side dnsmasq serves only the Android bridge.
+        incoming.extend(["-i waydroid0 -p udp --sport 68 --dport 67 -j RETURN",
+                         "-i waydroid0 -p udp --dport 53 -j RETURN",
+                         "-i waydroid0 -p tcp --dport 53 -j RETURN"])
+    incoming.append("-j DROP")
+    if mode == "web":
+        outgoing.append(f"-p udp --sport {client} --dport {server} -j RETURN")
+        if version == 6:
+            for kind in (1, 2, 3, 4, 131, 132, 133, 135, 136, 143):
+                outgoing.append(f"-p ipv6-icmp --icmpv6-type {kind} -j RETURN")
+        else:
+            outgoing.extend(["-o waydroid0 -p udp --sport 67 --dport 68 -j RETURN",
+                             "-o waydroid0 -m conntrack --ctstate ESTABLISHED -j RETURN"])
+        for proto, ports in (("tcp", (53, 80, 443)), ("udp", (53, 123, 443))):
+            for port in ports:
+                outgoing.append(f"-p {proto} --dport {port} -j RETURN")
+        outgoing.append("-j DROP")
+        forward.append("-j DROP")
+    else:
+        outgoing.append("-j RETURN")
+        # A desktop should never become a general-purpose router when the
+        # Android container enables forwarding for its dedicated subnet.
+        forward.extend(["-m conntrack --ctstate INVALID -j DROP",
+                        "-m conntrack --ctstate ESTABLISHED,RELATED -j RETURN"])
+        if version == 4:
+            forward.append("-i waydroid0 -s 192.168.240.0/24 -j RETURN")
+        forward.append("-j DROP")
+    return result
+
+
+def iptables(version, action, *args, data=None):
+    tool = "iptables" if version == 4 else "ip6tables"
+    binary = (shutil.which(tool + "-legacy-" + action, path=PATH)
+              or shutil.which(tool + "-" + action, path=PATH))
+    if not binary:
+        raise OSError("Faltam as ferramentas de firewall.")
+    return subprocess.run([binary, *args], input=data, text=True, capture_output=True,
+                          env={"PATH": PATH, "LC_ALL": "C"}, timeout=12, check=True).stdout
+
+
+def read_table(version):
+    raw = iptables(version, "save", "-c", "-t", "filter")
+    entries = []
+    for line in raw.splitlines():
+        match = re.fullmatch(r"(?:\[(\d+):\d+\] )?(-A .+)", line)
+        if match:
+            entries.append((match[2], int(match[1] or 0)))
+    return entries
+
+
+def batch(policy, version, entries):
+    # iptables-restore --noflush recreates only explicitly declared user chains.
+    commands = ["*filter"] + [f":{target} - [0:0]" for target in HOOKS.values()]
+    for hook, target in HOOKS.items():
+        for line, _ in entries:
+            if line == f"-A {hook} -j {target}":
+                commands.append(f"-D {hook} -j {target}")
+        commands.append(f"-I {hook} 1 -j {target}")
+    for target, chain in rules(policy, version).items():
+        commands.extend(f"-A {target} {rule}" for rule in chain)
+    return "\n".join(commands + ["COMMIT", ""])
+
+
+def apply(policy):
+    # Validate both families before the first atomic table replacement.
+    batches = {v: batch(policy, v, read_table(v)) for v in (4, 6)}
+    for verify in (True, False):
+        for version, data in batches.items():
+            args = ["--noflush", "--wait", "5"]
+            if verify:
+                args.append("--test")
+            iptables(version, "restore", *args, data=data)
+
+
+def installed(table):
+    return [line for line, _ in table if line.split()[1] in HOOKS.values()]
+
+
+def inspect(policy, record=False):
+    status = dict(policy, active=True, dropped=0, hits={entry: 0 for entry in policy["rules"]},
+                  drops={"INPUT": 0, "OUTPUT": 0, "FORWARD": 0})
+    snapshot = {}
+    for version in (4, 6):
+        table = read_table(version)
+        snapshot[str(version)] = installed(table)
+        positions = {}
+        expected = rules(policy, version, positions)
+        for hook, target in HOOKS.items():
+            hooks = [line for line, _ in table if line.startswith(f"-A {hook} ")]
+            jump = f"-A {hook} -j {target}"
+            own = [(line, count) for line, count in table if line.startswith(f"-A {target} ")]
+            if not hooks or hooks[0] != jump or hooks.count(jump) != 1 or len(own) != len(expected[target]):
+                status["active"] = False
+            status["drops"][hook] += sum(count for line, count in own if line.endswith(" -j DROP"))
+            for entry, (chain, index) in positions.items():
+                if target == chain and index < len(own):
+                    status["hits"][entry] += own[index][1]
+    status["dropped"] = sum(status["drops"].values())
+    if record and status["active"]:
+        save(SNAPSHOT, snapshot)
+    elif not SNAPSHOT.exists() or json.loads(SNAPSHOT.read_text()) != snapshot:
+        status["active"] = False
+    return status
+
+
+def save(filename, policy):
+    with tempfile.NamedTemporaryFile(mode="w", dir=STATE, delete=False) as out:
+        json.dump(policy, out)
+        out.flush()
+        os.fsync(out.fileno())
+    os.replace(out.name, filename)
+
+
+def execute(operation, value="", actor=0):
+    if os.geteuid() != 0:
+        raise PermissionError("Requer o serviço do sistema.")
+    STATE.mkdir(mode=0o700, parents=True, exist_ok=True)
+    with (STATE / "lock").open("a") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        old = validate(json.loads(POLICY.read_text())) if POLICY.exists() else DEFAULT
+        if operation == "status":
+            return inspect(old)
+        if actor != 0 and (old["locked"] or operation in ("lock", "unlock", "apply")):
+            raise ValueError("Apenas o administrador pode alterar esta política.")
+        policy = old if operation == "apply" else change(old, operation, value)
+        if operation != "apply" and policy == old:
+            current = inspect(old)
+            if current["active"]:
+                return current
+        try:
+            apply(policy)
+            status = inspect(policy, record=True)
+            if not status["active"]:
+                raise OSError("Falha ao verificar o firewall.")
+            if operation != "apply":
+                save(POLICY, policy)
+                # Audit administrative changes, never individual destinations visited.
+                try:
+                    print("Seven Guard", json.dumps({"uid": actor, "operation": operation,
+                                                    "value": value}), file=sys.stderr, flush=True)
+                except OSError:
+                    pass  # A closed journal must not roll back a committed policy.
+            return status
+        except (OSError, subprocess.SubprocessError):
+            if operation != "apply":
+                apply(old)
+                inspect(old, record=True)
+            raise
+
+
+def serve():
+    import dbus.service
+    from dbus.mainloop.glib import DBusGMainLoop
+    from gi.repository import GLib
+
+    DBusGMainLoop(set_as_default=True)
+    bus = dbus.SystemBus()
+
+    class Guard(dbus.service.Object):
+        @dbus.service.method(BUS, in_signature="ss", out_signature="s", sender_keyword="sender")
+        def Request(self, operation, value, sender=None):
+            actor = bus.get_unix_user(sender) if sender else None
+            if actor not in (0, 1000):
+                raise dbus.exceptions.DBusException("Acesso negado.", name="org.freedesktop.DBus.Error.AccessDenied")
+            if operation not in ("status", "mode", "block", "unblock", "rule", "remove") or len(value) > 128:
+                return json.dumps({"error": "Operação inválida."})
+            try:
+                return json.dumps(execute(str(operation), str(value), int(actor)))
+            except ValueError as error:
+                return json.dumps({"error": str(error)})
+            except (OSError, subprocess.SubprocessError, KeyError, TypeError):
+                return json.dumps({"error": "Não foi possível confirmar as regras. Verifique o serviço Seven Guard."})
+
+    obj = Guard(bus, OBJECT)
+    name = dbus.service.BusName(BUS, bus, do_not_queue=True)
+    GLib.MainLoop().run()
+
+
+if __name__ == "__main__":
+    if sys.argv[1:] == ["serve"]:
+        serve()
+    elif (len(sys.argv) == 2 and sys.argv[1] in ("apply", "status", "lock", "unlock")) or (
+            len(sys.argv) == 3 and sys.argv[1] in ("mode", "block", "unblock", "rule", "remove")):
+        try:
+            print(json.dumps(execute(*sys.argv[1:])))
+        except subprocess.CalledProcessError as error:
+            sys.exit(error.stderr or "Erro ao aplicar o firewall.")
+        except (OSError, ValueError, KeyError, TypeError, subprocess.TimeoutExpired) as error:
+            sys.exit(str(error))
+    else:
+        sys.exit("seven-guard apply | status | mode standard|web|offline | block IP/CIDR | unblock IP/CIDR"
+                 " | rule/remove 'deny|allow in|out tcp|udp PORT IP/CIDR|* [DEVICE]' | lock | unlock")

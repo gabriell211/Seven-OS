@@ -1,0 +1,24 @@
+[Unit]
+Description=Seven Guard IPv4 and IPv6 firewall
+DefaultDependencies=no
+After=local-fs.target systemd-modules-load.service
+Before=network-pre.target NetworkManager.service shutdown.target
+Wants=network-pre.target
+Conflicts=shutdown.target
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/bin/python3 -I -B /usr/bin/seven-guard apply
+StateDirectory=seven-guard
+StateDirectoryMode=0700
+UMask=0077
+NoNewPrivileges=yes
+CapabilityBoundingSet=CAP_NET_ADMIN CAP_NET_RAW
+ProtectSystem=strict
+ReadWritePaths=/run
+ProtectHome=yes
+PrivateTmp=yes
+
+[Install]
+WantedBy=multi-user.target

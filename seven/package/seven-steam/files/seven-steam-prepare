@@ -1,0 +1,148 @@
+#!/usr/bin/python3 -I
+"""Root-only, fixed-input provisioning. Never run Steam or read the user's home."""
+
+import hashlib
+import os
+from pathlib import Path
+import shutil
+import subprocess
+import sys
+import tarfile
+import tempfile
+import urllib.request
+
+
+STATE = Path("/var/lib/seven-steam")
+ROOT = STATE / "trixie-v1"
+PROGRESS = Path("/run/seven-steam/progress")
+REVISION = "487d9833dca11a746bb161bf9c7d7277a17c41b3"
+URL = (f"https://raw.githubusercontent.com/debuerreotype/docker-debian-artifacts/"
+       f"{REVISION}/trixie/slim/oci/blobs/rootfs.tar.gz")
+SIZE = 29929815
+SHA256 = "95e67d9a68c49a4851abf3fb57c4ce47e2062edebb16dd0a4bd711b40f37a13b"
+CERTS = "/etc/ssl/certs/ca-certificates.crt"
+BOTH = ("libgl1-mesa-dri", "libegl1", "libegl-mesa0", "libvulkan1",
+        "mesa-vulkan-drivers", "libpulse0",
+        "libasound2-plugins", "libxrandr2", "libxss1", "libxkbcommon-x11-0",
+        "libxdamage1", "libxcb-dri2-0")
+PACKAGES = [
+    "steam-installer", "steam-libs:i386", "bubblewrap", "ca-certificates",
+    "curl", "dbus-daemon", "dbus-x11", "openbox", "xwayland", "xauth",
+    "x11-utils", "fonts-dejavu-core", "fonts-liberation", "xz-utils", "zenity",
+    "xdg-utils",
+    *(f"{name}:{arch}" for name in BOTH for arch in ("amd64", "i386")),
+]
+
+
+def progress(message):
+    temp = PROGRESS.with_suffix(".tmp")
+    temp.write_text(message + "\n", encoding="utf-8")
+    temp.replace(PROGRESS)
+
+
+def download(path):
+    digest = hashlib.sha256()
+    with urllib.request.urlopen(URL, timeout=90) as response, path.open("xb") as out:
+        if response.geturl() != URL:
+            raise ValueError("Unexpected Debian image redirect")
+        while block := response.read(1024 * 1024):
+            if out.tell() + len(block) > SIZE:
+                raise ValueError("Debian image too large")
+            digest.update(block)
+            out.write(block)
+        if out.tell() != SIZE or digest.hexdigest() != SHA256:
+            raise ValueError("Debian image checksum mismatch")
+
+
+def unpack(path, root):
+    # Only the exact, pinned OCI layer passes download(). An OS tree includes
+    # absolute symlinks. tar_filter also checks the resolved extraction path.
+    with tarfile.open(path, "r:gz") as archive:
+        archive.extractall(root, numeric_owner=True, filter="tar")
+    sources = root / "etc/apt/sources.list.d/debian.sources"
+    sources.write_text(
+        "Types: deb\nURIs: https://deb.debian.org/debian\n"
+        "Suites: trixie trixie-updates\nComponents: main contrib\n"
+        "Signed-By: /usr/share/keyrings/debian-archive-keyring.pgp\n\n"
+        "Types: deb\nURIs: https://deb.debian.org/debian-security\n"
+        "Suites: trixie-security\nComponents: main contrib\n"
+        "Signed-By: /usr/share/keyrings/debian-archive-keyring.pgp\n",
+        encoding="ascii",
+    )
+
+
+def install(root):
+    # Package scripts see their own filesystem, /proc and minimal /dev only.
+    # Keep the capabilities needed by dpkg but no host mounts or user data.
+    caps = ("CHOWN", "DAC_OVERRIDE", "FOWNER", "FSETID", "SETGID",
+            "SETUID", "SETFCAP", "SETPCAP", "SYS_CHROOT")
+    sandbox = [
+        "/usr/bin/bwrap", "--die-with-parent", "--unshare-pid", "--unshare-ipc",
+        "--unshare-uts", "--bind", str(root), "/", "--proc", "/proc", "--dev", "/dev",
+        # tar_filter strips the sticky and world-write bits from directories.
+        # The _apt account needs private temporary space for signature checks.
+        "--perms", "1777", "--tmpfs", "/tmp", "--perms", "1777", "--tmpfs", "/var/tmp",
+        "--tmpfs", "/run", "--ro-bind", CERTS, "/run/ca.crt",
+        "--ro-bind", "/etc/resolv.conf", "/etc/resolv.conf", "--chdir", "/",
+        "--cap-drop", "ALL", *(flag for cap in caps for flag in ("--cap-add", "CAP_" + cap)),
+    ]
+
+    # Only an administrator can supply a proxy through the systemd unit.
+    # Keep proxy addresses out of command lines and discard the rest of the
+    # service environment, including any unrelated credentials.
+    env = {"PATH": "/usr/sbin:/usr/bin:/sbin:/bin", "HOME": "/root",
+           "DEBIAN_FRONTEND": "noninteractive"}
+    for key in ("https_proxy", "no_proxy"):
+        value = os.environ.get(key) or os.environ.get(key.upper())
+        if value:
+            env[key] = value
+
+    def run(*args):
+        subprocess.run([*sandbox, "--", *args], env=env, check=True, stdin=subprocess.DEVNULL)
+
+    run("dpkg", "--add-architecture", "i386")
+    apt = ["apt-get", "-o", "Acquire::https::CAInfo=/run/ca.crt",
+           "-o", "Acquire::Retries=3", "-o", "Acquire::Languages=none"]
+    progress("Verificando os repositórios assinados do Debian…")
+    run(*apt, "update", "--error-on=any")
+    progress("Instalando bibliotecas de 32 e 64 bits, vídeo e áudio…")
+    run(*apt, "-y", "--no-install-recommends", "install", *PACKAGES)
+    run(*apt, "check")
+    run(*apt, "clean")
+    progress("Verificando o suporte a aplicativos de 32 bits…")
+    run("/lib/ld-linux.so.2", "--version")
+    run("groupadd", "-g", "1000", "seven")
+    run("useradd", "-u", "1000", "-g", "1000", "-M", "-d", "/home/seven", "seven")
+    (root / "home/seven").mkdir(exist_ok=True)
+    shutil.copyfile("/usr/libexec/seven-steam-session", root / "usr/local/bin/seven-steam-session")
+    (root / "usr/local/bin/seven-steam-session").chmod(0o755)
+    for command in ("games/steam", "bin/Xwayland", "bin/openbox", "bin/dbus-run-session"):
+        if not os.access(root / "usr" / command, os.X_OK):
+            raise FileNotFoundError(command)
+
+
+def main():
+    if os.geteuid() != 0 or len(sys.argv) != 1:
+        return 2
+    flags = Path("/proc/cmdline").read_text().split()
+    if {"seven.live=1", "seven.recovery=1"}.intersection(flags):
+        return 2
+    if ROOT.exists():
+        return 0
+    if shutil.disk_usage(STATE).free < 8 * 1024**3:
+        progress("Libere pelo menos 8 GiB de espaço para preparar a Steam.")
+        return 2
+    with tempfile.TemporaryDirectory(dir=STATE) as tmp:
+        archive, root = Path(tmp) / "base.tar.gz", Path(tmp) / "root"
+        progress("Baixando e verificando a base do Debian…")
+        download(archive)
+        unpack(archive, root)
+        install(root)
+        # Never modify an existing installation or expose a partial one.
+        root.rename(ROOT)
+    progress("Ambiente pronto para o instalador da Steam.")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

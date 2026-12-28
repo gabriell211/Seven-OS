@@ -64,6 +64,9 @@ int main(int argc, char **argv)
             CHECK(start->boundingRect().contains(install->mapRectToItem(start, install->boundingRect())));
             CHECK(install->mapRectToScene(install->boundingRect()).right() < theme->mapToScene({}).x());
         }
+        search->setProperty("text", "firewall");
+        CHECK(QTest::qWaitFor([&] { return apps->property("count").toInt() == 1; }));
+        CHECK(start->property("shown").value<QJSValue>().property(0).toString() == "seven-guard");
         search->setProperty("text", "steam");
         CHECK(QTest::qWaitFor([&] { return apps->property("count").toInt() == 1; }));
         CHECK(start->property("shown").value<QJSValue>().property(0).toString() == "seven-games");
@@ -91,7 +94,7 @@ int main(int argc, char **argv)
         QTest::keyClick(window, Qt::Key_Escape, Qt::ControlModifier);
         CHECK(QTest::qWaitFor([&] { return search->hasActiveFocus() && start->opacity() == 1; }));
         CHECK(start->setProperty("all", true));
-        CHECK(QTest::qWaitFor([&] { return apps->property("count").toInt() == 8 + count; }));
+        CHECK(QTest::qWaitFor([&] { return apps->property("count").toInt() == 9 + count; }));
         search->setProperty("text", "camera");
         CHECK(QTest::qWaitFor([&] { return apps->property("count").toInt() == count; }));
         if (count) {

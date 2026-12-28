@@ -1,0 +1,10 @@
+#!/bin/sh
+# Start a new IP namespace with no interfaces to the host or the outside.
+# Also isolate session activation so a running app won't take over this launch.
+set -eu
+if [ "$#" -lt 1 ] || [ "$(id -u)" = 0 ]; then
+    echo 'Uso como usuário comum: seven-guard-run programa [argumentos]' >&2
+    exit 2
+fi
+unset DBUS_SESSION_BUS_ADDRESS DBUS_STARTER_ADDRESS DBUS_STARTER_BUS_TYPE
+exec /usr/bin/unshare --user --map-current-user --net -- /usr/bin/dbus-run-session -- "$@"

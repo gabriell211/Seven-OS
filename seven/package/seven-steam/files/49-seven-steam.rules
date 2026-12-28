@@ -1,0 +1,11 @@
+// The Seven desktop runs under a system service and has no logind session.
+// Only this fixed, argument-free provisioning job is delegated to it.
+polkit.addRule(function(action, subject) {
+    if (action.id === "org.freedesktop.systemd1.manage-units" &&
+        subject.user === "seven" &&
+        action.lookup("unit") === "seven-steam-prepare.service" &&
+        action.lookup("verb") === "start") {
+        return polkit.Result.YES;
+    }
+    return polkit.Result.NOT_HANDLED;
+});

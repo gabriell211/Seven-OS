@@ -87,6 +87,14 @@ Library::Library() {
     clock = !g_key_file_get_boolean(cfg, "ui", "hideClock", nullptr);
     showLinks = !g_key_file_get_boolean(cfg, "ui", "hideLinks", nullptr);
     twilight = g_key_file_get_boolean(cfg, "ui", "twilight", nullptr);
+    guard.trackers = !g_key_file_get_boolean(cfg,"guard","allowTrackers",nullptr);
+    guard.httpsOnly = g_key_file_get_boolean(cfg,"guard","httpsOnly",nullptr);
+    auto **blocked = g_key_file_get_string_list(cfg,"guard","domains",nullptr,nullptr);
+    for (size_t i = 0; blocked && blocked[i] && i < GuardRules::maxDomains; ++i) {
+        auto name = GuardRules::normalize(blocked[i]);
+        if (!name.empty()) guard.domains.insert(name);
+    }
+    g_strfreev(blocked);
     favorites = readLinks(cfg, "favorites", 10000);
     history = readLinks(cfg, "history", 300);
     if (g_key_file_has_key(cfg, "shortcuts", "count", nullptr)) {
@@ -106,6 +114,11 @@ bool Library::save() const {
     g_key_file_set_boolean(cfg, "ui", "hideClock", !clock);
     g_key_file_set_boolean(cfg, "ui", "hideLinks", !showLinks);
     g_key_file_set_boolean(cfg, "ui", "twilight", twilight);
+    g_key_file_set_boolean(cfg,"guard","allowTrackers",!guard.trackers);
+    g_key_file_set_boolean(cfg,"guard","httpsOnly",guard.httpsOnly);
+    std::vector<const char*> domains;
+    for (const auto &domain : guard.domains) domains.push_back(domain.c_str());
+    if (!domains.empty()) g_key_file_set_string_list(cfg,"guard","domains",domains.data(),domains.size());
     writeLinks(cfg, "shortcuts", shortcuts);
     writeLinks(cfg, "favorites", favorites);
     writeLinks(cfg, "history", history);

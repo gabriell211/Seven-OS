@@ -41,6 +41,15 @@ check_file /usr/bin/seven-desktop "Seven Desktop"
 check_file /usr/bin/seven-files "Seven Files"
 check_file /usr/bin/seven-settings "Seven Settings"
 check_file /usr/bin/seven-store "Seven Store"
+check_file /usr/bin/seven-guard "Seven Guard"
+if systemctl is-active --quiet seven-guard.service && systemctl is-active --quiet seven-guard-control.service; then
+	ok "Seven Guard services"
+else
+	warning "Check Seven Guard in Settings"
+fi
+check_file /usr/bin/seven-games "Seven Games"
+check_file /usr/bin/seven-steam "Steam launcher"
+check_file /usr/libexec/seven-steam-prepare "Steam provisioning service"
 check_file /usr/bin/seven-monitor "Seven System Monitor"
 check_file /usr/bin/seven-winexec "Seven Windows launcher"
 

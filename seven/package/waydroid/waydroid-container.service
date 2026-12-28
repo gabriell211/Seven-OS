@@ -1,7 +1,7 @@
 [Unit]
 Description=Seven Android container manager
-After=dbus.service
-Requires=dbus.service
+After=dbus.service seven-guard.service
+Requires=dbus.service seven-guard.service
 ConditionKernelCommandLine=!seven.recovery=1
 ConditionPathExists=/var/lib/waydroid/.seven-ready
 ConditionFileNotEmpty=/var/lib/waydroid/waydroid.cfg

@@ -200,7 +200,7 @@ case "$stage" in
     llvm) br llvm clang; exit ;;
     graphics) br mesa3d; exit ;;
     qt-tools) br host-qt6declarative qt6base; exit ;;
-    desktop) br seven-desktop seven-core-apps seven-system-tools seven-android seven-setup; exit ;;
+    desktop) br seven-desktop seven-core-apps seven-system-tools seven-android seven-setup seven-steam; exit ;;
     web-deps)
         br webkitgtk-depends librsvg glib-networking ca-certificates bubblewrap xdg-dbus-proxy \
             gst1-plugins-good pipewire adwaita-icon-theme hicolor-icon-theme cantarell shared-mime-info
@@ -257,13 +257,13 @@ elif [[ -e "$target/usr/libexec/seven-guest-smoke" ]]; then
 fi
 
 # Local Buildroot packages use stamp files. Refresh these after source edits.
-for pkg in seven-win seven-system-tools seven-core-apps seven-desktop seven-browser seven-android seven-setup; do
+for pkg in waydroid seven-win seven-system-tools seven-core-apps seven-desktop seven-browser seven-android seven-setup seven-steam; do
     if compgen -G "$BUILDROOT_OUT/build/$pkg-[0-9]*" >/dev/null; then br "$pkg-dirclean"; fi
 done
 br
 bash "$SEVEN_DIR/scripts/check-runtime-data.sh" "$target"
-for executable in wine wineserver seven-winexec seven-wininstall seven-desktop seven-session \
-    seven-files seven-settings seven-monitor seven-store seven-terminal seven-install seven-setup \
+for executable in wine wineserver seven-winexec seven-wininstall seven-guard seven-guard-run unshare seven-steam seven-desktop seven-session \
+    seven-files seven-settings seven-monitor seven-store seven-games seven-terminal seven-install seven-setup \
     seven-doctor seven-recovery seven-image-install seven-image-verify dbus-run-session dbus-daemon \
     nmcli wpctl dd flock lsblk blkid findmnt sfdisk blockdev sgdisk parted e2fsck resize2fs setpriv journalctl; do
     [[ -x "$target/usr/bin/$executable" || -x "$target/usr/sbin/$executable" ]] ||
@@ -274,9 +274,18 @@ for executable in usr/bin/{seven-browser,bwrap,xdg-dbus-proxy,gio,xdg-open} usr/
     [[ -x "$target/$executable" ]] || die "Missing browser executable: /$executable"
 done
 for resource in etc/ssl/certs/ca-certificates.crt etc/xdg/mimeapps.list \
-    usr/share/applications/seven-browser.desktop usr/share/seven-browser/{style.css,horizonte.jpg} \
+    usr/lib/seven-browser/extensions/seven-guard.so usr/share/applications/seven-browser.desktop usr/share/seven-browser/{style.css,horizonte.jpg} \
     usr/share/icons/hicolor/scalable/apps/seven-browser.svg; do
     [[ -s "$target/$resource" ]] || die "Missing browser resource: /$resource"
+done
+waydroid_network="$target/usr/lib/waydroid/data/scripts/waydroid-net.sh"
+[[ -s "$waydroid_network" && $(grep -Ec ' -A (INPUT|FORWARD) ' "$waydroid_network") -eq 6 ]] ||
+    die "Waydroid must append its bridge rules behind Seven Guard."
+for executable in usr/libexec/seven-steam-{prepare,session}; do
+    [[ -x "$target/$executable" ]] || die "Missing Steam executable: /$executable"
+done
+for resource in usr/lib/systemd/system/seven-steam-prepare.service etc/polkit-1/rules.d/49-seven-steam.rules; do
+    [[ -s "$target/$resource" ]] || die "Missing Steam resource: /$resource"
 done
 for executable in usr/bin/{seven-android,waydroid,python3,lxc-start,lxc-attach,pipewire-pulse} \
     usr/libexec/seven-android-prepare; do
@@ -292,7 +301,7 @@ compgen -G "$target/usr/lib/python3.*/site-packages/gbinder*.so" >/dev/null || d
 [[ -x "$target/usr/bin/dd" && ! -L "$target/usr/bin/dd" ]] ||
     die "The installer requires the individual coreutils dd binary in /usr/bin."
 [[ -x "$target/usr/libexec/seven-installer" && -f "$target/usr/share/dbus-1/system.d/org.seven.Installer.conf" && -f "$target/var/lib/seven/first-boot" ]] || die "Missing graphical installer files."
-for unit in seven-session-runtime seven-desktop seven-installer; do
+for unit in seven-session-runtime seven-desktop seven-installer seven-guard seven-guard-control; do
     [[ -s "$target/usr/lib/systemd/system/$unit.service" ]] || die "Missing $unit.service"
 done
 [[ -s "$target/usr/lib/modules/$release/modules.dep" ]] || die "Missing module index."

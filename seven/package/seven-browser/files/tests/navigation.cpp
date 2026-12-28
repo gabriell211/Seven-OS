@@ -27,7 +27,42 @@ int main() {
         check(resolve(bad,0).empty(),bad);
     }
     check(resolve(string(8193,'x'),0).empty(),"oversize input");
+    GuardRules guard;
+    check(guard.trackers && !guard.httpsOnly && guard.domains.empty(),"guard defaults");
+    check(guard.check("https://metrics.google-analytics.com/pixel") == GuardBlock::Tracker,"tracker subdomain");
+    check(guard.check("https://cdn_1.doubleclick.net/pixel") == GuardBlock::Tracker,"CDN subdomain");
+    check(guard.check("https://doubleclick.net/50%") == GuardBlock::Tracker,"relaxed path");
+    check(guard.check("https://notgoogle-analytics.com/") == GuardBlock::None,"tracker suffix boundary");
+    check(guard.check("https://google-analytics.com.example.org/") == GuardBlock::None,"tracker prefix boundary");
+    check(guard.check("https://example.org/doubleclick.net") == GuardBlock::None,"ignore path");
+    check(guard.check("https://DOUBLECLICK.NET.:8443/path") == GuardBlock::Tracker,"case and port");
+    check(guard.check("https://example.org@doubleclick.net/") == GuardBlock::Tracker,"URI authority");
+    check(guard.check("http://localhost:3000") == GuardBlock::None,"development HTTP by default");
+    check(GuardRules::normalize("BÜCHER.example.") == "xn--bcher-kva.example","internationalized host");
+    check(GuardRules::normalize("[::1]") == "::1","canonical IPv6");
+    for (const char *bad : {""," ",".","*.site.com","a..b","https://a.com","a.com:443","a.com/path",
+            "one two","-example.com","example-.com","foo@example.com","foo;bar","bad?query","example#frag"}) {
+        check(GuardRules::normalize(bad).empty(),bad);
+    }
+    check(GuardRules::normalize(string(64,'x') + ".test").empty(),"oversize domain label");
+    guard.trackers = false;
+    guard.httpsOnly = true;
+    guard.domains = {"blocked.test","::1","xn--bcher-kva.example"};
+    check(guard.check("https://doubleclick.net/") == GuardBlock::None,"tracker list optional");
+    check(guard.check("http://localhost:3000") == GuardBlock::Insecure,"HTTPS-only applies to local services");
+    check(guard.check("http://example.org/") == GuardBlock::Insecure,"HTTPS-only");
+    check(guard.check("https://blocked.test/") == GuardBlock::Domain,"exact user domain");
+    check(guard.check("https://sub.blocked.test:8080/") == GuardBlock::Domain,"user subdomain");
+    check(guard.check("https://notblocked.test/") == GuardBlock::None,"user domain suffix boundary");
+    check(guard.check("https://[::1]:8443/") == GuardBlock::Domain,"IPv6 user rule");
+    check(guard.check("https://bücher.example/") == GuardBlock::Domain,"IDN user rule");
+    GuardRules copy;
+    auto *serialized = g_variant_ref_sink(guard.serialize());
+    copy.update(serialized);
+    g_variant_unref(serialized);
+    check(copy.httpsOnly && !copy.trackers && copy.domains == guard.domains,"web process settings");
     Library lib;
+    lib.guard = guard;
     check(lib.shortcuts.size()==5 && lib.history.empty(),"first launch");
     lib.clock=false;
     lib.engine=1;
@@ -37,6 +72,8 @@ int main() {
     lib.remember({"new","https://example.org/"});
     lib.remember({"bad","file:///tmp/never"});
     Library saved;
+    check(saved.guard.httpsOnly && !saved.guard.trackers && saved.guard.domains == guard.domains,
+        "guard preference persistence");
     check(saved.history.size()==1 && saved.history.front().name=="new","no duplicate visits");
     check(saved.favorite("https://example.org/") && saved.favorites.front().name=="A;\nB","bookmark persistence");
     check(!saved.clock && saved.engine==1 && saved.shortcuts.empty(),"preference persistence");

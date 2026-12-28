@@ -1,0 +1,22 @@
+[Unit]
+Description=Prepare the Steam multiarch environment for Seven OS
+ConditionKernelCommandLine=!seven.live=1
+ConditionKernelCommandLine=!seven.recovery=1
+After=network.target
+StartLimitIntervalSec=5min
+StartLimitBurst=3
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/python3 -I /usr/libexec/seven-steam-prepare
+StateDirectory=seven-steam
+StateDirectoryMode=0755
+RuntimeDirectory=seven-steam
+RuntimeDirectoryMode=0755
+RuntimeDirectoryPreserve=yes
+UMask=0022
+PrivateTmp=yes
+ProtectSystem=strict
+ProtectHome=yes
+NoNewPrivileges=yes
+TimeoutStartSec=60min

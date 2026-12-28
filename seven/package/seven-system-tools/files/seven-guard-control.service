@@ -1,0 +1,22 @@
+[Unit]
+Description=Seven Guard desktop controls
+Requires=seven-guard.service dbus.service
+After=seven-guard.service dbus.service
+
+[Service]
+Type=dbus
+BusName=org.seven.Guard
+ExecStart=/usr/bin/python3 -I -B /usr/bin/seven-guard serve
+Restart=on-failure
+StateDirectory=seven-guard
+StateDirectoryMode=0700
+UMask=0077
+NoNewPrivileges=yes
+CapabilityBoundingSet=CAP_NET_ADMIN CAP_NET_RAW
+ProtectSystem=strict
+ReadWritePaths=/run
+ProtectHome=yes
+PrivateTmp=yes
+
+[Install]
+WantedBy=multi-user.target

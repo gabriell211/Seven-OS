@@ -1,5 +1,7 @@
 config BR2_PACKAGE_SEVEN_SYSTEM_TOOLS
 	bool "Seven system, recovery and installation tools"
+	select BR2_PACKAGE_IPTABLES
+	select BR2_PACKAGE_UTIL_LINUX_UNSHARE
 	select BR2_PACKAGE_COREUTILS
 	select BR2_PACKAGE_FOOT
 	select BR2_PACKAGE_UTIL_LINUX
@@ -11,5 +13,5 @@ config BR2_PACKAGE_SEVEN_SYSTEM_TOOLS
 	select BR2_PACKAGE_GPTFDISK
 	select BR2_PACKAGE_GPTFDISK_SGDISK
 	help
-	  Diagnostics, recovery utilities and guarded disk-image installer
+	  Seven Guard firewall, diagnostics, recovery utilities and guarded disk-image installer
 	  for Seven OS.

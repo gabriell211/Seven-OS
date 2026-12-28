@@ -14,6 +14,16 @@ GlassPanel {
         color: center.host.ink
     }
     SidebarButton {
+        x: parent.width - 94; y: 15
+        hint: "Seven Guard"
+        onClicked: center.host.launch("seven-guard")
+        contentItem: Image {
+            source: center.host.icon("seven-guard")
+            fillMode: Image.PreserveAspectFit
+            sourceSize: Qt.size(48,48)
+        }
+    }
+    SidebarButton {
         x: parent.width - 53; y: 15
         glyph: "system"; hint: "Abrir Configurações"
         onClicked: center.host.launch("seven-settings")

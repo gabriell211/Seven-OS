@@ -15,6 +15,7 @@ FocusScope {
     readonly property int floorY: bar.y - gap
     readonly property var locale: Qt.locale(SevenSystem.regionalLocale)
     readonly property var catalog: ({
+        "seven-guard": ["Seven Guard", "firewall rede segurança privacidade proteção bloquear endereço ip"],
         "seven-games": ["Jogos", "steam valve proton jogos games biblioteca"],
         "seven-android": ["Android", "seven android apk celular smartphone aplicativos móveis"],
         "seven-files": ["Arquivos", "pastas documentos pessoal downloads"],

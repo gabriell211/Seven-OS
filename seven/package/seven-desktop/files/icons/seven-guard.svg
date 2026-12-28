@@ -1,0 +1,9 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="128" height="128" viewBox="0 0 128 128">
+ <title>Seven Guard</title>
+ <defs>
+  <linearGradient id="a" x2="0.8" y2="1"><stop stop-color="#83ffed"/><stop offset=".45" stop-color="#28cfe6"/><stop offset="1" stop-color="#4063ed"/></linearGradient>
+ </defs>
+ <path d="M64 5Q90 20 117 22V53Q117 99 64 124Q11 99 11 53V22Q38 20 64 5Z" fill="url(#a)"/>
+ <path d="M64 5V124Q11 99 11 53V22Q38 20 64 5Z" fill="#ffffff" fill-opacity=".19"/>
+ <path d="M40 62L58 80L90 44" fill="none" stroke="#102954" stroke-width="11" stroke-linecap="round" stroke-linejoin="round"/>
+</svg>

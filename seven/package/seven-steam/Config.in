@@ -1,0 +1,13 @@
+config BR2_PACKAGE_SEVEN_STEAM
+	bool "Seven Steam"
+	depends on BR2_x86_64
+	depends on BR2_PACKAGE_SEVEN_DESKTOP
+	depends on BR2_PACKAGE_SYSTEMD_POLKIT
+	select BR2_PACKAGE_BUBBLEWRAP
+	select BR2_PACKAGE_CA_CERTIFICATES
+	select BR2_PACKAGE_PYTHON3
+	select BR2_PACKAGE_PYTHON3_SSL
+	select BR2_PACKAGE_PYTHON3_ZLIB
+	help
+	  Optional, on-demand multiarch userspace for Steam and Proton.
+	  Neither Valve's client nor games are included in the system image.

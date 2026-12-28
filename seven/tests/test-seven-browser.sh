@@ -35,12 +35,31 @@ from threading import Thread
 import time
 
 
+requests = []
+
+
 class Page(BaseHTTPRequestHandler):
     def do_GET(self):
+        requests.append(self.path)
+        origin = f"http://localhost:{self.server.server_port}"
+        if self.path.startswith("/redirect-"):
+            self.send_response(302)
+            self.send_header("Location", origin + "/blocked-via" + self.path)
+            self.end_headers()
+            return
+        if self.path == "/permitted" or self.path.startswith("/blocked"):
+            self.send_response(200)
+            self.send_header("Content-Type", "application/javascript")
+            self.end_headers()
+            return
         if self.path not in ("/first", "/second", "/private"):
             self.send_error(404)
             return
-        html = f"<!doctype html><title>Seven CI {self.path[1:]}</title>".encode()
+        # Synchronous scripts complete or fail before the title appears.
+        page = self.path[1:]
+        scripts = (f'<script src="{origin}/permitted"></script>' if page == "first" else
+                   f'<script src="{origin}/blocked-{page}"></script><script src="/redirect-{page}"></script>')
+        html = f"<!doctype html>{scripts}<title>Seven CI {page}</title>".encode()
         self.send_response(200)
         self.send_header("Content-Type", "text/html")
         self.send_header("Content-Length", str(len(html)))
@@ -63,10 +82,14 @@ def window(title, private=False):
         if browser.poll() is not None:
             raise RuntimeError(f"Browser exited early with status {browser.returncode}")
         result = subprocess.run(["xdotool", "search", "--onlyvisible", "--pid", str(browser.pid)],
-                                timeout=5, stdout=subprocess.PIPE, text=True)
+                                timeout=5, capture_output=True, text=True)
         titles = {}
         for wid in result.stdout.splitlines():
-            titles[wid] = xdo("getwindowname", wid)
+            # A popup or closed private window can disappear during this query.
+            try:
+                titles[wid] = xdo("getwindowname", wid)
+            except subprocess.CalledProcessError:
+                continue
             if titles[wid] == expected:
                 xdo("windowfocus", "--sync", wid)
                 return
@@ -101,6 +124,19 @@ try:
             Thread(target=server.serve_forever, daemon=True).start()
             try:
                 navigate(server.server_port, "first")
+                if "/permitted" not in requests:
+                    raise RuntimeError("The unfiltered localhost test resource was not reachable")
+                key("ctrl+shift+g")
+                time.sleep(0.3)
+                xdo("type", "--delay", "30", "localhost")
+                key("Return")
+                deadline = time.monotonic() + 5
+                profile_file = Path(os.environ["XDG_CONFIG_HOME"]) / "seven-browser" / "perfil.ini"
+                while not profile_file.exists() or "domains=localhost;" not in profile_file.read_text():
+                    if time.monotonic() > deadline:
+                        raise RuntimeError("Seven Guard did not save the domain")
+                    time.sleep(0.1)
+                key("Escape")
                 key("ctrl+t")
                 window("Nova aba")
                 key("ctrl+Tab")
@@ -112,6 +148,15 @@ try:
                 navigate(server.server_port, "second")
                 key("ctrl+d")
                 private_window(server.server_port)
+                key("ctrl+l")
+                xdo("type", "--delay", "20", f"http://localhost:{server.server_port}/blocked-navigation")
+                key("Return")
+                window("Bloqueado pelo Seven Guard")
+                if any(path.startswith("/blocked") for path in requests):
+                    raise RuntimeError(f"Seven Guard allowed a blocked request: {requests}")
+                if not {"/redirect-second", "/redirect-private"}.issubset(requests):
+                    raise RuntimeError(f"Missing redirect coverage: {requests}")
+                print("PASS: Seven Guard blocked direct requests, scripts and redirects, including private tabs")
             finally:
                 server.shutdown()
     else:

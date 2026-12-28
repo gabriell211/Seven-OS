@@ -1,5 +1,10 @@
 #include "SystemInfo.hpp"
 
+#include <QDBusConnection>
+#include <QDBusMessage>
+#include <QDBusPendingCallWatcher>
+#include <QDBusPendingReply>
+#include <QJsonDocument>
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
@@ -132,4 +137,43 @@ bool SystemInfo::installWindows(const QUrl &url)
         return false;
     }
     return true;
+}
+
+bool SystemInfo::launchOffline(const QString &program)
+{
+    if (program != "seven-terminal" && program != "seven-browser")
+        return false;
+    QStringList arguments{QStringLiteral("/usr/bin/") + program};
+    if (program == "seven-browser")
+        arguments.append(QStringLiteral("--private"));
+    return startClient(QStringLiteral("/usr/bin/seven-guard-run"), arguments);
+}
+
+void SystemInfo::guardRequest(const QString &operation, const QString &value)
+{
+    if (m_guardBusy) return;
+    m_guardBusy = true;
+    emit guardChanged();
+    auto request = QDBusMessage::createMethodCall("org.seven.Guard", "/org/seven/Guard",
+                                                   "org.seven.Guard", "Request");
+    request << operation << value;
+    auto *watcher = new QDBusPendingCallWatcher(QDBusConnection::systemBus().asyncCall(request, 45000), this);
+    connect(watcher, &QDBusPendingCallWatcher::finished, this, [this, operation](QDBusPendingCallWatcher *call) {
+        QDBusPendingReply<QString> reply = *call;
+        call->deleteLater();
+        m_guardBusy = false;
+        const auto data = reply.isError() ? QVariantMap{} :
+            QJsonDocument::fromJson(reply.value().toUtf8()).toVariant().toMap();
+        if (data.contains("error")) {
+            if (operation == "status") m_guard.clear();
+            m_guardError = data.value("error").toString();
+        } else if (!data.contains("active") || !data.contains("mode")) {
+            m_guard.clear();
+            m_guardError = tr("Não foi possível consultar o Seven Guard. Verifique o serviço do sistema.");
+        } else {
+            if (operation != "status" || m_guard.isEmpty()) m_guardError.clear();
+            m_guard = data;
+        }
+        emit guardChanged();
+    });
 }

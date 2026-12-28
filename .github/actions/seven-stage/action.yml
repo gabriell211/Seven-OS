@@ -38,7 +38,7 @@ runs:
       uses: actions/download-artifact@v8
       with:
         name: seven-stage-${{ inputs.previous }}
-        github-token: ${{ github.token }}
+        github-token: ${{ inputs.previous-run && github.token || '' }}
         run-id: ${{ inputs.previous-run || github.run_id }}
         digest-mismatch: error
         path: ${{ runner.temp }}
@@ -47,7 +47,7 @@ runs:
       uses: actions/download-artifact@v8
       with:
         name: seven-stage-kernel
-        github-token: ${{ github.token }}
+        github-token: ${{ inputs.kernel-run && github.token || '' }}
         run-id: ${{ inputs.kernel-run || github.run_id }}
         digest-mismatch: error
         path: ${{ runner.temp }}

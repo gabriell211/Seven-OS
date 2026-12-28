@@ -9,6 +9,7 @@ exec >/dev/ttyS0 2>&1
 failure() {
     echo "SEVEN_BOOT_FAILED $mode"
     journalctl -b --no-pager -u seven-desktop.service -n 60 || true
+    journalctl -b --no-pager -u seven-guard.service -u seven-guard-control.service -n 30 || true
     systemctl --failed --no-pager || true
     systemctl poweroff --no-block || true
 }
@@ -140,6 +141,40 @@ as_seven() {
         env HOME=/home/seven USER=seven XDG_RUNTIME_DIR=/run/seven WAYLAND_DISPLAY=wayland-0 \
         QT_QPA_PLATFORM=wayland QT_LOGGING_TO_CONSOLE=1 "$@"
 }
+systemctl is-active --quiet seven-guard.service
+systemctl is-active --quiet seven-guard-control.service
+as_seven /usr/bin/python3 -I - <<'PY'
+import dbus
+import json
+name = "org.seven.Guard"
+guard = dbus.Interface(dbus.SystemBus().get_object(name, "/org/seven/Guard", introspect=False), name)
+state = json.loads(guard.Request("status", ""))
+print(state)
+if not state.get("active") or state.get("mode") != "standard":
+    raise RuntimeError("Guard policy missing at boot")
+PY
+as_seven /usr/bin/seven-guard-run /usr/bin/python3 -I - <<'PY'
+import socket
+if [name for _, name in socket.if_nameindex()] != ["lo"]:
+    raise RuntimeError("Guard app network namespace is not empty")
+PY
+echo "SEVEN_GUARD_OK $mode"
+# Probe the same read-only entry point as the Games UI. A Live session
+# or the unexpanded disk must decline, an installed disk with room may
+# offer provisioning. Never start a download during the boot check.
+code=0
+steam_status="$(as_seven /usr/bin/seven-steam status)" || code=$?
+echo "$steam_status"
+if [ "$mode" = live ]; then
+    [ "$code" = 2 ]
+    case "$steam_status" in *"instalado em disco"*) ;; *) exit 1 ;; esac
+elif [ -b /dev/nvme0n1p3 ] && [ "$(blockdev --getsize64 /dev/nvme0n1p3)" -ge 16106127360 ]; then
+    [ "$code" = 1 ]
+else
+    [ "$code" = 2 ]
+    case "$steam_status" in *"8 GiB"*) ;; *) exit 1 ;; esac
+fi
+echo "SEVEN_STEAM_STATUS_OK $mode"
 as_seven /bin/sh /usr/libexec/seven-check-apps
 ready
 [ "$(systemctl show -p InvocationID --value seven-desktop.service)" = "$session" ]

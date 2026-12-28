@@ -21,6 +21,8 @@ define WAYDROID_INSTALL_TARGET_CMDS
 	cp -a $(@D)/tools $(TARGET_DIR)/usr/lib/waydroid/
 	mkdir -p $(TARGET_DIR)/usr/lib/waydroid/data
 	cp -a $(@D)/data/configs $(@D)/data/scripts $(TARGET_DIR)/usr/lib/waydroid/data/
+	# Keep Seven Guard first when the container starts or restarts.
+	$(SED) 's/ -I INPUT / -A INPUT /g; s/ -I FORWARD / -A FORWARD /g' $(TARGET_DIR)/usr/lib/waydroid/data/scripts/waydroid-net.sh
 	$(INSTALL) -D -m 0644 $(@D)/data/AppIcon.png \
 		$(TARGET_DIR)/usr/share/icons/hicolor/512x512/apps/waydroid.png
 	$(INSTALL) -D -m 0644 $(WAYDROID_PKGDIR)/id.waydro.Container.conf \

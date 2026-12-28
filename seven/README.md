@@ -1,8 +1,26 @@
-# Seven OS Developer Preview
+# Seven OS Aura · Developer Preview
 
 O Seven OS combina o kernel x86-64 deste repositório com o Buildroot 2026.08,
 systemd, Qt 6, Wayland, WebKitGTK e Wine 11. A Loja lista os aplicativos locais e abre
 instaladores. Não há um repositório remoto de aplicativos neste projeto.
+
+![Área de trabalho do Seven OS Aura em máquina virtual](docs/aura-desktop.jpg)
+
+## Área de trabalho
+
+O tema Aura inclui o menu UEFI da mídia Live, o instalador e o desktop.
+Use **Super** para pesquisar, **Super + G** para abrir Jogos, **Super + E**
+para Arquivos e **Super + A** para os controles rápidos. Em **Configurações
+→ Personalização**, troque o papel de parede, o tema, a cor de destaque ou
+os ícones fixados. O clique direito no desktop permite exibir ou ocultar
+relógio e atalhos. A atualização preserva as preferências salvas.
+
+## Seven Guard
+
+Abra **Configurações → Seven Guard** para gerenciar as conexões IPv4 e
+IPv6, as portas e os perfis Padrão, Web e Offline. Use **Ctrl + Shift + G**
+no navegador para controlar rastreadores, HTTPS e domínios. Veja o
+[guia do firewall, comparação e testes](docs/seven-guard.md).
 
 ## Seven Browser
 
@@ -10,6 +28,13 @@ O [Seven Browser](package/seven-browser/README.md) abre links HTTP e HTTPS
 por padrão. Para iniciar uma nova janela, use o menu de contexto na barra
 ou pressione Ctrl+Alt+B.
 As preferências do usuário no arquivo `mimeapps.list` têm prioridade.
+
+## Steam e jogos
+
+No Seven instalado em disco, abra **Jogos → Preparar Steam** para configurar
+o ambiente de 32 e 64 bits. Reserve 8 GiB livres, além do espaço para jogos. O cliente
+proprietário requer conexão à internet e confirmação separada. Consulte
+[instalação, compatibilidade e diagnóstico](package/seven-steam/README.md).
 
 ## Aplicativos Android
 
@@ -76,6 +101,8 @@ waydroid prop get sys.boot_completed
 waydroid prop get persist.waydroid.multi_windows
 waydroid app list
 ```
+
+![Área de trabalho do Seven OS Aura em máquina virtual](docs/aura-desktop.jpg)
 
 ## Área de trabalho
 
@@ -182,7 +209,9 @@ done
 ```
 
 A integração contínua guarda a saída do Buildroot entre etapas. Cada etapa
-usa o mesmo caminho absoluto e os artefatos da mesma execução. As ferramentas
+usa o mesmo caminho absoluto e, por padrão, os artefatos da mesma execução.
+Para a prévia Aura, o fluxo dedicado verifica a origem e o SHA-256 dos
+artefatos de kernel e Wine antes de reutilizá-los. As ferramentas
 LLVM-MinGW são conferidas por SHA-256. O arquivo `image.tar.zst` contém as
 imagens de validação e seus checksums. Confira também o resultado do job
 `boot` antes de considerar essa imagem testada.
@@ -193,7 +222,7 @@ imagens de validação e seus checksums. Confira também o resultado do job
   As alterações desse teste são descartadas ao fechar a VM.
 - `bash seven/run-qemu.sh --serial` usa diretamente o kernel e o initramfs
   para diagnóstico. Esse comando não verifica o GRUB.
-- Em VMs com vídeo VirtIO, os quatro aplicativos Qt usam renderização por
+- Em VMs com vídeo VirtIO, os cinco aplicativos Qt usam renderização por
   software e enviam os quadros ao compositor Wayland por memória compartilhada.
   O compositor continua usando EGLFS. Definir `QSG_RHI_BACKEND=opengl` ao
   iniciar um aplicativo permite testar a aceleração do cliente.
@@ -203,8 +232,8 @@ imagens de validação e seus checksums. Confira também o resultado do job
 - `bash seven/tests/test-seven-desktop.sh` usa Qt 6 com Wayland Compositor,
   Qt Quick, Test, D-Bus, Network e os plugins de imagem SVG e JPEG.
   O CI usa Qt 6.8 e renderização sem tela. Verifica os primeiros quadros
-  dos quatro aplicativos, o menu em dois tamanhos, o teclado, a troca de
-  tema, a sincronização entre processos e o controle de dispositivos com
+  dos cinco aplicativos, o menu em dois tamanhos, o teclado, a troca de
+  tema, a sincronização entre processos, o fluxo de confirmação da Steam e o controle de dispositivos com
   comandos de teste isolados.
 - Para validar as mídias em QEMU, compile com `SEVEN_VALIDATE_VM=1` e
   execute `bash seven/tests/test-boot.sh` com o mesmo `SEVEN_BUILD_DIR`.
@@ -212,10 +241,16 @@ imagens de validação e seus checksums. Confira também o resultado do job
   adicional conforme os aplicativos são abertos.
   A imagem de validação inclui um serviço de teste para a VM identificada
   por SMBIOS. O teste exige boot UEFI por NVMe e por ISO, quadro do
-  compositor, socket Wayland, abertura simultânea dos quatro aplicativos
+  compositor, socket Wayland, abertura simultânea dos cinco aplicativos
   e desligamento normal. No disco, também exige
   execução Win64 e instalação e execução Win32 via MSI. Consulte os
   [testes do Wine](windows/README.md).
+
+- `bash seven/tests/test-live-install.sh` usa o kernel, o initramfs e a ISO
+  de validação para testar o serviço D-Bus em QEMU. Ele cria um disco NVMe
+  virtual vazio de 24 GiB, confere a expansão do ext4 e testa a inicialização
+  UEFI da cópia instalada. O script de automação é anexado apenas ao
+  initramfs de teste e não faz parte da ISO.
 
 ## Instalação e primeiro acesso
 

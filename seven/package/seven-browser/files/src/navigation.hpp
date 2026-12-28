@@ -1,4 +1,5 @@
 #pragma once
+#include "guard.hpp"
 #include <string>
 #include <vector>
 
@@ -16,6 +17,7 @@ string resolve(const string &input, int engine, bool allowSearch = true);
 string hostOf(const string &uri);
 
 struct Library {
+    GuardRules guard;
     std::vector<Link> favorites, history, shortcuts;
     int engine = 0;
     bool clock = true, showLinks = true, twilight = false;

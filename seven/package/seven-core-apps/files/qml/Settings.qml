@@ -45,9 +45,10 @@ Window {
         { name: "Aplicativos", icon: "apps", details: "Seven Browser, jogos, Steam, loja e compatibilidade com Windows", view: appsView },
         { name: "Privacidade", icon: "user", details: "Histórico de aplicativos recentes, conta, pasta pessoal e navegação privada", view: privacyView },
         { name: "Atualizações", icon: "download", details: "Versão instalada e atualizações do sistema", view: updatesView },
-        { name: "Sobre", icon: "info", details: "Computador, arquitetura, kernel e tempo ligado", view: aboutView }
+        { name: "Sobre", icon: "info", details: "Computador, arquitetura, kernel e tempo ligado", view: aboutView },
+        { name: "Seven Guard", icon: "seven-guard", details: "Firewall, privacidade, rede, portas, regras, bloqueio de IP e proteção no navegador", view: guardView }
     ]
-    property int page: 0
+    property int page: Qt.application.arguments.includes("--guard") ? 9 : 0
     readonly property string query: normalize(search.text)
     readonly property var matches: sections.filter(section => {
         const terms = normalize(section.name + " " + section.details + " " + (section.terms || "")).split(/[^a-z0-9]+/)
@@ -972,6 +973,248 @@ Window {
                     }
                 }
                 Note { text: "As páginas da janela privada ficam fora do histórico. Os arquivos baixados permanecem no computador." }
+            }
+        }
+    }
+    Component {
+        id: guardView
+        ColumnLayout {
+            id: guardPage
+            spacing: root.gap
+            readonly property var info: SevenSystem.guard
+            readonly property bool connected: info.mode !== undefined
+            readonly property bool ready: connected && !info.locked && !SevenSystem.guardBusy
+            property bool advanced: false
+            property int kind: 0
+            property bool udp: false
+            readonly property string draft: ["deny out", "deny in", "allow in"][kind] + (udp ? " udp " : " tcp ")
+                + port.text + " " + (address.text.trim() || "*") + (device.text.trim() ? " " + device.text.trim() : "")
+            function describe(entry) {
+                let f = entry.split(" ")
+                return (f[0] === "allow" ? "Permitir" : "Bloquear") + (f[1] === "out" ? " saída" : " entrada")
+                    + "  ·  " + f[2].toUpperCase() + " " + f[3] + "  ·  " + (f[4] === "*" ? "Qualquer IP" : f[4])
+                    + (f.length === 6 ? "  ·  " + f[5] : "")
+            }
+            component Field: TextField {
+                id: field
+                Layout.fillWidth: true
+                Layout.minimumWidth: 60
+                implicitHeight: 36
+                color: root.ink
+                Accessible.name: placeholderText
+                placeholderTextColor: root.muted
+                font.pixelSize: 13
+                maximumLength: 64
+                background: Rectangle { color: root.sidebar; radius: 9; border.color: field.activeFocus ? root.activeInk : root.line }
+            }
+            Component.onCompleted: SevenSystem.guardRequest("status", "")
+            Timer {
+                interval: 10000; repeat: true; running: root.visible && !SevenSystem.guardBusy
+                onTriggered: SevenSystem.guardRequest("status", "")
+            }
+            Panel {
+                Setting {
+                    icon: "seven-guard"
+                    title: !guardPage.connected ? (SevenSystem.guardBusy ? "Verificando proteção…" : "Estado indisponível") : guardPage.info.active
+                           ? "Firewall ativo · IPv4 e IPv6" : "Proteção incompleta"
+                    description: !guardPage.connected ? "Aguardando confirmação do sistema" : !guardPage.info.active
+                        ? "As regras no kernel mudaram. Reaplique o perfil para restaurar a proteção."
+                        : guardPage.info.dropped + " pacotes descartados desde a última aplicação"
+                    Action {
+                        readonly property bool repair: guardPage.ready && !guardPage.info.active
+                        text: repair ? "Restaurar" : "Atualizar"
+                        enabled: !SevenSystem.guardBusy
+                        onClicked: if (repair) SevenSystem.guardRequest("mode", guardPage.info.mode)
+                                   else SevenSystem.guardRequest("status", "")
+                    }
+                }
+                RowLayout {
+                    Layout.fillWidth: true
+                    visible: !!guardPage.info.drops && !!guardPage.info.active
+                    Repeater {
+                        model: ["INPUT", "OUTPUT", "FORWARD"]
+                        delegate: Rectangle {
+                            id: counter
+                            required property string modelData
+                            required property int index
+                            Layout.fillWidth: true
+                            Layout.preferredWidth: 1
+                            implicitHeight: 56
+                            color: root.sidebar
+                            radius: 10
+                            Column {
+                                anchors.centerIn: parent
+                                spacing: 2
+                                Caption {
+                                    anchors.horizontalCenter: parent.horizontalCenter
+                                    text: guardPage.info.drops ? guardPage.info.drops[counter.modelData] : "–"
+                                    color: root.activeInk; font.pixelSize: 18; font.weight: Font.DemiBold
+                                }
+                                Caption {
+                                    anchors.horizontalCenter: parent.horizontalCenter
+                                    text: ["Entrada", "Saída", "Encaminhados"][counter.index]
+                                    color: root.muted; font.pixelSize: 11
+                                }
+                            }
+                        }
+                    }
+                }
+                Note { visible: !!guardPage.info.locked; text: "Política gerenciada pelo administrador. Somente leitura." }
+                Note { visible: text.length > 0; text: SevenSystem.guardError; color: root.light ? "#a12644" : "#ffafa7" }
+            }
+            RowLayout {
+                Action { text: "Proteção"; primary: !guardPage.advanced; onClicked: guardPage.advanced = false }
+                Action { text: "Regras avançadas"; objectName: "guardRules"; primary: guardPage.advanced; onClicked: guardPage.advanced = true }
+            }
+            Panel {
+                visible: !guardPage.advanced
+                Heading { text: "Perfil de rede" }
+                Repeater {
+                    model: [
+                        { key: "standard", name: "Padrão", detail: "Bloqueia conexões de entrada não solicitadas. Permite saídas e respostas." },
+                        { key: "web", name: "Web", detail: "Limita saídas a portas de navegação, DNS, horário e configuração de rede. Bloqueia o encaminhamento." },
+                        { key: "offline", name: "Offline", detail: "Interrompe o tráfego IP, inclusive conexões abertas. Mantém a comunicação local no computador." }
+                    ]
+                    delegate: Clickable {
+                        id: profile
+                        required property var modelData
+                        objectName: "guard-" + modelData.key
+                        readonly property bool chosen: guardPage.connected && guardPage.info.mode === modelData.key
+                        Layout.fillWidth: true
+                        implicitHeight: profileRow.implicitHeight + 18
+                        Accessible.role: Accessible.RadioButton
+                        Accessible.name: modelData.name + ". " + modelData.detail
+                        Accessible.checked: chosen
+                        enabled: guardPage.ready
+                        onClicked: if (!chosen || !guardPage.info.active) SevenSystem.guardRequest("mode", modelData.key)
+                        background: Rectangle {
+                            radius: 11
+                            color: profile.chosen ? root.selected : profile.hovered ? root.hover : "transparent"
+                            border.color: profile.visualFocus ? root.ink : profile.chosen ? root.activeInk : root.line
+                        }
+                        RowLayout {
+                            id: profileRow
+                            x: 12; anchors.verticalCenter: parent.verticalCenter; width: parent.width - 24
+                            spacing: 12
+                            Rectangle {
+                                width: 18; height: 18; radius: 9
+                                color: "transparent"; border.color: profile.chosen ? root.activeInk : root.muted
+                                Rectangle { anchors.centerIn: parent; width: 10; height: 10; radius: 5; color: root.activeInk; visible: profile.chosen }
+                            }
+                            ColumnLayout {
+                                spacing: 2
+                                Caption { text: profile.modelData.name; font.weight: Font.DemiBold }
+                                Note { text: profile.modelData.detail }
+                            }
+                        }
+                    }
+                }
+            }
+            Panel {
+                visible: guardPage.advanced
+                Heading { text: "Regra por porta" }
+                Note { text: "Saída usa a porta de destino. Entrada usa a porta local. Bloqueios têm prioridade sobre permissões." }
+                RowLayout {
+                    Action { text: "Saída"; primary: guardPage.kind === 0; onClicked: guardPage.kind = 0 }
+                    Action { text: "Entrada"; primary: guardPage.kind !== 0; onClicked: guardPage.kind = 1 }
+                    Item { Layout.fillWidth: true }
+                    Action { text: "TCP"; primary: !guardPage.udp; onClicked: guardPage.udp = false }
+                    Action { text: "UDP"; primary: guardPage.udp; onClicked: guardPage.udp = true }
+                }
+                Setting {
+                    visible: guardPage.kind !== 0
+                    title: "Permitir esta entrada"
+                    description: "Apenas no Padrão, com origem definida. Serviços nessa porta poderão receber conexões."
+                    Toggle { value: guardPage.kind === 2; onClicked: guardPage.kind = value ? 1 : 2 }
+                }
+                RowLayout {
+                    Field { id: port; objectName: "guardPort"; placeholderText: "Porta"; maximumLength: 5
+                        Layout.maximumWidth: 86; validator: IntValidator { bottom: 1; top: 65535 } }
+                    Field { id: address; objectName: "guardAddress"; placeholderText: guardPage.kind === 2 ? "Origem IP ou CIDR" : "IP ou CIDR (todos)" }
+                }
+                RowLayout {
+                    Field { id: device; placeholderText: "Interface (todas)"; maximumLength: 15 }
+                    Action {
+                        objectName: "guardAdd"
+                        text: guardPage.kind === 2 ? "Permitir" : "Bloquear"
+                        primary: true
+                        enabled: guardPage.ready && port.acceptableInput && (guardPage.kind !== 2 || address.text.trim() !== "")
+                        onClicked: SevenSystem.guardRequest("rule", guardPage.draft)
+                    }
+                }
+            }
+            Panel {
+                visible: guardPage.advanced
+                Heading { text: "Regras salvas" }
+                Note { visible: !(guardPage.info.rules || []).length; text: "Nenhuma regra de porta adicionada." }
+                Repeater {
+                    model: guardPage.info.rules || []
+                    delegate: Setting {
+                        id: rule
+                        required property string modelData
+                        title: guardPage.describe(modelData)
+                        description: !guardPage.info.active ? "Estado indisponível" : guardPage.info.mode === "offline"
+                            || (modelData.startsWith("allow") && guardPage.info.mode === "web")
+                            ? "Suspensa neste perfil" : guardPage.info.hits[modelData] + " pacotes desde a aplicação"
+                        Action {
+                            text: "Remover"; enabled: guardPage.ready
+                            Accessible.name: "Remover " + rule.title
+                            onClicked: SevenSystem.guardRequest("remove", rule.modelData)
+                        }
+                    }
+                }
+            }
+            Panel {
+                visible: guardPage.advanced
+                Heading { text: "Bloquear endereço ou rede" }
+                Note { text: "A regra vale nos dois sentidos e também para conexões abertas. Uma rede pode incluir vários sites." }
+                RowLayout {
+                    Layout.fillWidth: true
+                    Field {
+                        id: ip
+                        objectName: "guardIp"
+                        placeholderText: "IP ou rede CIDR"
+                        onAccepted: if (blockButton.enabled) blockButton.click()
+                    }
+                    Action {
+                        id: blockButton
+                        text: "Bloquear"; primary: true
+                        enabled: guardPage.ready && ip.text.trim().length > 0
+                        onClicked: { SevenSystem.guardRequest("block", ip.text.trim()); ip.clear() }
+                    }
+                }
+                Repeater {
+                    model: guardPage.info.blocked || []
+                    delegate: RowLayout {
+                        id: block
+                        required property string modelData
+                        Layout.fillWidth: true
+                        Caption { text: block.modelData; Layout.fillWidth: true }
+                        Action {
+                            text: "Remover"; enabled: guardPage.ready
+                            Accessible.name: "Remover " + block.modelData
+                            onClicked: SevenSystem.guardRequest("unblock", block.modelData)
+                        }
+                    }
+                }
+            }
+            Panel {
+                visible: !guardPage.advanced
+                Setting {
+                    icon: "seven-browser"; title: "Seven Guard no navegador"
+                    description: "Use o escudo ao lado do endereço ou Ctrl + Shift + G para gerenciar rastreadores, domínios e HTTPS."
+                    Action { text: "Abrir"; onClicked: SevenSystem.openBrowser("", true) }
+                }
+            }
+            Panel {
+                visible: !guardPage.advanced
+                Heading { text: "Abrir sem rede" }
+                Note { text: "Isole a rede IP de um novo aplicativo e dos seus processos. Arquivos e serviços locais continuam acessíveis." }
+                RowLayout {
+                    Action { text: "Terminal"; onClicked: failed.visible = !SevenSystem.launchOffline("seven-terminal") }
+                    Action { text: "Navegador privado"; onClicked: failed.visible = !SevenSystem.launchOffline("seven-browser") }
+                }
+                Note { id: failed; visible: false; text: "Não foi possível iniciar o aplicativo." }
             }
         }
     }

@@ -1,0 +1,88 @@
+# Steam no Seven OS
+
+Use a sessão **seven** no sistema instalado em disco. Reserve 8 GiB livres
+antes da primeira abertura e espaço adicional para jogos e versões do
+Proton. A sessão Live e o modo de recuperação recusam a preparação.
+
+Abra **Iniciar → Jogos → Preparar Steam** e confirme em **Baixar e preparar**.
+Quando terminar, selecione **Abrir Steam**. Na primeira abertura, o
+instalador do Debian pergunta se você deseja baixar o cliente
+proprietário. Confira os termos da Valve e só então confirme. O Seven
+não inclui o cliente, jogos ou credenciais. Para usar o Proton, selecione
+uma ferramenta de compatibilidade nas propriedades do jogo na Steam.
+
+## Diagnóstico
+
+Na sessão gráfica, execute os comandos abaixo separadamente. O primeiro
+retorna 0 quando o ambiente está pronto, 1 quando precisa de instalação
+ou 2 quando está indisponível. A preparação não abre o cliente.
+
+```sh
+seven-steam status
+seven-steam prepare
+seven-steam launch
+```
+
+Em caso de falha, confira a conexão, a data, o espaço em disco e
+`journalctl -b -u seven-steam-prepare`. A preparação pode demorar em uma
+conexão lenta. O comando `launch` permanece em execução enquanto a Steam
+estiver aberta. Para encerrar, use **Steam → Sair**.
+
+Se a rede exige um proxy HTTPS, o administrador deve configurar
+`https_proxy` e, se necessário, `no_proxy` na seção `[Service]` de um
+arquivo complementar da unidade `seven-steam-prepare.service`. O APT
+usa os certificados do Seven para a conexão inicial e verifica as
+assinaturas do Debian. A unidade não herda a configuração de proxy da
+sessão gráfica. Essa configuração vale para o preparo do ambiente.
+
+## Funcionamento
+
+- O kernel do Seven já oferece emulação IA32, namespaces de usuário,
+  seccomp e NTSYNC. O Buildroot continua x86-64. O pacote acrescenta
+  scripts, uma regra de autorização e uma unidade de preparação.
+- Apenas o início de uma unidade fixa do systemd é delegado ao usuário
+  seven. O serviço não lê arquivos da conta. A [base Debian 13](https://github.com/debuerreotype/docker-debian-artifacts/tree/487d9833dca11a746bb161bf9c7d7277a17c41b3/trixie/slim)
+  usa revisão, tamanho e SHA-256 fixos. O APT usa índices assinados de
+  trixie e trixie-security. Pacotes e versões dependem da data da instalação.
+  Inclui o [steam-installer](https://packages.debian.org/trixie/steam-installer),
+  que verifica o download inicial da Valve por SHA-256.
+- O serviço publica a árvore em `/var/lib/seven-steam/trixie-v1` somente
+  depois de verificar as dependências e executar o carregador i386.
+  Para atualizar as bibliotecas, o administrador pode encerrar a Steam,
+  mover essa pasta para um backup fora do diretório e refazer o preparo.
+  Não há atualização automática desses pacotes. O cliente se atualiza
+  separadamente.
+- O cliente roda como UID 1000 via Bubblewrap, em uma raiz somente leitura,
+  com D-Bus próprio e acesso à rede. O único diretório pessoal compartilhado
+  para gravação é `~/.local/share/seven/steam`. Ele contém o perfil, os
+  jogos e dados salvos. Inclua-o no backup do usuário.
+- O Xwayland abre uma janela de 1280 × 720 no compositor do Seven.
+  A pilha Mesa inclui OpenGL e Vulkan de 32 e 64 bits. A aceleração depende
+  da GPU, do firmware e dos drivers carregados. A saída de áudio usa o
+  servidor PulseAudio do PipeWire. O compartilhamento dos sockets da
+  sessão implica confiança nos aplicativos executados.
+- Drivers NVIDIA proprietários, Steam Input, VR, anticheat e jogos
+  específicos ainda precisam de validação. Não são expostos os dispositivos
+  de entrada brutos do host. O suporte ao Proton depende também dos
+  requisitos de cada jogo.
+
+## Testes
+
+Execute `python3 seven/tests/test-seven-steam.py` na raiz do repositório
+para os testes sem rede. Para testar uma instalação nova na sessão gráfica,
+use uma conta de teste e um disco descartável com espaço suficiente.
+
+1. Confira que `seven-steam status` retorna 1. Execute `seven-steam prepare`
+   como usuário seven e confirme que o status passa a 0.
+2. Na mesma sessão, execute `python3 -I seven/tests/check-steam-runtime.py`.
+   Ele verifica as bibliotecas e os dois carregadores, o diretório de perfil,
+   o isolamento e a criação de outro namespace pelo Bubblewrap. Não baixa
+   nem abre o cliente. O resultado esperado é `SEVEN_STEAM_RUNTIME_OK`.
+3. Execute `seven-steam launch` e confirme a abertura da janela de instalação.
+   Cancele o diálogo para terminar o teste sem baixar o cliente proprietário.
+4. Reinicie o Seven, verifique novamente o status e repita o teste sem rede.
+   Confirme também que o modo Live bloqueia a instalação.
+
+A homologação de jogos requer outra etapa. Com autorização para instalar
+o cliente, confira o áudio, teste um jogo nativo e outro com Proton, encerre
+a sessão e verifique a persistência após reiniciar.

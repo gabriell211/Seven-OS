@@ -456,6 +456,12 @@ QVariantMap SystemBridge::androidApps() const
 
 bool SystemBridge::launch(const QString &program)
 {
+    if (program == "seven-guard") {
+        if (isInstalled("seven-settings") && startClient("/usr/bin/seven-settings", {"--guard"}))
+            return true;
+        emit operationFailed(tr("Não foi possível abrir o Seven Guard."));
+        return false;
+    }
     if (program == "seven-setup") {
         if (liveSession() && startClient(setupProgram, {"--install"})) return true;
         emit operationFailed(tr("Não foi possível abrir o instalador do Seven OS."));

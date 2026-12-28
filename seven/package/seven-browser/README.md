@@ -23,6 +23,7 @@ a busca ao provedor escolhido quando você confirma o texto.
 | Ctrl+Tab, Ctrl+Shift+Tab | Próxima aba ou anterior |
 | Ctrl+1 a Ctrl+8, Ctrl+9 | Selecionar aba por posição ou ir à última |
 | Ctrl+N, Ctrl+Shift+N | Nova janela ou janela privada |
+| Ctrl+Shift+G | Abrir o Seven Guard |
 | Ctrl+D, Ctrl+B | Alternar o favorito ou abrir os favoritos |
 | Ctrl+H, Ctrl+J | Consultar histórico ou downloads |
 | Ctrl+F | Procurar na página |
@@ -30,6 +31,36 @@ a busca ao provedor escolhido quando você confirma o texto.
 | Ctrl++, Ctrl+-, Ctrl+0 | Ampliar, reduzir ou restaurar zoom |
 | Alt+←, Alt+→ | Voltar ou avançar |
 | F11 | Alternar tela cheia se o compositor permitir |
+
+## Seven Guard no navegador
+
+Clique no escudo ao lado da barra de endereços, escolha **Seven Guard** no menu
+ou pressione **Ctrl+Shift+G**. O painel mostra os bloqueios da aba atual até
+99 e indica 99+ a partir do centésimo. Fechar a aba descarta o contador.
+
+- **Bloquear rastreadores** vem ativado. A lista local em `files/src/guard.cpp`
+  inclui 16 domínios conhecidos e seus subdomínios. A lista é atualizada com o
+  pacote. Desligar esta opção preserva a prevenção de rastreamento do WebKit.
+- **Somente HTTPS** recusa solicitações HTTP, inclusive em redes locais e
+  localhost. Vem desligado para permitir serviços locais. Endereços públicos
+  digitados sem protocolo já usam HTTPS por padrão.
+- Em **Domínios bloqueados**, informe um domínio sem protocolo, caminho ou porta,
+  como `exemplo.com`, e clique em **Bloquear**. A regra abrange também os
+  subdomínios. Endereços IP são tratados individualmente. Use o × para remover
+  a regra. Há espaço para 128 entradas no perfil.
+
+As alterações valem para novas solicitações de todas as janelas. Uma janela
+privada usa as mesmas regras e só permite consulta. Recarregue a página para
+testar as mudanças. Recursos já baixados e conexões abertas podem continuar
+em uso. Bloquear certos serviços pode afetar o funcionamento de alguns sites.
+
+A extensão nativa `seven-guard.so` avalia as solicitações HTTP e HTTPS de páginas
+que o WebKit apresenta ao sinal `send-request`, incluindo scripts, imagens e
+redirecionamentos. A interface também verifica os destinos de navegação. O
+contador registra decisões de bloqueio, não rastreadores únicos. O filtro não
+intercepta certificados nem envia endereços a um serviço de reputação. Outros
+aplicativos, consultas DNS e protocolos fora dessas solicitações não são
+controlados pelo módulo do navegador.
 
 ## Perfil e integração
 
@@ -56,7 +87,10 @@ seven-browser --private
 Execute `bash seven/tests/test-seven-browser.sh` na raiz do projeto em um host
 Linux com as dependências do job `browser-test`. O script cria um perfil
 temporário e usa Xvfb. Se o host impedir a criação de namespaces por Bubblewrap,
-a parte de navegação em localhost é marcada como ignorada.
+a parte de navegação em localhost é marcada como ignorada. Com isolamento
+disponível, o teste permite um script local, inclui o domínio na lista pelo
+painel e verifica que novos scripts e redirecionamentos bloqueados deixam
+de alcançar o servidor, inclusive na janela privada.
 
 O Seven OS usa o WebKitGTK fornecido pelo Buildroot 2026.08. O pacote desativa
 WebRTC e geolocalização. A reprodução de mídia depende dos codecs do GStreamer

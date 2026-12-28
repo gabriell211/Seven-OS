@@ -1,0 +1,116 @@
+#!/usr/bin/python3 -I
+"""Seven desktop entry point. Only the fixed provisioning unit runs as root."""
+
+import fcntl
+import os
+from pathlib import Path
+import shutil
+import subprocess
+import sys
+import time
+
+
+ROOT = Path("/var/lib/seven-steam/trixie-v1")
+PROGRESS = Path("/run/seven-steam/progress")
+UNIT = "seven-steam-prepare.service"
+HOME = Path("/home/seven/.local/share/seven/steam")
+RUNTIME = Path("/run/seven")
+BWRAP = "/usr/bin/bwrap"
+
+
+def status():
+    if os.geteuid() != 1000 or os.getegid() != 1000:
+        return 2, "Entre na sessão do usuário seven para usar a Steam."
+    if {"seven.live=1", "seven.recovery=1"}.intersection(Path("/proc/cmdline").read_text().split()):
+        return 2, "Inicie o Seven OS instalado em disco para usar a Steam."
+    if not os.access(BWRAP, os.X_OK) or not Path("/usr/libexec/seven-steam-prepare").exists():
+        return 2, "A imagem não inclui os componentes necessários para a Steam."
+    if (ROOT / "usr/games/steam").is_file():
+        return 0, "Ambiente pronto. Ao abrir pela primeira vez, confirme a instalação da Steam."
+    storage = ROOT.parent if ROOT.parent.is_dir() else ROOT.parent.parent
+    if shutil.disk_usage(storage).free < 8 * 1024**3:
+        return 2, "Libere 8 GiB no sistema para instalar a Steam, além do espaço dos jogos."
+    return 1, "Prepare o ambiente da Steam. É preciso internet e 8 GiB livres, além dos jogos."
+
+
+def prepare():
+    print("Iniciando a preparação da Steam…", flush=True)
+    last = PROGRESS.stat().st_mtime_ns if PROGRESS.exists() else None
+    with subprocess.Popen(["/usr/bin/systemctl", "--no-ask-password", "start", UNIT],
+                          stdin=subprocess.DEVNULL) as job:
+        while job.poll() is None:
+            try:
+                updated = PROGRESS.stat().st_mtime_ns
+                if updated != last:
+                    print(PROGRESS.read_text(encoding="utf-8").strip(), flush=True)
+                    last = updated
+            except FileNotFoundError:
+                pass
+            time.sleep(0.5)
+        if job.returncode or status()[0] != 0:
+            print("Não foi possível preparar a Steam. Confira a rede, a data e o espaço livre. "
+                  "Veja os detalhes em journalctl -u seven-steam-prepare.", file=sys.stderr)
+            return 2
+    print("Ambiente pronto. Abra a Steam para continuar.")
+    return 0
+
+
+def command():
+    runtime = "/run/user/1000"
+    return [
+        BWRAP, "--unshare-user", "--unshare-pid", "--unshare-ipc", "--unshare-uts",
+        "--new-session", "--ro-bind", str(ROOT), "/", "--dev", "/dev",
+        "--proc", "/proc", "--ro-bind", "/sys", "/sys", "--dev-bind-try", "/dev/dri", "/dev/dri",
+        "--dev-bind-try", "/dev/ntsync", "/dev/ntsync",
+        "--ro-bind", "/etc/resolv.conf", "/etc/resolv.conf",
+        "--tmpfs", "/tmp", "--tmpfs", "/var/tmp", "--tmpfs", "/run",
+        "--perms", "1777", "--dir", "/tmp/.X11-unix",
+        "--perms", "0700", "--dir", runtime,
+        "--ro-bind", str(RUNTIME / "wayland-0"), runtime + "/wayland-0",
+        "--ro-bind-try", str(RUNTIME / "pulse/native"), runtime + "/pulse/native",
+        "--bind", str(HOME), "/home/seven", "--chdir", "/home/seven",
+        "--clearenv", "--setenv", "PATH", "/usr/local/bin:/usr/bin:/bin:/usr/games",
+        "--setenv", "HOME", "/home/seven", "--setenv", "USER", "seven",
+        "--setenv", "LANG", "C.UTF-8", "--setenv", "XDG_RUNTIME_DIR", runtime,
+        "--setenv", "WAYLAND_DISPLAY", "wayland-0",
+        "--setenv", "PULSE_SERVER", "unix:" + runtime + "/pulse/native",
+        "--", "/usr/bin/dbus-run-session", "--", "/usr/local/bin/seven-steam-session",
+    ]
+
+
+def launch():
+    if not (RUNTIME / "wayland-0").is_socket():
+        print("Abra a Steam pela área de trabalho do Seven OS.", file=sys.stderr)
+        return 2
+    HOME.mkdir(mode=0o700, exist_ok=True, parents=True)
+    with (RUNTIME / "steam.lock").open("a") as lock:
+        try:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            print("A Steam já está aberta.", file=sys.stderr)
+            return 2
+        if subprocess.run(command(), stdin=subprocess.DEVNULL).returncode:
+            print("A Steam foi fechada ou não pôde iniciar. Confira a rede e o vídeo.", file=sys.stderr)
+            return 2
+    return 0
+
+
+def main(args):
+    if args not in (["status"], ["prepare"], ["launch"]):
+        print("Uso: seven-steam status | prepare | launch", file=sys.stderr)
+        return 2
+    code, message = status()
+    if args == ["prepare"] and code == 1:
+        return prepare()
+    if args == ["launch"] and code == 0:
+        return launch()
+    print(message, file=sys.stdout if args == ["status"] or code == 0 else sys.stderr)
+    return code
+
+
+if __name__ == "__main__":
+    try:
+        sys.exit(main(sys.argv[1:]))
+    except OSError as error:
+        print("Não foi possível acessar o ambiente da Steam.", error, file=sys.stderr)
+        sys.exit(2)

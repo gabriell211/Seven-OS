@@ -36,6 +36,15 @@ Browser::Browser(GtkApplication *application, bool priv)
         WEBKIT_WEB_CONTEXT(g_object_ref(webkit_web_context_get_default()));
     if (!g_object_get_data(G_OBJECT(context),"initialized")) {
         webkit_web_context_set_sandbox_enabled(context, TRUE);
+        // Only expose the installed extension directory, never the user profile.
+        if (!g_str_has_prefix(SEVEN_GUARD_DIR,"/usr/") && g_file_test(SEVEN_GUARD_DIR,G_FILE_TEST_IS_DIR))
+            webkit_web_context_add_path_to_sandbox(context,SEVEN_GUARD_DIR,TRUE);
+        g_signal_connect(context,"initialize-web-extensions",G_CALLBACK(+[](WebKitWebContext *ctx,gpointer) {
+            webkit_web_context_set_web_extensions_directory(ctx,SEVEN_GUARD_DIR);
+            auto *data = g_variant_ref_sink(profile().guard.serialize());
+            webkit_web_context_set_web_extensions_initialization_user_data(ctx,data);
+            g_variant_unref(data);
+        }),nullptr);
         auto *manager = webkit_web_context_get_website_data_manager(context);
         webkit_website_data_manager_set_itp_enabled(manager, TRUE);
         webkit_website_data_manager_set_tls_errors_policy(manager, WEBKIT_TLS_ERRORS_POLICY_FAIL);
@@ -56,6 +65,9 @@ Browser::Browser(GtkApplication *application, bool priv)
     g_signal_connect(window, "destroy", G_CALLBACK(+[](Widget w, gpointer p) {
         auto *browser = static_cast<Browser *>(p);
         g_object_set_data(G_OBJECT(w), "browser", nullptr);
+        // Timers can run before the deferred destructor, after labels are gone.
+        g_clear_handle_id(&browser->timer,g_source_remove);
+        g_clear_handle_id(&browser->messageTimer,g_source_remove);
         g_signal_handlers_disconnect_by_data(browser->context,browser);
         for (auto &tab : browser->tabs) if (tab->view) g_signal_handlers_disconnect_by_data(tab->view,tab.get());
         browser->dismiss();
@@ -65,8 +77,6 @@ Browser::Browser(GtkApplication *application, bool priv)
 }
 
 Browser::~Browser() {
-    if (timer) g_source_remove(timer);
-    if (messageTimer) g_source_remove(messageTimer);
     if (landscape) g_object_unref(landscape);
     g_object_unref(context);
 }
@@ -136,9 +146,12 @@ void Browser::layout() {
     pack(omni,address,true);
     star = tool("star","Adicionar aos favoritos  Ctrl+D",[this]{mark();},17);
     pack(omni,star);
-    auto *protect = tool("shield","Privacidade e conexão",[this]{siteDetails();},19);
-    replace(protect, icon("shield",19,"#53dacb"));
-    pack(nav,protect);
+    auto *shield = box(false,3);
+    pack(shield,icon("shield",20,"#73ead9"));
+    guardBadge = label("","guard-badge");
+    pack(shield,guardBadge);
+    guardBtn = button(shield,"Seven Guard  Ctrl+Shift+G",[this]{guardPanel();},"guard-button");
+    pack(nav,guardBtn);
     pack(nav,gtk_separator_new(GTK_ORIENTATION_VERTICAL));
     downloadsBtn = tool("download","Downloads  Ctrl+J",[this]{ downloads(); });
     favoriteBtn = tool("bookmark","Favoritos  Ctrl+B",[this]{ links(true); });
@@ -259,10 +272,21 @@ void Browser::open(const string &input) {
     const string url = resolve(input,library.engine);
     if (url.empty()) { message("Digite uma busca ou um endereço HTTP ou HTTPS válido."); return; }
     dismiss();
+    if (!g_file_test(SEVEN_GUARD_DIR "/seven-guard.so",G_FILE_TEST_IS_REGULAR)) {
+        message("O módulo Seven Guard está ausente. Reinstale o Seven Browser.");
+        return;
+    }
     if (!current->view) setupWeb(current);
     current->home = false;
     current->uri = url;
     current->failed = false;
+    current->guardDenied = false;
+    const auto denied = library.guard.check(url);
+    if (denied != GuardBlock::None) {
+        webkit_web_view_stop_loading(current->view);
+        guardBlock(current,url,denied);
+        return;
+    }
     current->title = hostOf(url);
     setText(current->caption,current->title);
     gtk_stack_set_visible_child(GTK_STACK(pages),current->body);
@@ -271,6 +295,36 @@ void Browser::open(const string &input) {
     gtk_entry_set_text(GTK_ENTRY(address),url.c_str());
     webkit_web_view_load_uri(current->view,url.c_str());
     refresh();
+}
+
+void Browser::guardCount(Tab *tab) {
+    if (tab->blocked >= 100) return;
+    ++tab->blocked;
+    if (current == tab) {
+        setText(guardBadge,tab->blocked >= 100 ? "99+" : std::to_string(tab->blocked));
+        gtk_widget_show(guardBadge);
+    }
+}
+
+void Browser::guardBlock(Tab *tab, const string &uri, GuardBlock reason) {
+    guardCount(tab);
+    tab->uri = uri;
+    tab->failed = tab->guardDenied = true;
+    tab->title = "Bloqueado pelo Seven Guard";
+    setText(tab->caption,tab->title);
+    tip(tab->caption,tab->title);
+    string why = reason == GuardBlock::Insecure ? "O modo Somente HTTPS bloqueou esta conexão HTTP."
+        : reason == GuardBlock::Tracker ? "Este domínio está na lista de rastreadores."
+        : "Este domínio está na sua lista de bloqueio.";
+    setText(tab->blockedHost,hostOf(uri));
+    setText(tab->blockedReason,why);
+    gtk_stack_set_visible_child(GTK_STACK(tab->body),tab->blockedPage);
+    if (current == tab) {
+        gtk_stack_set_visible_child(GTK_STACK(pages),tab->body);
+        gtk_entry_set_text(GTK_ENTRY(address),uri.c_str());
+        gtk_widget_grab_focus(guardBtn);
+        refresh();
+    }
 }
 
 void Browser::setupWeb(Tab *t) {
@@ -298,17 +352,47 @@ void Browser::setupWeb(Tab *t) {
     gtk_widget_set_halign(retry, GTK_ALIGN_CENTER);
     pack(t->error,retry);
     gtk_container_add(GTK_CONTAINER(t->body),t->error);
+
+    t->blockedPage = box(true,14,"guard-page");
+    gtk_widget_set_valign(t->blockedPage,GTK_ALIGN_CENTER);
+    gtk_widget_set_halign(t->blockedPage,GTK_ALIGN_CENTER);
+    pack(t->blockedPage,icon("shield",52,"#7cebdd"));
+    pack(t->blockedPage,label("Seven Guard","guard-brand"));
+    pack(t->blockedPage,label("Acesso bloqueado","guard-heading"));
+    t->blockedHost = label("","guard-host");
+    gtk_label_set_max_width_chars(GTK_LABEL(t->blockedHost),36);
+    gtk_label_set_ellipsize(GTK_LABEL(t->blockedHost),PANGO_ELLIPSIZE_MIDDLE);
+    t->blockedReason = label("","guard-reason");
+    gtk_label_set_max_width_chars(GTK_LABEL(t->blockedReason),44);
+    gtk_label_set_line_wrap(GTK_LABEL(t->blockedReason),TRUE);
+    gtk_label_set_justify(GTK_LABEL(t->blockedReason),GTK_JUSTIFY_CENTER);
+    pack(t->blockedPage,t->blockedHost);
+    pack(t->blockedPage,t->blockedReason);
+    auto *actions = box(false,8,"guard-actions");
+    gtk_widget_set_halign(actions,GTK_ALIGN_CENTER);
+    pack(actions,button(label("Tentar novamente"),"Tentar novamente",[this,t]{open(t->uri);},"guard-retry"));
+    pack(actions,button(label("Ver regras"),"Ver regras do Seven Guard",[this]{guardPanel();},"guard-rules"));
+    pack(t->blockedPage,actions);
+    gtk_container_add(GTK_CONTAINER(t->body),t->blockedPage);
     gtk_widget_show_all(t->body);
+    g_signal_connect(t->view,"user-message-received",G_CALLBACK(+[](WebKitWebView*,WebKitUserMessage *msg,gpointer p)->gboolean {
+        auto *tab = static_cast<Tab*>(p);
+        const char *name = webkit_user_message_get_name(msg);
+        if (!g_strcmp0(name,"seven-guard-ready")) tab->guardReady = true;
+        else if (!g_strcmp0(name,"seven-guard-block")) tab->owner->guardCount(tab);
+        else return FALSE;
+        return TRUE;
+    }),t);
     g_signal_connect(t->view,"load-changed",G_CALLBACK(+[](WebKitWebView *view, WebKitLoadEvent state, gpointer p){
         auto *tab = static_cast<Tab*>(p);
         auto *b = tab->owner;
         if (state == WEBKIT_LOAD_STARTED) {
-            tab->failed = false;
+            tab->failed = tab->guardDenied = false;
             gtk_stack_set_visible_child(GTK_STACK(tab->body),GTK_WIDGET(view));
         }
         auto *uri = webkit_web_view_get_uri(view);
         if (uri && !tab->failed) tab->uri = webAddress(uri) ? uri : "about:blank";
-        if (state == WEBKIT_LOAD_COMMITTED) {
+        if (state == WEBKIT_LOAD_COMMITTED && !tab->failed) {
             tab->title = hostOf(tab->uri);
             setText(tab->caption,tab->title);
         }
@@ -339,7 +423,7 @@ void Browser::setupWeb(Tab *t) {
     g_signal_connect(t->view,"notify::title",G_CALLBACK(+[](WebKitWebView *view, GParamSpec*, gpointer p) {
         auto *tab = static_cast<Tab*>(p);
         const char *title = webkit_web_view_get_title(view);
-        if (title && *title) {
+        if (!tab->guardDenied && title && *title) {
             gchar *shortTitle = g_utf8_substring(title,0,std::min<glong>(g_utf8_strlen(title,-1),180));
             tab->title = shortTitle;
             g_free(shortTitle);
@@ -368,6 +452,7 @@ void Browser::setupWeb(Tab *t) {
             g_error_matches(err, WEBKIT_POLICY_ERROR, WEBKIT_POLICY_ERROR_FRAME_LOAD_INTERRUPTED_BY_POLICY_CHANGE))
             return TRUE;
         auto *tab = static_cast<Tab*>(p);
+        if (tab->guardDenied) return TRUE;
         tab->failed = true;
         if (uri && webAddress(uri)) tab->uri = uri;
         setText(tab->notice,"Confira o endereço e sua conexão.\n" + string(err->message));
@@ -378,11 +463,12 @@ void Browser::setupWeb(Tab *t) {
     g_signal_connect(t->view,"web-process-terminated",G_CALLBACK(+[](WebKitWebView*,WebKitWebProcessTerminationReason,gpointer p) {
         auto *tab = static_cast<Tab*>(p);
         tab->failed = true;
+        tab->guardReady = false;
         setText(tab->notice,"O processo da página foi interrompido.");
         gtk_stack_set_visible_child(GTK_STACK(tab->body),tab->error);
         if (tab->owner->current == tab) tab->owner->refresh();
     }),t);
-    g_signal_connect(t->view,"decide-policy",G_CALLBACK(+[](WebKitWebView*, WebKitPolicyDecision *decision,
+    g_signal_connect(t->view,"decide-policy",G_CALLBACK(+[](WebKitWebView *view, WebKitPolicyDecision *decision,
         WebKitPolicyDecisionType type, gpointer p)->gboolean {
         auto *tab = static_cast<Tab*>(p);
         if (type == WEBKIT_POLICY_DECISION_TYPE_RESPONSE) {
@@ -404,6 +490,18 @@ void Browser::setupWeb(Tab *t) {
             webkit_policy_decision_ignore(decision);
             return TRUE;
         }
+        const auto reason = tab->owner->library.guard.check(uri);
+        if (reason != GuardBlock::None) {
+            // Do not replace the entire page for an embedded frame.
+            if (!g_strcmp0(webkit_web_view_get_uri(view),uri) || webkit_navigation_action_is_user_gesture(action))
+                tab->owner->guardBlock(tab,uri,reason);
+            else {
+                tab->owner->guardCount(tab);
+                if (tab->owner->current == tab) tab->owner->message("Seven Guard bloqueou um endereço nesta aba.");
+            }
+            webkit_policy_decision_ignore(decision);
+            return TRUE;
+        }
         if (webAddress(uri) || g_str_has_prefix(uri,"about:blank") || g_str_has_prefix(uri,"blob:") ||
             g_str_has_prefix(uri,"about:srcdoc") || g_str_has_prefix(uri,"data:")) return FALSE;
         webkit_policy_decision_ignore(decision);
@@ -412,6 +510,8 @@ void Browser::setupWeb(Tab *t) {
 }
 
 void Browser::refresh() {
+    show(guardBadge,current->blocked > 0);
+    setText(guardBadge,current->blocked >= 100 ? "99+" : std::to_string(current->blocked));
     auto *v = current->view;
     bool page = v && !current->home;
     bool busy = page && webkit_web_view_is_loading(v) && !current->failed;
@@ -489,6 +589,7 @@ bool Browser::shortcut(GdkEventKey *e) {
             gtk_widget_grab_focus(address);
             gtk_editable_select_region(GTK_EDITABLE(address),0,-1); break;
         case GDK_KEY_d: mark(); break;
+        case GDK_KEY_g: if (!shift) return false; guardPanel(); break;
         case GDK_KEY_h: links(false); break;
         case GDK_KEY_j: downloads(); break;
         case GDK_KEY_b: links(true); break;

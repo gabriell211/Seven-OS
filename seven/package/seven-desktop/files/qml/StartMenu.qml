@@ -143,7 +143,7 @@ GlassPanel {
             required property string modelData
             required property int index
             readonly property bool android: modelData.startsWith("android:")
-            readonly property bool pinnable: !android && modelData !== "seven-setup"
+            readonly property bool pinnable: !android && modelData !== "seven-setup" && modelData !== "seven-guard"
             readonly property bool pinned: pinnable && SevenSystem.pinnedApps.includes(modelData)
             width: apps.cellWidth
             height: apps.cellHeight

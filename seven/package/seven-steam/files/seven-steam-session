@@ -1,0 +1,32 @@
+#!/bin/sh
+# Executed inside the read-only multiarch root by the desktop account.
+set -eu
+[ "$(id -u)" = 1000 ] || exit 2
+export DISPLAY=:71 XAUTHORITY="$XDG_RUNTIME_DIR/Xauthority"
+umask 077
+touch "$XAUTHORITY"
+xauth add "$DISPLAY" MIT-MAGIC-COOKIE-1 "$(mcookie)"
+Xwayland "$DISPLAY" -geometry 1280x720 -nolisten tcp -auth "$XAUTHORITY" -noreset &
+server=$!
+cleanup() {
+    if [ -n "${wm:-}" ]; then kill "$wm" 2>/dev/null || :; fi
+    kill "$server" 2>/dev/null || :
+}
+trap cleanup EXIT
+trap 'exit 1' HUP INT TERM
+for attempt in $(seq 1 200); do
+    if xdpyinfo >/dev/null 2>&1; then break; fi
+    kill -0 "$server" || exit 1
+    sleep 0.1
+done
+if ! xdpyinfo >/dev/null 2>&1; then
+    echo "Não foi possível abrir a janela da Steam no Xwayland." >&2
+    exit 1
+fi
+unset WAYLAND_DISPLAY
+export XDG_SESSION_TYPE=x11 GDK_BACKEND=x11
+# GTK's installer dialog needs a software renderer in a VM without a GPU.
+if [ ! -d /dev/dri ]; then export GSK_RENDERER=cairo; fi
+openbox --sm-disable &
+wm=$!
+/usr/games/steam

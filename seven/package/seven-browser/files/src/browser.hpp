@@ -8,10 +8,11 @@
 class Browser;
 struct Tab {
     Browser *owner;
-    Widget chip{}, caption{}, favicon{}, body{}, error{}, notice{};
+    Widget chip{}, caption{}, favicon{}, body{}, error{}, notice{}, blockedPage{}, blockedHost{}, blockedReason{};
     WebKitWebView *view{};
     string uri, draft, title = "Nova aba";
-    bool home = true, failed = false;
+    bool home = true, failed = false, guardReady = false, guardDenied = false;
+    unsigned blocked = 0;
 };
 struct Transfer {
     string name, status;
@@ -38,7 +39,7 @@ private:
     std::vector<std::unique_ptr<Tab>> tabs;
     Tab *current{};
     std::vector<string> closed;
-    Widget root{}, tabBar{}, tabScroll{}, pages{}, home{}, address{}, back{}, forward{}, reload{}, star{}, site{},
+    Widget root{}, tabBar{}, tabScroll{}, pages{}, home{}, address{}, back{}, forward{}, reload{}, star{}, site{}, guardBtn{}, guardBadge{},
         menuBtn{}, findBox{}, findEntry{}, bar{}, homeEntry{}, provider{}, shortcuts{}, timeText{}, dateText{},
         wallpaper{}, info{}, pop{}, favoriteBtn{}, downloadsBtn{}, tabsBtn{}, privateTag{};
     GdkPixbuf *landscape{};
@@ -59,6 +60,10 @@ private:
     void watchDownloads();
     void searchPage();
     void siteDetails();
+    void guardPanel();
+    bool applyGuard(const GuardRules &rules);
+    void guardBlock(Tab *tab, const string &uri, GuardBlock reason);
+    void guardCount(Tab *tab);
     void message(const string &text);
     void zoom(double amount);
     void fullScreen();
