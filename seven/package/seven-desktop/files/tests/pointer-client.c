@@ -90,7 +90,7 @@ static void resized(void *d, struct xdg_toplevel *t, int32_t w, int32_t h, struc
 static void close_window(void *d, struct xdg_toplevel *t) {}
 static const struct xdg_toplevel_listener window_events = { .configure = resized, .close = close_window };
 
-int main(void)
+int main(int argc, char **argv)
 {
     struct wl_display *display = wl_display_connect(NULL);
     assert(display);
@@ -108,11 +108,14 @@ int main(void)
     xdg_surface_add_listener(xdg, &shell_events, NULL);
     struct xdg_toplevel *top = xdg_surface_get_toplevel(xdg);
     xdg_toplevel_add_listener(top, &window_events, NULL);
-    xdg_toplevel_set_app_id(top, "probe.exe");
-    xdg_toplevel_set_title(top, "Seven pointer test");
+    // Frame regression probes use the portrait size of the Waydroid test APK.
+    const bool portrait = argc == 2;
+    xdg_toplevel_set_app_id(top, portrait ? argv[1] : "probe.exe");
+    xdg_toplevel_set_title(top, portrait ? "Seven Prova" : "Seven pointer test");
     wl_surface_commit(surface);
     while (!configured) assert(wl_display_dispatch(display) >= 0);
-    enum { width = 400, height = 300, bytes = width * height * 4 };
+    const int width = portrait ? 405 : 400, height = portrait ? 540 : 300;
+    const int bytes = width * height * 4;
     int fd = memfd_create("seven-pointer-test", MFD_CLOEXEC);
     assert(fd >= 0 && ftruncate(fd, bytes) == 0);
     uint32_t *pixels = mmap(NULL, bytes, PROT_WRITE, MAP_SHARED, fd, 0);

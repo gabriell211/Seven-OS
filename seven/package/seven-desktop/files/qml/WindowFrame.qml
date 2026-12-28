@@ -20,12 +20,11 @@ Item {
     readonly property var toplevel: client ? client.toplevel : null
     readonly property string clientIcon: toplevel && typeof SevenIcons !== "undefined"
                                          ? SevenIcons.iconFor(toplevel, SevenIcons.revision) : ""
-    // Wine paints its own non-client area and does not negotiate xdg-decoration.
-    // Keep the Wayland surface at its committed size instead of surrounding
-    // the program's own caption and buttons with another title and empty space.
-    readonly property bool wineFrame: !!toplevel && toplevel.decorationMode !== XdgToplevel.ServerSideDecoration
-                                     && /\.exe$/i.test(toplevel.appId)
-    readonly property bool nativeSize: wineFrame && !expanded && view.width > 0 && view.height > 0
+    // Wine and Waydroid multi-window clients draw their own caption and
+    // controls. Keep their committed size unless they request server decoration.
+    readonly property bool clientFrame: !!toplevel && toplevel.decorationMode !== XdgToplevel.ServerSideDecoration
+                                       && (/\.exe$/i.test(toplevel.appId) || /^waydroid\..+/i.test(toplevel.appId))
+    readonly property bool nativeSize: clientFrame && !expanded && view.width > 0 && view.height > 0
     readonly property string caption: toplevel ? (toplevel.title || toplevel.appId || "Aplicativo") : ""
     readonly property string appKey: {
         const key = toplevel ? toplevel.appId.toLowerCase() : ""
@@ -49,12 +48,12 @@ Item {
         const size = Qt.size(Math.max(1, width), Math.max(1, height - titleBar.height))
         if (fullscreen) toplevel.sendFullscreen(size)
         else if (maximized) toplevel.sendMaximized(size)
-        else if (wineFrame) toplevel.sendUnmaximized()
+        else if (clientFrame) toplevel.sendUnmaximized()
         else toplevel.sendUnmaximized(size)
     }
     onWidthChanged: configureLater.restart()
     onHeightChanged: configureLater.restart()
-    onWineFrameChanged: configureLater.restart()
+    onClientFrameChanged: configureLater.restart()
     onExpandedChanged: configureLater.restart()
     onFullscreenChanged: configureLater.restart()
     Component.onCompleted: configure()
@@ -88,7 +87,7 @@ Item {
         id: titleBar
         width: parent.width
         height: visible ? (frame.host.compact ? 36 : 41) : 0
-        visible: !frame.fullscreen && !frame.wineFrame
+        visible: !frame.fullscreen && !frame.clientFrame
         radius: frame.maximized ? 0 : 15
         color: frame.host.light ? "#f4f7fc" : "#111c2d"
         Rectangle {
@@ -161,7 +160,7 @@ Item {
         onSurfaceDestroyed: frame.destroyedByClient()
     }
     MouseArea {
-        visible: !frame.expanded && !frame.wineFrame
+        visible: !frame.expanded && !frame.clientFrame
         width: 14; height: 14
         anchors.right: parent.right; anchors.bottom: parent.bottom
         cursorShape: Qt.SizeFDiagCursor

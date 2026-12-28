@@ -59,3 +59,25 @@ finally:
     client.stdin.close()
     assert client.wait(timeout=3) == 0
 print("SEVEN_POINTER_OK")
+
+
+def check_frame(app_id, left, top):
+    # The same portrait buffer must be centered by its own size for Waydroid.
+    # A normal client still starts under the compositor's caption and border.
+    client = subprocess.Popen([sys.argv[1], app_id], stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True)
+    try:
+        read(client, "")
+        time.sleep(.35)
+        for x, y in ((2, 2), (402, 537)):
+            input_event("mousemove", left + x, top + y)
+            snap = read(client)
+            assert snap.inside and (snap.x, snap.y) == (x, y), (app_id, snap)
+        read(client, "destroy")
+    finally:
+        client.stdin.close()
+        assert client.wait(timeout=3) == 0
+    print("SEVEN_FRAME_OK", app_id, "405x540", left, top)
+
+
+check_frame("os.seven.prova", 110, 65)
+check_frame("waydroid.os.seven.prova", 438, 78)
