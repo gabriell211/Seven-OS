@@ -19,8 +19,8 @@ ln -s ../seven-qa.service "$tmp/inject/etc/systemd/system/multi-user.target.want
 cat >"$tmp/inject/etc/systemd/system/seven-qa.service" <<'UNIT'
 [Unit]
 Description=Test Seven installer on blank QEMU disk
-Requires=seven-installer.service
-After=seven-installer.service
+Requires=seven-installer.service seven-desktop.service
+After=seven-installer.service seven-desktop.service
 ConditionVirtualization=vm
 ConditionKernelCommandLine=seven.qa=install
 
@@ -70,7 +70,12 @@ while True:
     status = json.loads(service.Status())
 require(int(Path('/sys/class/block/nvme0n1p3/size').read_text()) * 512 > 15*1024**3, 'no expansion')
 print('SEVEN_INSTALL_OK')
+require(Path('/run/seven/wayland-0').is_socket(), "missing Wayland socket")
+subprocess.run(["setpriv", "--reuid=seven", "--regid=seven", "--init-groups", "--no-new-privs",
+                "dbus-run-session", "--", "/usr/bin/python3", "-I", "-u", "/usr/libexec/seven-browser-qa"],
+               check=True, timeout=240)
 PY
+install -m 0644 "$here/guard-browser-guest.py" "$tmp/inject/usr/libexec/seven-browser-qa"
 cp "$images/seven-initramfs.cpio.gz" "$tmp/installer.gz"
 (cd "$tmp/inject" && find . -mindepth 1 -print0 | cpio --null --quiet -o -H newc --owner=0:0 | gzip -1) >>"$tmp/installer.gz"
 # Use only file-backed devices in this private temporary directory.
@@ -80,6 +85,7 @@ accel=(-accel tcg -cpu Nehalem -smp 1)
 if [[ -r /dev/kvm && -w /dev/kvm ]]; then accel=(-accel kvm -accel tcg -cpu Nehalem -smp 2); fi
 timeout --kill-after=15s 2400s qemu-system-x86_64 "${accel[@]}" -machine q35 -m 6144 -display none \
     -nic none -monitor none -serial stdio -no-reboot -vga none -device virtio-vga \
+    -device virtio-keyboard-pci -device virtio-tablet-pci \
     -smbios type=1,product=SevenOS-Disposable \
     -kernel "$images/seven-kernel" -initrd "$tmp/installer.gz" \
     -append 'rdinit=/init rootfstype=ramfs seven.live=1 seven.qa=install console=ttyS0 loglevel=3 panic=1 systemd.unit=multi-user.target' \
@@ -87,6 +93,9 @@ timeout --kill-after=15s 2400s qemu-system-x86_64 "${accel[@]}" -machine q35 -m 
     -drive "if=none,id=empty,format=raw,file=$tmp/images/seven-os.img" \
     -device nvme,drive=empty,serial=SEVENQAEMPTY | tr -d '\r' | tee "$log"
 grep -Fxq 'SEVEN_INSTALL_OK' "$log"
+browser=0
+grep -Fxq 'SEVEN_GUARD_BROWSER_OK' "$log" || browser=1
 # Boot through the installed EFI loader and exercise the same desktop checks.
 trap 'cp "$tmp/logs/boot-disk.log" "$build/logs/installed.log" 2>/dev/null || true; rm -rf -- "$tmp"' EXIT
 SEVEN_BUILD_DIR="$tmp" bash "$here/test-boot.sh" disk
+exit "$browser"
