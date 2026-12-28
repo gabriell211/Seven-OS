@@ -1,0 +1,8 @@
+config BR2_PACKAGE_SEVEN_MAIL
+	bool "Seven Mail"
+	depends on BR2_PACKAGE_LIBGTK3_WAYLAND
+	depends on BR2_PACKAGE_PYTHON_GOBJECT
+	depends on BR2_PACKAGE_PYTHON3_SSL
+	select BR2_PACKAGE_SHARED_MIME_INFO
+	help
+	  Desktop mail client for IMAP, SMTP, mailto links and local EML files.

@@ -89,6 +89,13 @@ Library::Library() {
     twilight = g_key_file_get_boolean(cfg, "ui", "twilight", nullptr);
     guard.trackers = !g_key_file_get_boolean(cfg,"guard","allowTrackers",nullptr);
     guard.httpsOnly = g_key_file_get_boolean(cfg,"guard","httpsOnly",nullptr);
+    guard.privacySignal = !g_key_file_get_boolean(cfg,"guard","disablePrivacySignal",nullptr);
+    auto **exceptions = g_key_file_get_string_list(cfg,"guard","trackerExceptions",nullptr,nullptr);
+    for (size_t i=0; exceptions && exceptions[i] && i<GuardRules::maxDomains; ++i) {
+        auto name = GuardRules::normalize(exceptions[i]);
+        if (!name.empty()) guard.trackerExceptions.insert(name);
+    }
+    g_strfreev(exceptions);
     auto **blocked = g_key_file_get_string_list(cfg,"guard","domains",nullptr,nullptr);
     for (size_t i = 0; blocked && blocked[i] && i < GuardRules::maxDomains; ++i) {
         auto name = GuardRules::normalize(blocked[i]);
@@ -116,6 +123,10 @@ bool Library::save() const {
     g_key_file_set_boolean(cfg, "ui", "twilight", twilight);
     g_key_file_set_boolean(cfg,"guard","allowTrackers",!guard.trackers);
     g_key_file_set_boolean(cfg,"guard","httpsOnly",guard.httpsOnly);
+    g_key_file_set_boolean(cfg,"guard","disablePrivacySignal",!guard.privacySignal);
+    std::vector<const char*> exceptions;
+    for (const auto &name : guard.trackerExceptions) exceptions.push_back(name.c_str());
+    if (!exceptions.empty()) g_key_file_set_string_list(cfg,"guard","trackerExceptions",exceptions.data(),exceptions.size());
     std::vector<const char*> domains;
     for (const auto &domain : guard.domains) domains.push_back(domain.c_str());
     if (!domains.empty()) g_key_file_set_string_list(cfg,"guard","domains",domains.data(),domains.size());

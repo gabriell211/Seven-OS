@@ -39,8 +39,14 @@ ou pressione **Ctrl+Shift+G**. O painel mostra os bloqueios da aba atual até
 99 e indica 99+ a partir do centésimo. Fechar a aba descarta o contador.
 
 - **Bloquear rastreadores** vem ativado. A lista local em `files/src/guard.cpp`
-  inclui 16 domínios conhecidos e seus subdomínios. A lista é atualizada com o
+  inclui domínios conhecidos e seus subdomínios. A lista é atualizada com o
   pacote. Desligar esta opção preserva a prevenção de rastreamento do WebKit.
+- O painel mostra bloqueios por categoria. É possível conceder exceção de
+  rastreamento a um host exato. O bloqueio manual e o modo HTTPS continuam
+  valendo. O sinal de privacidade global `Sec-GPC: 1` expressa a preferência
+  do usuário aos sites HTTP e HTTPS. A resposta depende de cada site.
+- Um clique em um link de e-mail abre o aplicativo padrão para revisão.
+  Redirecionamentos automáticos para o aplicativo são recusados.
 - **Somente HTTPS** recusa solicitações HTTP, inclusive em redes locais e
   localhost. Vem desligado para permitir serviços locais. Endereços públicos
   digitados sem protocolo já usam HTTPS por padrão.

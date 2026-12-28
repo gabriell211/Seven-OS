@@ -157,7 +157,7 @@ Item {
                         width: Math.min(task.width - 3, bar.tile - 10)
                         height: width
                         sourceSize: Qt.size(96,96)
-                        source: bar.host.icon(task.modelData.key)
+                        source: (task.modelData.frame && task.modelData.frame.clientIcon) || bar.host.icon(task.modelData.key)
                         anchors.centerIn: parent
                         anchors.verticalCenterOffset: task.hovered ? -4 : -1
                         scale: task.pressed ? 0.9 : task.hovered ? 1.12 : 1

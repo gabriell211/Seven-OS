@@ -13,11 +13,19 @@ Item {
     property bool fullscreen: false
     property real normalWidth: Math.min(1060, parent.width - (parent.width > 960 ? 94 : 24))
     property real normalHeight: Math.min(706, parent.height - (parent.height > 680 ? 48 : 16))
-    property real posX: Math.round((parent.width - normalWidth) / 2) + index % 4 * 22
-    property real posY: Math.round((parent.height - normalHeight) / 2) + index % 4 * 18
+    property real posX: Math.round((parent.width - width) / 2) + index % 4 * 22
+    property real posY: Math.round((parent.height - height) / 2) + index % 4 * 18
     readonly property bool expanded: maximized || fullscreen
     readonly property bool current: host.activeFrame === frame
     readonly property var toplevel: client ? client.toplevel : null
+    readonly property string clientIcon: toplevel && typeof SevenIcons !== "undefined"
+                                         ? SevenIcons.iconFor(toplevel, SevenIcons.revision) : ""
+    // Wine paints its own non-client area and does not negotiate xdg-decoration.
+    // Keep the Wayland surface at its committed size instead of surrounding
+    // the program's own caption and buttons with another title and empty space.
+    readonly property bool wineFrame: !!toplevel && toplevel.decorationMode !== XdgToplevel.ServerSideDecoration
+                                     && /\.exe$/i.test(toplevel.appId)
+    readonly property bool nativeSize: wineFrame && !expanded && view.width > 0 && view.height > 0
     readonly property string caption: toplevel ? (toplevel.title || toplevel.appId || "Aplicativo") : ""
     readonly property string appKey: {
         const key = toplevel ? toplevel.appId.toLowerCase() : ""
@@ -30,8 +38,8 @@ Item {
     signal destroyedByClient()
     x: expanded ? 0 : Math.max(0, Math.min(posX, parent.width - width))
     y: expanded ? 0 : Math.max(0, Math.min(posY, parent.height - height))
-    width: expanded ? parent.width : Math.min(parent.width, normalWidth)
-    height: fullscreen ? host.height : maximized ? parent.height : Math.min(parent.height, normalHeight)
+    width: expanded ? parent.width : Math.min(parent.width, nativeSize ? view.width : normalWidth)
+    height: fullscreen ? host.height : maximized ? parent.height : Math.min(parent.height, nativeSize ? view.height : normalHeight)
     visible: !minimized
 
     function closeWindow() { if (toplevel) toplevel.sendClose() }
@@ -41,10 +49,12 @@ Item {
         const size = Qt.size(Math.max(1, width), Math.max(1, height - titleBar.height))
         if (fullscreen) toplevel.sendFullscreen(size)
         else if (maximized) toplevel.sendMaximized(size)
+        else if (wineFrame) toplevel.sendUnmaximized()
         else toplevel.sendUnmaximized(size)
     }
     onWidthChanged: configureLater.restart()
     onHeightChanged: configureLater.restart()
+    onWineFrameChanged: configureLater.restart()
     onExpandedChanged: configureLater.restart()
     onFullscreenChanged: configureLater.restart()
     Component.onCompleted: configure()
@@ -77,8 +87,8 @@ Item {
     Rectangle {
         id: titleBar
         width: parent.width
-        height: frame.fullscreen ? 0 : frame.host.compact ? 36 : 41
-        visible: !frame.fullscreen
+        height: visible ? (frame.host.compact ? 36 : 41) : 0
+        visible: !frame.fullscreen && !frame.wineFrame
         radius: frame.maximized ? 0 : 15
         color: frame.host.light ? "#f4f7fc" : "#111c2d"
         Rectangle {
@@ -91,7 +101,7 @@ Item {
             x: 14
             anchors.verticalCenter: parent.verticalCenter
             width: 22; height: width
-            source: frame.host.icon(frame.appKey)
+            source: frame.clientIcon || frame.host.icon(frame.appKey)
             sourceSize: Qt.size(48,48)
         }
         Text {
@@ -151,7 +161,7 @@ Item {
         onSurfaceDestroyed: frame.destroyedByClient()
     }
     MouseArea {
-        visible: !frame.expanded
+        visible: !frame.expanded && !frame.wineFrame
         width: 14; height: 14
         anchors.right: parent.right; anchors.bottom: parent.bottom
         cursorShape: Qt.SizeFDiagCursor

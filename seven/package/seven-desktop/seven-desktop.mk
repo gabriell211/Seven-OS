@@ -9,7 +9,7 @@ SEVEN_DESKTOP_SITE = $(BR2_EXTERNAL_SEVEN_PATH)/package/seven-desktop/files
 SEVEN_DESKTOP_SITE_METHOD = local
 SEVEN_DESKTOP_LICENSE = MIT
 SEVEN_DESKTOP_LICENSE_FILES = LICENSE
-SEVEN_DESKTOP_DEPENDENCIES = qt6base qt6declarative qt6wayland qt6svg dbus pipewire wireplumber
+SEVEN_DESKTOP_DEPENDENCIES = host-pkgconf host-wayland wayland qt6base qt6declarative qt6wayland qt6svg dbus pipewire wireplumber
 
 define SEVEN_DESKTOP_USERS
 	- - video -1 - - - - -

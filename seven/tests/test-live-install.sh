@@ -74,7 +74,11 @@ require(Path('/run/seven/wayland-0').is_socket(), "missing Wayland socket")
 subprocess.run(["setpriv", "--reuid=seven", "--regid=seven", "--init-groups", "--no-new-privs",
                 "dbus-run-session", "--", "/usr/bin/python3", "-I", "-u", "/usr/libexec/seven-browser-qa"],
                check=True, timeout=240)
+subprocess.run(["setpriv", "--reuid=seven", "--regid=seven", "--init-groups", "--no-new-privs",
+                "dbus-run-session", "--", "/usr/bin/python3", "-I", "-u", "/usr/libexec/seven-mail-qa"],
+               check=True, timeout=360)
 PY
+install -m 0644 "$here/mail-guest.py" "$tmp/inject/usr/libexec/seven-mail-qa"
 install -m 0644 "$here/guard-browser-guest.py" "$tmp/inject/usr/libexec/seven-browser-qa"
 cp "$images/seven-initramfs.cpio.gz" "$tmp/installer.gz"
 (cd "$tmp/inject" && find . -mindepth 1 -print0 | cpio --null --quiet -o -H newc --owner=0:0 | gzip -1) >>"$tmp/installer.gz"
@@ -88,12 +92,13 @@ timeout --kill-after=15s 2400s qemu-system-x86_64 "${accel[@]}" -machine q35 -m 
     -device virtio-keyboard-pci -device virtio-tablet-pci \
     -smbios type=1,product=SevenOS-Disposable \
     -kernel "$images/seven-kernel" -initrd "$tmp/installer.gz" \
-    -append 'rdinit=/init rootfstype=ramfs seven.live=1 seven.qa=install console=ttyS0 loglevel=3 panic=1 systemd.unit=multi-user.target' \
+    -append 'rdinit=/init rootfstype=ramfs seven.live=1 seven.qa=install console=ttyS0 systemd.mask=serial-getty@ttyS0.service systemd.show_status=no loglevel=3 panic=1 systemd.unit=multi-user.target' \
     -cdrom "$images/seven-os-live.iso" \
     -drive "if=none,id=empty,format=raw,file=$tmp/images/seven-os.img" \
     -device nvme,drive=empty,serial=SEVENQAEMPTY | tr -d '\r' | tee "$log"
 grep -Fxq 'SEVEN_INSTALL_OK' "$log"
 browser=0
+grep -Fxq 'SEVEN_MAIL_OK EML' "$log" || browser=1
 grep -Fxq 'SEVEN_GUARD_BROWSER_OK' "$log" || browser=1
 # Boot through the installed EFI loader and exercise the same desktop checks.
 trap 'cp "$tmp/logs/boot-disk.log" "$build/logs/installed.log" 2>/dev/null || true; rm -rf -- "$tmp"' EXIT

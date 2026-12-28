@@ -1,7 +1,8 @@
 [Unit]
 Description=Seven Guard desktop controls
 Requires=seven-guard.service dbus.service
-After=seven-guard.service dbus.service
+Wants=seven-guard-watch.service
+After=seven-guard.service seven-guard-watch.service dbus.service
 
 [Service]
 Type=dbus

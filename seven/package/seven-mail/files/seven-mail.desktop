@@ -1,0 +1,13 @@
+[Desktop Entry]
+Type=Application
+Name=Seven Mail
+GenericName=Cliente de e-mail
+Comment=Leia e escreva mensagens de e-mail
+Exec=/usr/bin/seven-mail %u
+TryExec=/usr/bin/seven-mail
+Icon=seven-mail
+Terminal=false
+Categories=Network;Email;
+MimeType=x-scheme-handler/mailto;message/rfc822;
+Keywords=Correio;Email;Mensagens;IMAP;SMTP;
+StartupNotify=true

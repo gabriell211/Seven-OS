@@ -45,6 +45,16 @@ int main() {
         check(GuardRules::normalize(bad).empty(),bad);
     }
     check(GuardRules::normalize(string(64,'x') + ".test").empty(),"oversize domain label");
+    check(guard.privacySignal && guard.trackerCount() >= 40,"GPC and tracker coverage");
+    guard.trackerExceptions.insert("cdn.doubleclick.net");
+    check(guard.check("https://cdn.doubleclick.net/path") == GuardBlock::None,"exact tracker exception");
+    check(guard.check("https://other.cdn.doubleclick.net/") == GuardBlock::Tracker,"no propagation");
+    guard.domains.insert("doubleclick.net");
+    check(guard.check("https://cdn.doubleclick.net/") == GuardBlock::Domain,"deny wins");
+    guard.domains.clear();
+    guard.httpsOnly = true;
+    check(guard.check("http://cdn.doubleclick.net/") == GuardBlock::Insecure,"HTTPS wins");
+    guard.privacySignal = false;
     guard.trackers = false;
     guard.httpsOnly = true;
     guard.domains = {"blocked.test","::1","xn--bcher-kva.example"};
@@ -61,6 +71,7 @@ int main() {
     copy.update(serialized);
     g_variant_unref(serialized);
     check(copy.httpsOnly && !copy.trackers && copy.domains == guard.domains,"web process settings");
+    check(!copy.privacySignal && copy.trackerExceptions == guard.trackerExceptions,"IPC exception and signal");
     Library lib;
     lib.guard = guard;
     check(lib.shortcuts.size()==5 && lib.history.empty(),"first launch");
@@ -74,6 +85,7 @@ int main() {
     Library saved;
     check(saved.guard.httpsOnly && !saved.guard.trackers && saved.guard.domains == guard.domains,
         "guard preference persistence");
+    check(!saved.guard.privacySignal && saved.guard.trackerExceptions == guard.trackerExceptions,"privacy settings saved");
     check(saved.history.size()==1 && saved.history.front().name=="new","no duplicate visits");
     check(saved.favorite("https://example.org/") && saved.favorites.front().name=="A;\nB","bookmark persistence");
     check(!saved.clock && saved.engine==1 && saved.shortcuts.empty(),"preference persistence");

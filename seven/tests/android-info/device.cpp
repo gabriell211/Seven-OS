@@ -35,11 +35,16 @@ int main(int argc, char **argv)
     CHECK(!run("denied").error.isEmpty());
     qputenv("DEVICE_TEST", "changed");
     CHECK(Device::open({id, {}, {}, fresh.token}, silent).missing);
+    qputenv("DEVICE_TEST", "services");
+    const auto services = Device::open({"com.google.android.gms", apk, "12", {}}, silent);
+    CHECK(services.error.isEmpty() && services.token.endsWith('2') && services.label.isEmpty());
     CHECK(journal.open(QIODevice::ReadOnly));
     const auto log = journal.readAll();
     CHECK(!log.split('\n').contains("invalid"));
     CHECK(log.count("fresh app install") == 1 && log.count("fresh app launch") == 1);
     CHECK(!log.contains("known app install") && log.count("known app launch") == 1);
+    CHECK(log.count("services app install") == 1 && !log.contains("services app list")
+          && !log.contains("services app launch"));
     for (const auto &test : {"gone", "changed", "rejected", "wrong", "stale", "other"})
         CHECK(!log.contains(QByteArray(test) + " app launch"));
     qInfo("Android installation, dispatch, stale update, identity and shortcut tests passed.");

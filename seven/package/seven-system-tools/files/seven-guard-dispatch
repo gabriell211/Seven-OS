@@ -1,0 +1,5 @@
+#!/bin/sh
+# Revoke any old interface grants before NetworkManager reuses a link.
+set -eu
+[ -f /var/lib/seven-guard/policy.json ] || exit 0
+exec /usr/bin/python3 -I -B /usr/bin/seven-guard suspend >/dev/null

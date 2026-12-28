@@ -13,11 +13,14 @@ if (os.getuid() != 1000 or "seven.qa=install" not in Path("/proc/cmdline").read_
 # This VM has no external NIC. Bind separate addresses to prove a real resource
 # request works before checking that the denied origin receives none.
 seen = []
+gpc = set()
 finished = threading.Event()
 
 
 class Handler(BaseHTTPRequestHandler):
     def do_GET(self):
+        if self.headers.get("Sec-GPC") == "1":
+            gpc.add(self.path)
         seen.append((self.server.server_address[0], self.path))
         if self.path == "/finished":
             finished.set()
@@ -58,8 +61,9 @@ with tempfile.TemporaryDirectory() as home:
             for _ in range(180):
                 if finished.wait(1) or browser.poll() is not None:
                     break
-            print("WebKit requests", seen, flush=True)
+            print("WebKit requests", seen, "GPC", sorted(gpc), flush=True)
             if (not finished.is_set() or browser.poll() is not None or
+                    "/control" not in gpc or "/finished" not in gpc or
                     ("127.0.0.3", "/control") not in seen or
                     any(addr == "127.0.0.2" for addr, _ in seen)):
                 raise RuntimeError("Guard browser check failed")

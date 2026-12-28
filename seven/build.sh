@@ -257,7 +257,7 @@ elif [[ -e "$target/usr/libexec/seven-guest-smoke" ]]; then
 fi
 
 # Local Buildroot packages use stamp files. Refresh these after source edits.
-for pkg in waydroid seven-win seven-system-tools seven-core-apps seven-desktop seven-browser seven-android seven-setup seven-steam; do
+for pkg in waydroid seven-win seven-system-tools seven-core-apps seven-desktop seven-browser seven-mail seven-android seven-setup seven-steam; do
     if compgen -G "$BUILDROOT_OUT/build/$pkg-[0-9]*" >/dev/null; then br "$pkg-dirclean"; fi
 done
 br
@@ -269,12 +269,12 @@ for executable in wine wineserver seven-winexec seven-wininstall seven-guard sev
     [[ -x "$target/usr/bin/$executable" || -x "$target/usr/sbin/$executable" ]] ||
         die "Required runtime command missing: $executable"
 done
-for executable in usr/bin/{seven-browser,bwrap,xdg-dbus-proxy,gio,xdg-open} usr/libexec/gio-launch-desktop \
+for executable in usr/bin/{seven-browser,seven-mail,bwrap,xdg-dbus-proxy,gio,xdg-open} usr/libexec/gio-launch-desktop \
     usr/libexec/webkit2gtk-4.1/{WebKitWebProcess,WebKitNetworkProcess}; do
     [[ -x "$target/$executable" ]] || die "Missing browser executable: /$executable"
 done
 for resource in etc/ssl/certs/ca-certificates.crt etc/xdg/mimeapps.list \
-    usr/lib/seven-browser/extensions/seven-guard.so usr/share/applications/seven-browser.desktop usr/share/seven-browser/{style.css,horizonte.jpg} \
+    usr/lib/seven-browser/extensions/seven-guard.so usr/share/applications/{seven-browser,seven-mail}.desktop usr/share/seven-browser/{style.css,horizonte.jpg} \
     usr/share/icons/hicolor/scalable/apps/seven-browser.svg; do
     [[ -s "$target/$resource" ]] || die "Missing browser resource: /$resource"
 done

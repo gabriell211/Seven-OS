@@ -1,0 +1,25 @@
+From: Seven OS contributors
+Subject: [PATCH] compositor: Keep the current source when it reoffers a selection
+
+GTK 3 publishes clipboard text, adds SAVE_TARGETS to the source, then
+calls wl_data_device.set_selection again with the same source and serial.
+Cancelling it causes GTK to destroy the clipboard before another client
+can paste it.
+
+Only cancel a source that was replaced or cleared. Refresh the offer and
+keep the normal keyboard focus policy. No additional clipboard is stored.
+
+Upstream: Pending
+--- a/src/compositor/wayland_wrapper/qwldatadevice.cpp
++++ b/src/compositor/wayland_wrapper/qwldatadevice.cpp
+@@ -161,7 +161,9 @@
+
+     DataSource *dataSource = source ? DataSource::fromResource(source) : nullptr;
+
+-    if (m_selectionSource)
++    // GTK 3 reoffers its selection after advertising SAVE_TARGETS. Only
++    // cancel a source when it is actually being replaced or cleared.
++    if (m_selectionSource && m_selectionSource != dataSource)
+         m_selectionSource->cancel();
+
+     m_selectionSource = dataSource;

@@ -53,7 +53,7 @@ Command call(const QString &program, const QStringList &args, int limit, const D
     return {proc.exitStatus() == QProcess::NormalExit && proc.exitCode() == 0, output};
 }
 
-Command waydroid(QStringList args, int limit = 15000)
+Command waydroid(QStringList args, int limit = 45000)
 {
     args.prepend("-q");
     return call(runtime, args, limit);
@@ -128,7 +128,9 @@ QString Device::prepare(const Progress &report)
 QString Device::start(const Progress &report)
 {
     if (!ready()) return "Prepare o Android antes de abrir aplicativos.";
-    const auto status = waydroid({"status"});
+    // The first query also activates the container manager over D-Bus.
+    // On a cold boot this can exceed the timeout for a running service.
+    const auto status = waydroid({"status"}, 60000);
     if (!status.ok) return "Não foi possível consultar o serviço do Android.";
     if (!status.output.contains("Session:\tRUNNING")) {
         QProcess session;
@@ -144,20 +146,20 @@ QString Device::start(const Progress &report)
     timer.start();
     qint64 checked = 0;
     do {
-        if (timer.elapsed() - checked > 20000) {
+        if (timer.elapsed() - checked > 45000) {
             checked = timer.elapsed();
             const auto state = waydroid({"status"});
             if (state.ok && (state.output.contains("Session:\tSTOPPED") || state.output.contains("Container:\tSTOPPED")))
                 return "O Android foi interrompido. Verifique o serviço waydroid-container e tente novamente.";
             report("Aguardando os serviços do Android…", -1);
         }
-        const auto boot = waydroid({"prop", "get", "sys.boot_completed"}, 8000);
+        const auto boot = waydroid({"prop", "get", "sys.boot_completed"});
         if (boot.ok && boot.output == "1") {
             const auto multi = waydroid({"prop", "get", "persist.waydroid.multi_windows"});
             if (multi.ok && multi.output == "true") return {};
             return "O Android não ativou as janelas do Seven OS. Reinicie a sessão.";
         }
-    } while (timer.elapsed() < 900000 && paused(1000));
+    } while (timer.elapsed() < 1800000 && paused(1000));
     return "O Android não iniciou a tempo. Verifique a memória disponível e o serviço waydroid-container.";
 }
 
@@ -193,6 +195,9 @@ Device::Result Device::open(const App &app, const Progress &report)
         } while (timer.elapsed() < 90000 && paused(750));
         if (out.token.isEmpty()) return fail("O Android não confirmou a instalação. Verifique a versão e a assinatura do APK.");
     }
+    // Play services is a background package. A verified installation token
+    // does not prove the presence of privileged Google framework components.
+    if (app.id == "com.google.android.gms") return out;
     report("Abrindo em uma janela do Seven OS…", -1);
     for (int i = 0; i < 5; ++i) {
         out.label = launcher(app.id);

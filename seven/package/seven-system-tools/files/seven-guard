@@ -10,16 +10,98 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import time
 
 STATE = Path("/var/lib/seven-guard")
 POLICY = STATE / "policy.json"
 SNAPSHOT = STATE / "installed.json"
-MODES = ("standard", "web", "offline")
+MODES = ("standard", "web", "offline", "auto")
 HOOKS = {"INPUT": "SG_IN", "OUTPUT": "SG_OUT", "FORWARD": "SG_FWD"}
 BUS = "org.seven.Guard"
 OBJECT = "/org/seven/Guard"
-DEFAULT = {"mode": "standard", "blocked": [], "rules": [], "locked": False}
+DEFAULT = {"mode": "standard", "blocked": [], "rules": [], "locked": False,
+           "profiles": {}, "temporary": {}, "denied_uids": []}
 PATH = "/usr/sbin:/usr/bin:/sbin:/bin"
+DEVICE = re.compile(r"[A-Za-z0-9_][A-Za-z0-9_.-]{0,14}")
+UUID = re.compile(r"[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}")
+USER_ACTIONS = ("status", "mode", "block", "unblock", "rule", "remove", "temporary", "profile")
+
+
+def read_connections():
+    """Use a single unique bus owner. Never infer trust from SSID, IP or link name."""
+    import dbus
+    nm = "org.freedesktop.NetworkManager"
+    bus = dbus.SystemBus()
+    owner = bus.get_name_owner(nm)
+
+    def get(path, interface, field=None):
+        args = (interface, field) if field else (interface,)
+        return bus.call_blocking(owner, path, dbus.PROPERTIES_IFACE, "Get" if field else "GetAll",
+                                 "ss" if field else "s", args, timeout=1)
+
+    active = get("/org/freedesktop/NetworkManager", nm, "ActiveConnections")
+    result = {}
+    for path in active:
+        profile = get(path, nm + ".Connection.Active")
+        uid = str(profile["Uuid"]).lower()
+        if profile["State"] != 2 or not UUID.fullmatch(uid) or profile["Vpn"]:
+            continue
+        for device in profile["Devices"]:
+            fields = get(device, nm + ".Device")
+            iface = str(fields["IpInterface"])
+            if (fields["ActiveConnection"] != path or fields["State"] != 100
+                    or not DEVICE.fullmatch(iface) or iface in ("lo", "waydroid0")):
+                continue
+            if iface in result:
+                raise ValueError("Interface ambígua.")
+            result[iface] = {"device": iface, "uuid": uid,
+                             "name": "".join(c for c in str(profile["Id"]) if c.isprintable())[:80]}
+    return list(result.values())
+
+
+def connections():
+    try:
+        import dbus
+    except ImportError:
+        return None
+    try:
+        return read_connections()
+    except (dbus.DBusException, OSError, ValueError, TypeError, KeyError):
+        return None
+
+
+def runtime(policy, active):
+    # Each grant is scoped to one current NetworkManager device. Unknown,
+    # unconfigured, transitioning and unmanaged interfaces retain Web rules.
+    links = {}
+    if policy["mode"] == "auto":
+        for item in active or []:
+            mode = policy["profiles"].get(item["uuid"], "web")
+            if mode != "web":
+                links[item["device"]] = mode
+    return dict(policy, links=dict(sorted(links.items())))
+
+
+def boot_id():
+    return Path("/proc/sys/kernel/random/boot_id").read_text().strip()
+
+
+def uptime():
+    return time.clock_gettime(time.CLOCK_BOOTTIME)
+
+
+def prune(policy, seal=False):
+    """Remove expired rules even after suspend, a backwards clock step or reboot."""
+    expired = []
+    if policy["temporary"]:
+        boot, now, elapsed = boot_id(), time.time(), uptime()
+        for key, limit in list(policy["temporary"].items()):
+            if (boot != limit["boot"] or now >= limit["until"] or elapsed >= limit["elapsed"]
+                    or (seal and key.startswith("allow "))):
+                policy["temporary"].pop(key)
+                policy["rules" if " " in key else "blocked"].remove(key)
+                expired.append(key)
+    return expired
 
 
 def network(value):
@@ -48,14 +130,15 @@ def parse_rule(value):
         raise ValueError("A porta deve estar entre 1 e 65535.")
     if action == "allow" and (direction != "in" or peer == "*"):
         raise ValueError("Para liberar uma entrada, indique uma origem específica.")
-    if device and (not re.fullmatch(r"[A-Za-z0-9_][A-Za-z0-9_.-]{0,14}", device[0])
-                   or device[0] == "lo"):
+    if device and (not DEVICE.fullmatch(device[0]) or device[0] == "lo"):
         raise ValueError("Interface inválida. Use o nome exato da placa de rede.")
     return " ".join([action, direction, protocol, port,
                      network(peer) if peer != "*" else peer, *device])
 
 
 def validate(policy):
+    if not isinstance(policy, dict) or policy.keys() - DEFAULT.keys():
+        raise ValueError("Formato de política inválido.")
     if policy["mode"] not in MODES:
         raise ValueError("Modo desconhecido.")
     entries = policy["blocked"]
@@ -67,30 +150,85 @@ def validate(policy):
     locked = policy.get("locked", False)
     if not isinstance(locked, bool):
         raise ValueError("Estado do bloqueio administrativo inválido.")
-    return {"mode": policy["mode"], "blocked": list(dict.fromkeys(network(n) for n in entries)),
-            "rules": list(dict.fromkeys(parse_rule(r) for r in custom)), "locked": locked}
+    profiles = policy.get("profiles", {})
+    if (not isinstance(profiles, dict) or len(profiles) > 64
+            or any(not UUID.fullmatch(key) or mode not in ("standard", "offline")
+                   for key, mode in profiles.items())):
+        raise ValueError("Perfil por conexão inválido ou limite de 64 perfis atingido.")
+    uids = policy.get("denied_uids", [])
+    if (not isinstance(uids, list) or len(uids) > 64
+            or any(type(uid) is not int or not 0 < uid < 4294967295 for uid in uids)):
+        raise ValueError("Use até 64 UIDs numéricos válidos, exceto root.")
+    result = {"mode": policy["mode"], "blocked": list(dict.fromkeys(network(n) for n in entries)),
+              "rules": list(dict.fromkeys(parse_rule(r) for r in custom)), "locked": locked,
+              "profiles": profiles.copy(), "denied_uids": sorted(set(uids))}
+    limits = policy.get("temporary", {})
+    if not isinstance(limits, dict):
+        raise ValueError("Prazo inválido.")
+    for key, limit in limits.items():
+        if ((key not in result["rules"] and key not in result["blocked"])
+                or not isinstance(limit, dict) or not isinstance(limit.get("boot"), str)
+                or not UUID.fullmatch(limit["boot"])
+                or any(type(limit.get(k)) not in (int, float) or not 0 < limit[k] < 10**11
+                       for k in ("until", "elapsed"))):
+            raise ValueError("Prazo inválido.")
+    return dict(result, temporary=limits.copy())
 
 
 def change(policy, operation, value):
     result = validate(policy)
     if operation in ("lock", "unlock"):
         result["locked"] = operation == "lock"
+    elif operation in ("deny-user", "unblock-user"):
+        if not re.fullmatch(r"[1-9][0-9]{0,9}", value) or int(value) >= 4294967295:
+            raise ValueError("UID inválido.")
+        uid = int(value)
+        if operation == "deny-user" and uid not in result["denied_uids"]:
+            result["denied_uids"].append(uid)
+        if operation == "unblock-user" and uid in result["denied_uids"]:
+            result["denied_uids"].remove(uid)
+    elif operation == "profile":
+        uid, _, mode = value.partition(" ")
+        if not UUID.fullmatch(uid) or mode not in ("standard", "web", "offline"):
+            raise ValueError("Informe o UUID da conexão e o perfil.")
+        if mode == "web":
+            result["profiles"].pop(uid, None)
+        else:
+            result["profiles"][uid] = mode
+    elif operation == "temporary":
+        seconds, _, item = value.partition(" ")
+        if not re.fullmatch(r"[1-9][0-9]{0,5}", seconds) or int(seconds) > 604800:
+            raise ValueError("Informe um prazo entre 1 segundo e 7 dias.")
+        key = parse_rule(item) if " " in item else network(item)
+        group = result["rules" if " " in key else "blocked"]
+        if key in group and key not in result["temporary"]:
+            raise ValueError("Esta regra já é permanente. Remova-a antes de definir um prazo.")
+        if key not in group:
+            group.append(key)
+        result["temporary"][key] = {"boot": boot_id(), "until": time.time() + int(seconds),
+                                    "elapsed": uptime() + int(seconds)}
     elif operation in ("rule", "remove"):
         rule = parse_rule(value)
         if operation == "rule" and rule not in result["rules"]:
             result["rules"].append(rule)
         if operation == "remove" and rule in result["rules"]:
             result["rules"].remove(rule)
+            result["temporary"].pop(rule, None)
+        if operation == "rule" and rule in result["temporary"]:
+            raise ValueError("Remova a regra temporária antes de torná-la permanente.")
     elif operation == "mode":
         result["mode"] = value
     elif operation == "block":
         entry = network(value)
+        if entry in result["temporary"]:
+            raise ValueError("Remova o bloqueio temporário antes de torná-lo permanente.")
         if entry not in result["blocked"]:
             result["blocked"].append(entry)
     elif operation == "unblock":
         entry = network(value)
         if entry in result["blocked"]:
             result["blocked"].remove(entry)
+            result["temporary"].pop(entry, None)
     else:
         raise ValueError("Operação inválida.")
     return validate(result)
@@ -106,6 +244,16 @@ def rules(policy, version, positions=None):
         for chain in result.values():
             chain.append("-j DROP")
         return result
+    trusted = []
+    for iface, profile in policy.get("links", {}).items():
+        if profile == "offline":
+            incoming.append(f"-i {iface} -j DROP")
+            outgoing.append(f"-o {iface} -j DROP")
+            forward.extend([f"-i {iface} -j DROP", f"-o {iface} -j DROP"])
+        elif profile == "standard":
+            trusted.append(iface)
+    for uid in policy.get("denied_uids", []):
+        outgoing.append(f"-m owner --uid-owner {uid} -j DROP")
     for address in policy["blocked"]:
         if ipaddress.ip_network(address).version == version:
             incoming.append(f"-s {address} -j DROP")
@@ -116,18 +264,22 @@ def rules(policy, version, positions=None):
     # returns to the host policy, so it never overrides a third-party firewall.
     for entry in sorted(policy.get("rules", []), key=lambda r: r.startswith("allow ")):
         action, direction, proto, port, peer, *device = entry.split()
-        if action == "allow" and mode != "standard":
+        if action == "allow" and mode == "web":
             continue
         if peer != "*" and ipaddress.ip_network(peer).version != version:
             continue
         target, address, interface = ("SG_IN", "-s", "-i") if direction == "in" else ("SG_OUT", "-d", "-o")
-        options = f"{interface} {device[0]} " if device else ""
-        if peer != "*":
-            options += f"{address} {peer} "
+        devices = device or [""]
+        if action == "allow" and mode == "auto":
+            devices = [name for name in trusted if not device or name in device]
         jump = "RETURN" if action == "allow" else "DROP"
-        if positions is not None:
-            positions[entry] = (target, len(result[target]))
-        result[target].append(f"{options}-p {proto} --dport {port} -j {jump}")
+        for name in devices:
+            options = f"{interface} {name} " if name else ""
+            if peer != "*":
+                options += f"{address} {peer} "
+            if positions is not None:
+                positions.setdefault(entry, []).append((target, len(result[target])))
+            result[target].append(f"{options}-p {proto} --dport {port} -j {jump}")
     incoming.append("-m conntrack --ctstate ESTABLISHED,RELATED -j RETURN")
     # DHCP renewal, path MTU discovery, SLAAC and neighbour discovery.
     client, server = (68, 67) if version == 4 else (546, 547)
@@ -143,7 +295,13 @@ def rules(policy, version, positions=None):
                          "-i waydroid0 -p udp --dport 53 -j RETURN",
                          "-i waydroid0 -p tcp --dport 53 -j RETURN"])
     incoming.append("-j DROP")
-    if mode == "web":
+    if mode in ("web", "auto"):
+        for name in trusted:
+            outgoing.append(f"-o {name} -j RETURN")
+            if version == 4:
+                forward.extend([
+                    f"-i waydroid0 -o {name} -s 192.168.240.0/24 -m conntrack ! --ctstate INVALID -j RETURN",
+                    f"-i {name} -o waydroid0 -d 192.168.240.0/24 -m conntrack --ctstate ESTABLISHED,RELATED -j RETURN"])
         outgoing.append(f"-p udp --sport {client} --dport {server} -j RETURN")
         if version == 6:
             for kind in (1, 2, 3, 4, 131, 132, 133, 135, 136, 143):
@@ -219,7 +377,8 @@ def installed(table):
 def inspect(policy, record=False):
     status = dict(policy, active=True, dropped=0, hits={entry: 0 for entry in policy["rules"]},
                   drops={"INPUT": 0, "OUTPUT": 0, "FORWARD": 0})
-    snapshot = {}
+    snapshot = {"links": policy.get("links", {})}
+    enabled = set()
     for version in (4, 6):
         table = read_table(version)
         snapshot[str(version)] = installed(table)
@@ -232,9 +391,12 @@ def inspect(policy, record=False):
             if not hooks or hooks[0] != jump or hooks.count(jump) != 1 or len(own) != len(expected[target]):
                 status["active"] = False
             status["drops"][hook] += sum(count for line, count in own if line.endswith(" -j DROP"))
-            for entry, (chain, index) in positions.items():
-                if target == chain and index < len(own):
-                    status["hits"][entry] += own[index][1]
+            for entry, indexes in positions.items():
+                enabled.add(entry)
+                for chain, index in indexes:
+                    if target == chain and index < len(own):
+                        status["hits"][entry] += own[index][1]
+    status["enabled"] = sorted(enabled)
     status["dropped"] = sum(status["drops"].values())
     if record and status["active"]:
         save(SNAPSHOT, snapshot)
@@ -251,41 +413,146 @@ def save(filename, policy):
     os.replace(out.name, filename)
 
 
+def history():
+    try:
+        events = json.loads((STATE / "events.json").read_text())
+        if isinstance(events, list):
+            return events[:64]
+    except (ValueError, OSError):
+        pass
+    return []
+
+
+def monitoring():
+    # Only the service retains this lock. A stale file after a crash grants
+    # nothing, unlike a PID file or a cached "running" flag.
+    with (STATE / "monitor.lock").open("a") as lock:
+        try:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            return True
+    return False
+
+
+def audit(actor, operation, value=""):
+    event = {"time": int(time.time()), "uid": actor, "operation": operation, "value": value[:160]}
+    # Logging errors must not roll back a committed policy.
+    try:
+        print("Seven Guard", json.dumps(event), file=sys.stderr, flush=True)
+    except OSError:
+        pass
+    try:
+        save(STATE / "events.json", [event] + history()[:63])
+    except OSError:
+        pass
+
+
+def portable(policy):
+    # Exports are intentionally independent of the local admin lock and boot.
+    return {"mode": policy["mode"], "profiles": policy["profiles"], "denied_uids": policy["denied_uids"],
+            **{key: [r for r in policy[key] if r not in policy["temporary"]] for key in ("rules", "blocked")}}
+
+
+def imported(value, locked):
+    if len(value) > 65536:
+        raise ValueError("O arquivo excede 64 KiB.")
+    data = json.loads(value)
+    if not isinstance(data, dict) or data.keys() != portable(DEFAULT).keys():
+        raise ValueError("Use uma política criada com seven-guard export.")
+    return validate(dict(data, locked=locked))
+
+
 def execute(operation, value="", actor=0):
     if os.geteuid() != 0:
         raise PermissionError("Requer o serviço do sistema.")
     STATE.mkdir(mode=0o700, parents=True, exist_ok=True)
     with (STATE / "lock").open("a") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX)
-        old = validate(json.loads(POLICY.read_text())) if POLICY.exists() else DEFAULT
-        if operation == "status":
-            return inspect(old)
-        if actor != 0 and (old["locked"] or operation in ("lock", "unlock", "apply")):
+        old = validate(json.loads(POLICY.read_text())) if POLICY.exists() else validate(DEFAULT)
+        if actor != 0 and (operation not in USER_ACTIONS or (old["locked"] and operation != "status")):
             raise ValueError("Apenas o administrador pode alterar esta política.")
-        policy = old if operation == "apply" else change(old, operation, value)
-        if operation != "apply" and policy == old:
-            current = inspect(old)
-            if current["active"]:
-                return current
-        try:
-            apply(policy)
-            status = inspect(policy, record=True)
-            if not status["active"]:
-                raise OSError("Falha ao verificar o firewall.")
-            if operation != "apply":
-                save(POLICY, policy)
-                # Audit administrative changes, never individual destinations visited.
-                try:
-                    print("Seven Guard", json.dumps({"uid": actor, "operation": operation,
-                                                    "value": value}), file=sys.stderr, flush=True)
-                except OSError:
-                    pass  # A closed journal must not roll back a committed policy.
-            return status
-        except (OSError, subprocess.SubprocessError):
-            if operation != "apply":
-                apply(old)
-                inspect(old, record=True)
-            raise
+        if operation == "export":
+            return portable(old)
+        if operation == "check":
+            return portable(imported(value, old["locked"]))
+
+        monitor = monitoring()
+        if operation == "temporary" and not monitor:
+            raise ValueError("O serviço de expiração está indisponível. Verifique seven-guard-watch.")
+        expired = prune(old, seal=operation == "seal" or not monitor)
+        worker = operation in ("sweep", "suspend", "seal")
+        if worker and not expired and old["mode"] != "auto":
+            return {}
+        if operation == "import":
+            policy = imported(value, old["locked"])
+        elif worker or operation in ("apply", "status"):
+            policy = old
+        else:
+            policy = change(old, operation, value)
+        # Before NetworkManager starts (or on transition/monitor exit), auto
+        # must never reuse permissions from a previous link with the same name.
+        active = None if operation in ("apply", "suspend", "seal") else connections()
+        target = runtime(policy, active)
+        previous = {}
+        if SNAPSHOT.exists():
+            try:
+                previous = json.loads(SNAPSHOT.read_text()).get("links", {})
+            except (ValueError, AttributeError):
+                pass
+        if policy["mode"] == "auto" and not monitor:
+            target["links"] = {k: v for k, v in target["links"].items() if v == "offline"}
+        if operation != "apply" and policy["mode"] == "auto" and active is None:
+            # Losing contact with NM revokes trust, but keeps existing denies.
+            target["links"] = {k: v for k, v in previous.items() if v == "offline" and DEVICE.fullmatch(k)}
+        links_changed = previous != target["links"]
+        update = policy != old or operation == "apply" or expired or links_changed
+        if not update and worker:
+            return {}
+        if not update:
+            status = inspect(target)
+            update = operation != "status" and not status["active"]
+        if update:
+            try:
+                apply(target)
+                status = inspect(target, record=True)
+                if not status["active"]:
+                    raise OSError("Falha ao verificar o firewall.")
+                if policy != old or expired:
+                    save(POLICY, policy)
+            except (OSError, subprocess.SubprocessError):
+                audit(actor, "failure", operation)
+                if operation != "apply":
+                    # Rebuild a safe fallback; never reinstall expired allowances
+                    # or restore trust from a previous connection.
+                    fallback = runtime(old, active)
+                    if old["mode"] == "auto" and (active is None or not monitor):
+                        fallback["links"] = {k: v for k, v in previous.items() if v == "offline" and DEVICE.fullmatch(k)}
+                    apply(fallback)
+                    inspect(fallback, record=True)
+                raise
+            for key in expired:
+                audit(0, "expire", key)
+            if links_changed:
+                audit(0, "links", ", ".join(f"{k} {v}" for k, v in target["links"].items()))
+            if not worker and operation != "status":
+                audit(actor, operation, "" if operation == "import" else value)
+        status.update(connections=active or [], networkAvailable=active is not None,
+                      monitoring=monitor, events=history())
+        return status
+
+
+def watch():
+    # No dependency on a desktop session. Do not query NetworkManager or
+    # rewrite any table when only a static policy is in use.
+    with (STATE / "monitor.lock").open("a") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        while True:
+            try:
+                if POLICY.exists():
+                    execute("sweep")
+            except (OSError, ValueError, subprocess.SubprocessError, KeyError, TypeError) as error:
+                print("Seven Guard:", error, file=sys.stderr, flush=True)
+            time.sleep(1)
 
 
 def serve():
@@ -302,7 +569,7 @@ def serve():
             actor = bus.get_unix_user(sender) if sender else None
             if actor not in (0, 1000):
                 raise dbus.exceptions.DBusException("Acesso negado.", name="org.freedesktop.DBus.Error.AccessDenied")
-            if operation not in ("status", "mode", "block", "unblock", "rule", "remove") or len(value) > 128:
+            if operation not in USER_ACTIONS or len(value) > 144:
                 return json.dumps({"error": "Operação inválida."})
             try:
                 return json.dumps(execute(str(operation), str(value), int(actor)))
@@ -319,14 +586,22 @@ def serve():
 if __name__ == "__main__":
     if sys.argv[1:] == ["serve"]:
         serve()
-    elif (len(sys.argv) == 2 and sys.argv[1] in ("apply", "status", "lock", "unlock")) or (
-            len(sys.argv) == 3 and sys.argv[1] in ("mode", "block", "unblock", "rule", "remove")):
+    elif sys.argv[1:] == ["watch"]:
+        watch()
+    elif (len(sys.argv) == 2 and sys.argv[1] in ("apply", "status", "lock", "unlock", "export", "import",
+                                               "check", "sweep", "suspend", "seal")) or (
+            len(sys.argv) == 3 and sys.argv[1] in (*USER_ACTIONS[1:], "deny-user", "unblock-user")):
         try:
-            print(json.dumps(execute(*sys.argv[1:])))
+            args = sys.argv[1:]
+            if args[0] in ("import", "check"):
+                args.append(sys.stdin.read(65537))
+            print(json.dumps(execute(*args)))
         except subprocess.CalledProcessError as error:
             sys.exit(error.stderr or "Erro ao aplicar o firewall.")
         except (OSError, ValueError, KeyError, TypeError, subprocess.TimeoutExpired) as error:
             sys.exit(str(error))
     else:
-        sys.exit("seven-guard apply | status | mode standard|web|offline | block IP/CIDR | unblock IP/CIDR"
-                 " | rule/remove 'deny|allow in|out tcp|udp PORT IP/CIDR|* [DEVICE]' | lock | unlock")
+        sys.exit("seven-guard apply | status | mode standard|web|offline|auto | block IP/CIDR | unblock IP/CIDR"
+                 " | rule/remove 'deny|allow in|out tcp|udp PORT IP/CIDR|* [DEVICE]'"
+                 " | temporary 'SECONDS RULE_OR_IP' | profile 'UUID standard|web|offline'"
+                 " | deny-user UID | unblock-user UID | lock | unlock | export | check | import")

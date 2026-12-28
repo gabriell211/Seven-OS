@@ -7,6 +7,7 @@
 #include <QFileInfo>
 #include <QLocale>
 #include <QSettings>
+#include <QProcess>
 #include <QStandardPaths>
 #include <fcntl.h>
 #include <sys/stat.h>
@@ -55,6 +56,7 @@ QString snapshot(const QString &path, const QString &destination, QVariantMap &d
     const QString digest = QString::fromLatin1(hash.result().toHex());
     const auto version = info.versionName.isEmpty() ? info.versionCode : info.versionName;
     details = {{"name", input.fileName()}, {"id", info.packageName}, {"version", version}, {"versionCode", info.versionCode},
+               {"minSdk", info.minSdk}, {"newerAndroid", info.minSdk > 33},
                {"size", QLocale(QLocale::Portuguese, QLocale::Brazil).formattedDataSize(info.size)},
                {"digest", digest}, {"architecture", info.abis.isEmpty() ? "Sem bibliotecas nativas" : info.abis.join(", ")},
                {"foreign", !info.abis.isEmpty() && !info.abis.contains("x86_64") && !info.abis.contains("x86")}};
@@ -146,7 +148,26 @@ void Phone::openInstalled(const QString &id)
     launch();
 }
 
+void Phone::servicesPage(bool versions)
+{
+    if (busy() || m_state != "home") return;
+    const QString url = versions ? "https://google-play-services.br.uptodown.com/android/versions"
+                                 : "https://google-play-services.br.uptodown.com/android/download";
+    if (!QProcess::startDetached("/usr/bin/xdg-open", {url}))
+        emit notify("Não foi possível abrir o navegador.");
+}
+
+void Phone::reviewServices(const QUrl &url)
+{
+    reviewLocal(url, true);
+}
+
 void Phone::review(const QUrl &url)
+{
+    reviewLocal(url, false);
+}
+
+void Phone::reviewLocal(const QUrl &url, bool services)
 {
     if (busy() || m_state == "review") {
         emit notify("Conclua a operação atual antes de abrir outro APK.");
@@ -166,13 +187,18 @@ void Phone::review(const QUrl &url)
     auto details = std::make_shared<QVariantMap>();
     show("busy", "Lendo o pacote Android…");
     run([url, path, details] { return snapshot(url.toLocalFile(), path, *details); },
-        [this, details] {
+        [this, details, services] {
+        if (services && details->value("id").toString() != "com.google.android.gms") {
+            forget();
+            show("error", "Este arquivo não contém o pacote com.google.android.gms.");
+            return;
+        }
         m_package = *details;
         const auto key = "installed/" + m_package.value("id").toString();
         QSettings catalog(m_directory + "/native-apps.ini", QSettings::IniFormat);
         const bool known = m_ready && catalog.value(key) == m_package.value("digest");
         m_package["known"] = known;
-        if (known) launch();
+        if (known && !m_package.value("newerAndroid").toBool() && !m_package.value("foreign").toBool()) launch();
         else show("review");
     });
 }
@@ -200,6 +226,7 @@ void Phone::dismiss()
 void Phone::accept()
 {
     if (busy() || (m_state != "home" && m_state != "review")) return;
+    if (m_package.value("newerAndroid").toBool()) return;
     if (m_package.value("foreign").toBool()) {
         forget();
         show("error", "Este APK exige outra arquitetura. Escolha uma versão universal ou x86-64.");
@@ -243,6 +270,12 @@ void Phone::installOrOpen()
         *result = Device::open(request, [this](const QString &text, int percent) { progress(text, percent); });
         return QString();
     }, [this, id, catalogPath, settings, result] {
+        if (id == "com.google.android.gms" && result->error.isEmpty()) {
+            forget();
+            show("home");
+            emit notify("APK instalado. A disponibilidade das APIs do Google depende do sistema Android.");
+            return;
+        }
         if (!settings && (result->missing || result->error.isEmpty())) {
             QSettings catalog(catalogPath, QSettings::IniFormat);
             if (result->missing) {

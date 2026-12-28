@@ -9,6 +9,7 @@ struct ApkInfo {
     QString versionCode;
     QStringList abis;
     qint64 size = 0;
+    quint32 minSdk = 0;
 };
 
 // Reads metadata only. The Android package manager still needs to verify the APK.

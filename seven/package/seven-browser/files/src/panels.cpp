@@ -295,9 +295,11 @@ void Browser::guardPanel() {
         current->home || current->guardDenied ? "Regras locais do navegador" :
         current->guardReady ? "Filtro do WebKit conectado" : "Filtro do WebKit não confirmado";
     pack(details,label(status,"muted",0));
+    if (count) pack(details,label(std::to_string(current->trackersBlocked) + " rastreadores  ·  " +
+        std::to_string(current->customBlocked) + " regras  ·  " + std::to_string(current->httpBlocked) + " HTTP", "muted",0));
     pack(summary,details,true);
     pack(list,summary);
-    auto toggle = [this,list](const string &name,const string &caption,bool trackers) {
+    auto toggle = [this,list](const string &name,const string &caption,int which) {
         auto *row = box(false,10,"pref-row");
         auto *words = box(true,2);
         pack(words,label(name,nullptr,0));
@@ -305,14 +307,15 @@ void Browser::guardPanel() {
         pack(row,words,true);
         auto *sw = gtk_switch_new();
         gtk_widget_set_valign(sw,GTK_ALIGN_CENTER);
-        gtk_switch_set_active(GTK_SWITCH(sw),trackers ? library.guard.trackers : library.guard.httpsOnly);
+        gtk_switch_set_active(GTK_SWITCH(sw),which == 0 ? library.guard.trackers : which == 1 ? library.guard.httpsOnly : library.guard.privacySignal);
         gtk_widget_set_sensitive(sw,!incognito);
         tip(sw,name);
-        g_object_set_data(G_OBJECT(sw),"trackers",GINT_TO_POINTER(trackers));
+        g_object_set_data(G_OBJECT(sw),"guard-setting",GINT_TO_POINTER(which));
         g_signal_connect(sw,"notify::active",G_CALLBACK(+[](GtkSwitch *sw,GParamSpec*,gpointer data) {
             auto *b = static_cast<Browser*>(data);
             auto rules = b->library.guard;
-            auto &setting = g_object_get_data(G_OBJECT(sw),"trackers") ? rules.trackers : rules.httpsOnly;
+            const int which = GPOINTER_TO_INT(g_object_get_data(G_OBJECT(sw),"guard-setting"));
+            auto &setting = which == 0 ? rules.trackers : which == 1 ? rules.httpsOnly : rules.privacySignal;
             const bool enabled = gtk_switch_get_active(sw);
             if (setting == enabled) return;
             setting = enabled;
@@ -321,59 +324,72 @@ void Browser::guardPanel() {
         pack(row,sw);
         pack(list,row);
     };
-    toggle("Bloquear rastreadores",std::to_string(GuardRules::trackerCount()) + " domínios conhecidos e subdomínios",true);
-    toggle("Somente HTTPS","Bloqueia HTTP, inclusive na rede local",false);
+    toggle("Bloquear rastreadores",std::to_string(GuardRules::trackerCount()) + " domínios conhecidos e subdomínios",0);
+    toggle("Somente HTTPS","Bloqueia HTTP, inclusive na rede local",1);
+    toggle("Global Privacy Control","Solicita que sites não vendam seus dados",2);
     pack(list,line());
-    pack(list,label("Domínios bloqueados","subhead",0));
-    Widget entry = nullptr;
-    if (!incognito) {
-        auto *form = box(false,6,"guard-form");
-        entry = gtk_entry_new();
-        gtk_entry_set_width_chars(GTK_ENTRY(entry),14);
-        gtk_entry_set_placeholder_text(GTK_ENTRY(entry),"exemplo.com");
-        gtk_entry_set_max_length(GTK_ENTRY(entry),1024);
-        tip(entry,"Domínio ou IP a bloquear, sem protocolo, porta ou caminho");
-        pack(form,entry,true);
-        auto add = [this,entry] {
-            auto host = GuardRules::normalize(trim(entryText(entry)));
-            auto rules = library.guard;
-            if (host.empty()) {
-                css(entry,"invalid");
-                message("Digite apenas o domínio ou IP, sem protocolo, porta ou caminho.");
-            } else if (rules.domains.count(host)) {
-                message("Este domínio já está na lista.");
-            } else if (rules.domains.size() >= GuardRules::maxDomains) {
-                message("A lista está cheia. Remova um domínio para adicionar outro.");
-            } else {
-                rules.domains.insert(host);
-                if (applyGuard(rules)) {
-                    guardPanel();
-                    message("Domínio bloqueado nas próximas solicitações.");
+    auto domainList = [this,list](bool exception) -> Widget {
+        pack(list,label(exception ? "Exceções de rastreamento" : "Domínios bloqueados","subhead",0));
+        if (exception) pack(list,detail("A exceção vale só para o endereço exato da lista de rastreadores. Bloqueios manuais e Somente HTTPS continuam valendo."));
+        Widget entry = nullptr;
+        if (!incognito) {
+            auto *form = box(false,6,"guard-form");
+            entry = gtk_entry_new();
+            gtk_entry_set_width_chars(GTK_ENTRY(entry),14);
+            gtk_entry_set_placeholder_text(GTK_ENTRY(entry),exception ? "cdn.exemplo.com" : "exemplo.com");
+            gtk_entry_set_max_length(GTK_ENTRY(entry),1024);
+            tip(entry,"Domínio ou IP, sem protocolo, porta ou caminho");
+            pack(form,entry,true);
+            auto add = [this,entry,exception] {
+                auto host = GuardRules::normalize(trim(entryText(entry)));
+                auto rules = library.guard;
+                auto &items = exception ? rules.trackerExceptions : rules.domains;
+                if (host.empty()) {
+                    css(entry,"invalid");
+                    message("Digite apenas o domínio ou IP, sem protocolo, porta ou caminho.");
+                } else if (items.count(host)) {
+                    message("Este domínio já está na lista.");
+                } else if (items.size() >= GuardRules::maxDomains) {
+                    message("A lista está cheia. Remova um domínio para adicionar outro.");
+                } else if (exception && GuardRules{}.check("https://" + host) != GuardBlock::Tracker) {
+                    message("Este endereço não está na lista de rastreadores.");
+                } else {
+                    items.insert(host);
+                    if (applyGuard(rules)) {
+                        guardPanel();
+                        message(exception ? "Exceção adicionada." : "Domínio bloqueado nas próximas solicitações.");
+                    }
                 }
-            }
-        };
-        event(entry,[entry]{css(entry,"invalid",false);},"changed");
-        event(entry,add,"activate");
-        pack(form,button(label("Bloquear"),"Bloquear domínio",add,"primary"));
-        pack(list,form);
-    }
-    for (const auto &host : library.guard.domains) {
-        auto *row = box(false,6,"guard-domain");
-        auto *text = label(host,nullptr,0);
-        tip(text,host);
-        gtk_label_set_ellipsize(GTK_LABEL(text),PANGO_ELLIPSIZE_MIDDLE);
-        gtk_label_set_max_width_chars(GTK_LABEL(text),26);
-        pack(row,text,true);
-        if (!incognito) pack(row,tool("close","Remover " + host,[this,host] {
-            auto rules = library.guard;
-            rules.domains.erase(host);
-            if (applyGuard(rules)) guardPanel();
-        },15));
-        pack(list,row);
-    }
-    if (incognito && library.guard.domains.empty()) pack(list,detail("Nenhum domínio adicionado."));
+            };
+            event(entry,[entry]{css(entry,"invalid",false);},"changed");
+            event(entry,add,"activate");
+            pack(form,button(label(exception ? "Permitir" : "Bloquear"),
+                exception ? "Permitir rastreador exato" : "Bloquear domínio",add,"primary"));
+            pack(list,form);
+        }
+        const auto &items = exception ? library.guard.trackerExceptions : library.guard.domains;
+        for (const auto &host : items) {
+            auto *row = box(false,6,"guard-domain");
+            auto *text = label(host,nullptr,0);
+            tip(text,host);
+            gtk_label_set_ellipsize(GTK_LABEL(text),PANGO_ELLIPSIZE_MIDDLE);
+            gtk_label_set_max_width_chars(GTK_LABEL(text),26);
+            pack(row,text,true);
+            if (!incognito) pack(row,tool("close","Remover " + host,[this,host,exception] {
+                auto rules = library.guard;
+                (exception ? rules.trackerExceptions : rules.domains).erase(host);
+                if (applyGuard(rules)) guardPanel();
+            },15));
+            pack(list,row);
+        }
+        if (incognito && items.empty()) pack(list,detail("Nenhum domínio adicionado."));
+        return entry;
+    };
+    Widget entry = domainList(false);
     pack(list,detail(incognito ? "As mesmas regras valem aqui. Edite a lista em uma janela normal." :
         "Inclui subdomínios e janelas privadas. Recarregue a página para testar as mudanças."));
+    pack(list,line());
+    domainList(true);
     gtk_widget_show_all(pop);
     if (entry) gtk_widget_grab_focus(entry);
 }

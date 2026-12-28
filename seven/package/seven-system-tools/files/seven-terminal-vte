@@ -1,0 +1,69 @@
+#!/usr/bin/python3 -I
+"""Seven Terminal on compositors with the basic Wayland data device."""
+import os
+import sys
+import gi
+
+gi.require_version("Gtk", "3.0")
+gi.require_version("Gdk", "3.0")
+gi.require_version("Vte", "2.91")
+from gi.repository import Gdk, GLib, Gtk, Pango, Vte
+
+
+def color(value):
+    result = Gdk.RGBA()
+    if not result.parse(value):
+        raise ValueError(value)
+    return result
+
+
+def shortcut(widget, event):
+    masks = Gdk.ModifierType
+    chord = masks.CONTROL_MASK | masks.SHIFT_MASK
+    if event.state & Gtk.accelerator_get_default_mod_mask() != chord:
+        return False
+    key = Gdk.keyval_to_lower(event.keyval)
+    if key == Gdk.KEY_c:
+        widget.copy_clipboard_format(Vte.Format.TEXT)
+    elif key == Gdk.KEY_v:
+        widget.paste_clipboard()
+    elif key == Gdk.KEY_n:
+        GLib.spawn_async(["/usr/bin/seven-terminal"])
+    else:
+        return False
+    return True
+
+
+def started(_term, _pid, error):
+    if error:
+        print(error, file=sys.stderr)
+        Gtk.main_quit()
+
+
+GLib.set_prgname("seven-terminal")
+GLib.set_application_name("Seven Terminal")
+Gdk.set_program_class("seven-terminal")
+window = Gtk.Window(title="Seven Terminal", icon_name="utilities-terminal")
+if os.getenv("XDG_CURRENT_DESKTOP") == "Seven" and os.getenv("WAYLAND_DISPLAY"):
+    window.set_decorated(False)
+window.set_default_size(760, 460)
+window.connect("destroy", Gtk.main_quit)
+terminal = Vte.Terminal()
+terminal.set_font(Pango.FontDescription("DejaVu Sans Mono 11"))
+terminal.set_colors(color("#e8f0ff"), color("#0b1327"),
+                    [color("#" + value) for value in
+                     ("0b1220 ff5b67 42d7ad ffbf4a 61c9f8 ae91ff 58d6c7 d7e4fa "
+                      "53617d ff7c87 6ce7c3 ffd06f 85b8ff b98aff 69e7f3 ffffff").split()])
+terminal.set_color_cursor(color("#61c9f8"))
+terminal.set_scrollback_lines(10000)
+terminal.connect("key-press-event", shortcut)
+terminal.connect("child-exited", lambda *_: window.destroy())
+style = Gtk.CssProvider()
+style.load_from_data(b"vte-terminal { padding: 14px 16px; }")
+terminal.get_style_context().add_provider(style, Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION)
+window.add(terminal)
+window.show_all()
+terminal.grab_focus()
+terminal.spawn_async(Vte.PtyFlags.DEFAULT, os.path.expanduser("~"), ["/bin/bash", "-l"],
+                     None, GLib.SpawnFlags.DEFAULT, None, None, -1, None, started)
+Gtk.main()

@@ -143,6 +143,16 @@ as_seven() {
 }
 systemctl is-active --quiet seven-guard.service
 systemctl is-active --quiet seven-guard-control.service
+systemctl is-active --quiet seven-guard-watch.service
+as_seven /usr/bin/seven-mail --version
+as_seven /usr/bin/python3 -I - <<'PY'
+from gi.repository import Gio
+for association in ("x-scheme-handler/mailto", "message/rfc822"):
+    handler = Gio.AppInfo.get_default_for_type(association, False)
+    if not handler or handler.get_id() != "seven-mail.desktop":
+        raise RuntimeError("Missing Seven Mail default for " + association)
+PY
+echo "SEVEN_MAIL_DEFAULT_OK $mode"
 as_seven /usr/bin/python3 -I - <<'PY'
 import dbus
 import json

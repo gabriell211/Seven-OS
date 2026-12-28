@@ -31,6 +31,7 @@ fi
 printf '%s\n' "WINEPREFIX=$WINEPREFIX"
 printf '%s\n' "WINEARCH=${WINEARCH-}"
 printf '%s\n' "WINEDEBUG=$WINEDEBUG"
+printf '%s\n' "SOFTWARE=${LIBGL_ALWAYS_SOFTWARE-}"
 printf 'ARGS='
 printf '<%s>' "$@"
 printf '\n'
@@ -54,6 +55,13 @@ expect_failure() {
     fi
 }
 
+unset SEVEN_WINDOWS_DISPLAY LIBGL_ALWAYS_SOFTWARE
+expect_failure env SEVEN_WINDOWS_DISPLAY=broken "$WINEXEC" "$TMP/apps/demo.exe"
+software="$("$WINEXEC" --software "$TMP/apps/demo.exe" --x11)"
+grep -Fxq 'SOFTWARE=1' <<<"$software"
+grep -Fq '<--x11>' <<<"$software"
+grep -Fxq 'Display: x11' <<<"$("$WINEXEC" --x11 --status)"
+grep -Fxq 'Display: auto' <<<"$("$WINEXEC" --status)"
 expect_failure "$WININSTALL" ""
 expect_failure "$WININSTALL" "$TMP/apps/not-an-installer.txt"
 expect_failure "$WINEXEC" "$TMP/apps/missing.exe"

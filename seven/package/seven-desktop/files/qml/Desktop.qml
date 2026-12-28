@@ -22,6 +22,7 @@ FocusScope {
         "seven-settings": ["Configurações", "ajustes personalizar sistema rede som wifi aparência"],
         "seven-store": ["Loja", "aplicativos programas windows wine"],
         "seven-monitor": ["Monitor", "memória cpu recursos desempenho disco"],
+        "seven-mail": ["Seven Mail", "email e-mail correio mensagens caixa de entrada imap smtp"],
         "seven-browser": ["Seven Browser", "internet navegador web"],
         "seven-terminal": ["Terminal", "console comandos shell"]
     })

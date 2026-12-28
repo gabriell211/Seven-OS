@@ -8,12 +8,22 @@ GuardRules rules;
 // This includes embedded images and scripts that skip UI navigation policies.
 gboolean filter(WebKitWebPage *page, WebKitURIRequest *request, WebKitURIResponse *, gpointer) {
     const auto *uri = webkit_uri_request_get_uri(request);
-    if (!uri || rules.check(uri) == GuardBlock::None) return FALSE;
+    if (!uri) return FALSE;
+    const auto reason = rules.check(uri);
+    if (reason == GuardBlock::None) {
+        // Never modify WebKit's other requests or attach identifiers.
+        if (rules.privacySignal && (g_uri_peek_scheme(uri) &&
+            (!g_ascii_strcasecmp(g_uri_peek_scheme(uri),"https") || !g_ascii_strcasecmp(g_uri_peek_scheme(uri),"http")))) {
+            if (auto *headers = webkit_uri_request_get_http_headers(request))
+                soup_message_headers_replace(headers,"Sec-GPC","1");
+        }
+        return FALSE;
+    }
     // Send only a bounded count of events. No URL, payload or persistent log.
     unsigned count = GPOINTER_TO_UINT(g_object_get_data(G_OBJECT(page),"guard-count"));
     if (count >= 100) return TRUE;
     g_object_set_data(G_OBJECT(page),"guard-count",GUINT_TO_POINTER(count + 1));
-    auto *msg = webkit_user_message_new("seven-guard-block",nullptr);
+    auto *msg = webkit_user_message_new("seven-guard-block",g_variant_new_uint32(static_cast<guint32>(reason)));
     webkit_web_page_send_message_to_view(page,msg,nullptr,nullptr,nullptr);
     return TRUE;
 }

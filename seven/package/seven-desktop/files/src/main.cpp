@@ -1,15 +1,23 @@
 #include "SystemBridge.hpp"
+#include "SevenPointer.hpp"
+#include "SevenIconBridge.hpp"
 
 #include <QDebug>
 #include <QGuiApplication>
 #include <QFont>
 #include <QKeyEvent>
+#include <QLibrary>
+#include <QOpenGLContext>
+#include <QOpenGLFunctions>
 #include <QtWaylandCompositor/QWaylandCompositor>
 #include <QtWaylandCompositor/QWaylandKeymap>
 #include <QtWaylandCompositor/QWaylandSeat>
 #include <QQmlApplicationEngine>
 #include <QQmlContext>
 #include <QQuickWindow>
+#if QT_CONFIG(egl) && __has_include(<EGL/egl.h>)
+#include <EGL/egl.h>
+#endif
 
 // Release Super by itself to open Start. A chord such as Super+E must
 // never open both the application and the menu.
@@ -41,19 +49,47 @@ private:
     bool pending = false;
 };
 
+// Query the actual context on the render thread. A virtio DRM device may
+// expose either a CPU renderer or virgl. DRM identification alone cannot
+// establish whether the compositor can import the client's EGL buffers.
+static void detectGraphics()
+{
+    auto *context = QOpenGLContext::currentContext();
+    if (!context) return;
+    const auto renderer = QByteArray(reinterpret_cast<const char *>(
+        context->functions()->glGetString(GL_RENDERER)));
+    bool sharing = false;
+#if QT_CONFIG(egl) && __has_include(<EGL/egl.h>)
+    if (auto *egl = context->nativeInterface<QNativeInterface::QEGLContext>()) {
+        auto query = reinterpret_cast<decltype(&eglQueryString)>(QLibrary::resolve("EGL", 1, "eglQueryString"));
+        if (query && egl->display() != EGL_NO_DISPLAY) {
+            const QByteArray extensions(query(egl->display(), EGL_EXTENSIONS));
+            sharing = extensions.split(' ').contains("EGL_WL_bind_wayland_display");
+        }
+    }
+#endif
+    qInfo().noquote() << "SEVEN_RENDERER" << renderer << "EGL_WAYLAND" << sharing;
+    if (sharing && renderer.toLower().contains("virgl"))
+        QMetaObject::invokeMethod(qApp, [] { qApp->setProperty("sevenWaylandGpu", true); }, Qt::QueuedConnection);
+}
+
 int main(int argc, char *argv[])
 {
     QCoreApplication::setOrganizationName(QStringLiteral("Seven OS"));
     QCoreApplication::setApplicationName(QStringLiteral("Seven Desktop"));
 
     const auto layout = SystemBridge::configureRegion();
+    QCoreApplication::setAttribute(Qt::AA_CompressHighFrequencyEvents, false);
+    QCoreApplication::setAttribute(Qt::AA_SynthesizeMouseForUnhandledTabletEvents, true);
     QGuiApplication app(argc, argv);
     app.setFont(QFont(QStringLiteral("Cantarell")));
 
     QQuickWindow::setGraphicsApi(QSGRendererInterface::OpenGL);
 
     SystemBridge system(nullptr, SystemBridge::desktopSession());
+    SevenIconBridge icons;
     QQmlApplicationEngine engine;
+    engine.rootContext()->setContextProperty(QStringLiteral("SevenIcons"), &icons);
     engine.rootContext()->setContextProperty(QStringLiteral("SevenSystem"), &system);
 
     QObject::connect(
@@ -75,6 +111,7 @@ int main(int argc, char *argv[])
         return EXIT_FAILURE;
     }
 
+    icons.attach(compositor);
     if (compositor->defaultSeat() && compositor->defaultSeat()->keymap()) {
         auto *keymap = compositor->defaultSeat()->keymap();
         if (!layout.isEmpty()) keymap->setLayout(QString::fromLatin1(layout));
@@ -88,6 +125,13 @@ int main(int argc, char *argv[])
             continue;
         }
         output->installEventFilter(new StartKey(output));
+        QObject::connect(output, &QQuickWindow::beforeRendering, output, detectGraphics,
+                         Qt::ConnectionType(Qt::DirectConnection | Qt::SingleShotConnection));
+        auto pointer = createSevenPointer(compositor, output);
+        if (!pointer) {
+            qCritical() << "Seven Desktop could not initialize the Wayland pointer protocols";
+            return EXIT_FAILURE;
+        }
         QObject::connect(output, &QQuickWindow::frameSwapped, &app, [compositor, output, &system]() {
             if (!compositor->isCreated() || !output->isVisible() || !output->isExposed()) {
                 qCritical() << "Seven Desktop failed to expose a Wayland output";

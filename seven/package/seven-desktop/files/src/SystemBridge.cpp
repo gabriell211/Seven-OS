@@ -25,7 +25,7 @@
 namespace {
 const QStringList defaultPins = {"seven-browser", "seven-files", "seven-terminal",
                                  "seven-store", "seven-games", "seven-settings"};
-const QStringList programs = defaultPins + QStringList{"seven-android", "seven-monitor"};
+const QStringList programs = defaultPins + QStringList{"seven-android", "seven-monitor", "seven-mail"};
 const QString androidPrefix = QStringLiteral("android:");
 const QString setupProgram = QStringLiteral("/usr/bin/seven-setup");
 const QStringList wallpapers = {"aura", "laguna", "horizonte", "aurora"};
@@ -372,6 +372,11 @@ bool SystemBridge::startClient(const QString &program, const QStringList &argume
     env.insert(QStringLiteral("QT_QPA_PLATFORM"), QStringLiteral("wayland"));
     env.insert(QStringLiteral("WAYLAND_DISPLAY"), QStringLiteral("wayland-0"));
     env.remove(QStringLiteral("QT_QPA_EGLFS_ALWAYS_SET_MODE"));
+    // Let Qt clients use hardware-backed Wayland buffers on virtio-gpu-gl
+    // when the compositor negotiated the EGL integration. Explicit choices win.
+    if (QCoreApplication::instance()->property("sevenWaylandGpu").toBool()
+        && !env.contains("QT_QUICK_BACKEND") && !env.contains("QSG_RHI_BACKEND"))
+        env.insert(QStringLiteral("QSG_RHI_BACKEND"), QStringLiteral("opengl"));
     QProcess process;
     process.setProcessEnvironment(env);
     process.setProgram(program);

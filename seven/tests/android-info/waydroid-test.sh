@@ -10,6 +10,9 @@ case "$*" in
     status) printf 'Session:\tRUNNING\nContainer:\tRUNNING\n' ;;
     'prop get sys.boot_completed') echo 1 ;;
     'prop get persist.waydroid.multi_windows') echo true ;;
+    'app version com.google.android.gms')
+        [ "$scenario" = services ] || exit 1
+        if [ -e "$DEVICE_LOG.$scenario" ]; then printf '12 %064d\n' 2; fi ;;
     'app version org.example.notes')
         if [ -e "$DEVICE_LOG.$scenario" ] && [ "$scenario" != "stale" ]; then
             code=12

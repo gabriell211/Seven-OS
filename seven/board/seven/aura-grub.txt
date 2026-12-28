@@ -3,6 +3,11 @@ title-text: ""
 desktop-color: "#060f2a"
 desktop-image: "aura.jpg"
 desktop-image-scale-method: "stretch"
+terminal-left: "0"
+terminal-top: "0"
+terminal-width: "100%"
+terminal-height: "100%"
+terminal-border: "0"
 terminal-font: "DejaVu Sans Mono Regular 14"
 
 + label {

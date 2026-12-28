@@ -29,6 +29,19 @@ por padrão. Para iniciar uma nova janela, use o menu de contexto na barra
 ou pressione Ctrl+Alt+B.
 As preferências do usuário no arquivo `mimeapps.list` têm prioridade.
 
+## E-mail e aplicativos Windows
+
+[Seven Mail](package/seven-mail/README.md) é o leitor padrão de arquivos
+`.eml` e links `mailto:`. O navegador abre a composição após um clique.
+Revise antes de enviar. O Seven Mail usa IMAP e SMTP por TLS e mantém a
+senha em memória durante a sessão.
+
+Em **Arquivos**, abra um EXE ou MSI normalmente para usar o Wine 11.
+Se o programa exigir X11 ou houver falha de exibição, selecione o arquivo
+e use **Abrir em modo compatível** ou **Shift+Enter**. A ISO Cloud inclui
+Xwayland, Openbox e renderização por software. Confira também
+[as opções do Wine](windows/README.md).
+
 ## Steam e jogos
 
 No Seven instalado em disco, abra **Jogos → Preparar Steam** para configurar
@@ -44,6 +57,16 @@ Confira o pacote e a procedência antes de confirmar. Na primeira vez,
 sistema, além do espaço dos aplicativos. Também é possível escolher
 **Iniciar → Android → Preparar Android** para abrir as configurações do
 Android sem instalar um APK.
+
+A imagem Vanilla vem sem Play Store. Em **Android → Google Play Services**,
+abra [o download da Uptodown](https://google-play-services.br.uptodown.com/android/download)
+ou as versões anteriores e selecione um APK local. O seletor confere o
+identificador `com.google.android.gms` e a compatibilidade da arquitetura.
+O Android confirma a instalação do pacote sem exigir uma janela de abertura.
+Um identificador correto não comprova autoria. Confira a procedência e a
+assinatura. APKs exclusivos de ARM e arquivos XAPK são incompatíveis.
+A edição Vanilla não inclui o framework proprietário do Google. Alguns serviços
+e aplicativos exigem esse componente ou um dispositivo certificado.
 
 O Seven mantém um único kernel x86-64. A compilação combina a configuração
 do desktop com [o fragmento Android](configs/android-x86_64.config), que

@@ -6,6 +6,7 @@ import QtWayland.Compositor.XdgShell
 WaylandCompositor {
     socketName: "wayland-0"
 
+    TextInputManagerV3 {}
     XdgShell {
         onToplevelCreated: (toplevel, xdgSurface) => workspace.addWindow(xdgSurface)
     }

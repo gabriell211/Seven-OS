@@ -44,6 +44,7 @@ public:
     Q_INVOKABLE void up();
     Q_INVOKABLE void refresh();
     Q_INVOKABLE bool activate(int row);
+    Q_INVOKABLE bool openCompatible(int row);
 
 signals:
     void currentPathChanged();

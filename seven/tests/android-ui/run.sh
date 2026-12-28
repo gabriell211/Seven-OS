@@ -12,5 +12,6 @@ export DBUS_SESSION_BUS_ADDRESS="unix:path=$tmp/no-session-bus"
 export DBUS_SYSTEM_BUS_ADDRESS="unix:path=$tmp/no-system-bus"
 cmake -S "$tests" -B "$tmp/build"
 cmake --build "$tmp/build" --parallel "${JOBS:-2}"
-python3 "$tests/fixture.py" "$tmp/Calculadora.apk" "$tmp/Calculadora-arm.apk"
-"$tmp/build/android-ui-test" "$tmp/Calculadora.apk" "$tmp/Calculadora-arm.apk"
+fixtures=("$tmp/Calculadora.apk" "$tmp/Calculadora-arm.apk" "$tmp/Futuro.apk")
+python3 "$tests/fixture.py" "${fixtures[@]}"
+"$tmp/build/android-ui-test" "${fixtures[@]}"

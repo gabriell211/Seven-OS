@@ -20,6 +20,31 @@ At boot, `systemd-binfmt` reads `/usr/lib/binfmt.d/70-seven-win.conf` to
 register PE and MSI handlers. The launcher converts MSI paths to Windows paths
 using `winepath.exe` in the destination prefix before invoking `msiexec`.
 
+## Display options in Aura 0.2
+
+The default path uses Wine 11 in the current Wayland session. For a program
+that depends on X11, close any instances using the same prefix and run
+
+```sh
+seven-winexec --x11 "/path/to/program.exe"
+seven-winexec --x11 --software "/path/to/installer.msi"
+seven-winexec --software "/path/to/program.exe"
+seven-winexec --status
+```
+
+The optional backend starts Xwayland in a window with Openbox, a per-session
+authority cookie and TCP listening disabled. It needs a graphical session
+and the Xwayland tools included in the Cloud image. Software rendering
+requests Mesa's CPU OpenGL path. Performance depends on the driver and CPU.
+A render node alone does not demonstrate hardware acceleration. A Wine
+prefix keeps application settings separate but does not sandbox untrusted
+programs. Use only software you trust.
+
+The test program in `tests/win-graphics.c` creates a Win32 window, selects
+a pixel format, renders with OpenGL and checks a pixel on readback. Build
+it with MinGW for each architecture and link opengl32, gdi32 and user32.
+Run only in a disposable session as it writes a test string to the clipboard.
+
 ## Kernel support
 
 The Seven kernel build enables:

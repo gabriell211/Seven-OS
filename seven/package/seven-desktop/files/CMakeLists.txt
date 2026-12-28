@@ -1,6 +1,6 @@
 cmake_minimum_required(VERSION 3.21)
 
-project(SevenDesktop VERSION 0.1.0 LANGUAGES CXX)
+project(SevenDesktop VERSION 0.1.0 LANGUAGES C CXX)
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -17,12 +17,35 @@ find_package(Qt6 REQUIRED COMPONENTS
 )
 
 qt_standard_project_setup(REQUIRES 6.5)
+find_package(PkgConfig REQUIRED)
+pkg_check_modules(WaylandServer REQUIRED IMPORTED_TARGET wayland-server>=1.14)
+find_program(WAYLAND_SCANNER wayland-scanner REQUIRED)
 
 qt_add_executable(seven-desktop
     src/main.cpp
+    src/SevenIconBridge.cpp
+    src/SevenIconBridge.hpp
+    src/SevenPointer.cpp
+    src/SevenPointer.hpp
     src/SystemBridge.cpp
     src/SystemBridge.hpp
 )
+
+function(seven_server_protocol name xml)
+    set(input "${CMAKE_CURRENT_SOURCE_DIR}/${xml}")
+    set(header "${CMAKE_CURRENT_BINARY_DIR}/${name}-server-protocol.h")
+    set(code "${CMAKE_CURRENT_BINARY_DIR}/${name}-protocol.c")
+    add_custom_command(OUTPUT "${header}" "${code}"
+        COMMAND "${WAYLAND_SCANNER}" server-header "${input}" "${header}"
+        COMMAND "${WAYLAND_SCANNER}" private-code "${input}" "${code}"
+        DEPENDS "${input}" VERBATIM)
+    target_sources(seven-desktop PRIVATE "${header}" "${code}")
+endfunction()
+target_include_directories(seven-desktop PRIVATE "${CMAKE_CURRENT_BINARY_DIR}")
+seven_server_protocol(xdg-shell protocols/xdg-shell.xml)
+seven_server_protocol(xdg-toplevel-icon protocols/xdg-toplevel-icon-v1.xml)
+seven_server_protocol(relative-pointer protocols/relative-pointer-unstable-v1.xml)
+seven_server_protocol(pointer-constraints protocols/pointer-constraints-unstable-v1.xml)
 
 set(shell_components Main Desktop GlassPanel SidebarButton MetricCard
     Taskbar StartMenu ControlCenter CalendarPanel WindowFrame)
@@ -43,9 +66,10 @@ qt_add_resources(seven-desktop "seven_desktop_icons"
     BASE "${CMAKE_CURRENT_SOURCE_DIR}"
     FILES ${artwork}
 )
-install(FILES icons/seven-browser.svg icons/seven-android.svg icons/seven-setup.svg icons/seven-games.svg DESTINATION share/icons/hicolor/scalable/apps)
+install(FILES icons/seven-browser.svg icons/seven-android.svg icons/seven-setup.svg icons/seven-games.svg icons/seven-mail.svg DESTINATION share/icons/hicolor/scalable/apps)
 
 target_link_libraries(seven-desktop PRIVATE
+    PkgConfig::WaylandServer
     Qt6::Core
     Qt6::DBus
     Qt6::Gui
@@ -58,3 +82,4 @@ target_link_libraries(seven-desktop PRIVATE
 install(TARGETS seven-desktop
     RUNTIME DESTINATION bin
 )
+install(FILES 70-seven-tablet.rules DESTINATION lib/udev/rules.d)

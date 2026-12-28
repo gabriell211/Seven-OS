@@ -1,0 +1,22 @@
+[Unit]
+Description=Seven Guard connection profiles and rule expiration
+Requires=seven-guard.service
+After=seven-guard.service dbus.service
+
+[Service]
+ExecStart=/usr/bin/python3 -I -B /usr/bin/seven-guard watch
+ExecStopPost=/usr/bin/python3 -I -B /usr/bin/seven-guard seal
+Restart=always
+RestartSec=2
+StateDirectory=seven-guard
+StateDirectoryMode=0700
+UMask=0077
+NoNewPrivileges=yes
+CapabilityBoundingSet=CAP_NET_ADMIN CAP_NET_RAW
+ProtectSystem=strict
+ReadWritePaths=/run
+ProtectHome=yes
+PrivateTmp=yes
+
+[Install]
+WantedBy=multi-user.target

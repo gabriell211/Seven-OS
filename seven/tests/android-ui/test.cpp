@@ -57,7 +57,7 @@ int main(int argc, char **argv)
     app.setOrganizationName("Seven OS");
     app.setApplicationName("seven-android-test");
     app.setFont(QFont("Cantarell"));
-    CHECK(app.arguments().size() == 3);
+    CHECK(app.arguments().size() == 4);
     const auto apk = app.arguments().at(1);
     QTemporaryDir storage;
     CHECK(storage.isValid());
@@ -78,7 +78,27 @@ int main(int argc, char **argv)
             && visibleText(root, "Escolher APK") && dir.entryList({"install-*"}, QDir::Dirs).isEmpty();
     };
     CHECK(home());
+    CHECK(visibleText(root, "Primeiro uso") || visibleText(root, "Android pronto"));
     frame(window, "home");
+
+    // The optional service has its own file chooser. Expanding the panel
+    // must never initiate a download, prepare a ROM or submit an APK.
+    CHECK(!visibleText(root, "Abrir Uptodown"));
+    press(window, "Google Play Services    +");
+    CHECK(QTest::qWaitFor([&] {
+        auto *choice = visibleText(root, "Selecionar APK");
+        return choice && choice->height() >= 40 && choice->width() > 100 && onScreen(choice)
+               && choice->mapRectToScene(choice->boundingRect()).bottom() <= window->height() - 88;
+    }));
+    CHECK(visibleText(root, "Abrir Uptodown") && visibleText(root, "Outras versões") && home());
+    frame(window, "services");
+    press(window, "Google Play Services    −");
+    CHECK(!visibleText(root, "Selecionar APK") && home());
+    phone.reviewServices(QUrl::fromLocalFile(apk));
+    CHECK(QTest::qWaitFor([&] { return phone.state() == "error" && !phone.busy(); }));
+    CHECK(phone.message().contains("com.google.android.gms") && phone.package().isEmpty());
+    press(window, "Voltar");
+    CHECK(QTest::qWaitFor(home));
 
     // Cancel while the temporary APK snapshot is being inspected. A queued
     // worker completion must never reopen the review or leave a private copy.
@@ -90,6 +110,7 @@ int main(int argc, char **argv)
     phone.review(QUrl::fromLocalFile(apk));
     CHECK(QTest::qWaitFor([&] { return phone.state() == "review" && !phone.busy(); }));
     const auto details = phone.package();
+    CHECK(details.value("minSdk").toInt() == 33 && !details.value("newerAndroid").toBool());
     CHECK(details.value("id") == "org.exemplo.calculadora");
     CHECK(details.value("version") == "1.2.3" && details.value("architecture") == "x86_64");
     CHECK(!details.value("foreign").toBool() && !details.value("known").toBool());
@@ -119,6 +140,18 @@ int main(int argc, char **argv)
     CHECK(!install->isEnabled());
     frame(window, "incompatible");
     QTest::keyClick(window, Qt::Key_Escape);
+    CHECK(QTest::qWaitFor(home));
+
+    phone.review(QUrl::fromLocalFile(app.arguments().at(3)));
+    CHECK(QTest::qWaitFor([&] { return phone.state() == "review" && !phone.busy(); }));
+    CHECK(phone.package().value("minSdk").toInt() == 34);
+    CHECK(phone.package().value("newerAndroid").toBool() && !phone.package().value("foreign").toBool());
+    CHECK(!install->isEnabled() && visibleText(root, "Aplicativo incompatível"));
+    CHECK(visibleText(root, "Este aplicativo exige uma versão mais recente do Android."));
+    phone.accept();
+    CHECK(!phone.busy() && phone.state() == "review");
+    frame(window, "newer");
+    press(window, "Cancelar");
     CHECK(QTest::qWaitFor(home));
 
     QTemporaryFile broken(QDir::tempPath() + "/invalido-XXXXXX.apk");

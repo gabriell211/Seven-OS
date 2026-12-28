@@ -55,6 +55,7 @@ TimeoutStartSec=infinity
 ExecStart=/bin/sh /session
 UNIT
 cp "$src/seven-guard.service" "$units/"
+cp "$src/seven-guard-watch.service" "$units/"
 install -m 755 "$src/seven-guard" "$r/usr/bin/seven-guard"
 cp "$here/guard-guest.py" "$r/test.py"
 cat > "$r/init" <<'INIT'
@@ -101,9 +102,10 @@ chmod 755 "$r/init"
 chmod -R a+rX "$r"
 (cd "$r" && find . -print0 | cpio --null -o --format=newc --owner=0:0 > "$tmp/guest.cpio")
 # The VM has no attached disks, shared folders or external network interfaces.
-timeout 480 qemu-system-x86_64 -accel tcg,thread=single -cpu Nehalem -smp 1 -m 1536 \
+timeout 480 qemu-system-x86_64 -accel tcg,thread=single -cpu Nehalem -smp 1 -m 1024 \
     -display none -nic none -nodefaults -serial stdio -no-reboot -kernel "$kernel" \
     -initrd "$tmp/guest.cpio" -append "console=ttyS0 rdinit=/init loglevel=3 panic=1 systemd.show_status=0 seven.guardtest=1" \
     | tee "$tmp/log"
 grep -q 'SEVEN_GUARD_VM_EXIT=0' "$tmp/log"
 grep -q 'PASS: Seven Guard IPv4, IPv6' "$tmp/log"
+grep -q 'PASS: automatic connection profiles' "$tmp/log"

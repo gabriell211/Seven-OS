@@ -1,0 +1,1051 @@
+#!/usr/bin/python3 -I
+# SPDX-License-Identifier: MIT
+"""Seven Mail — read-only IMAP inbox, local EML reader and confirmed SMTP send."""
+
+from contextlib import contextmanager
+from dataclasses import dataclass, field
+from email import policy
+from email.message import EmailMessage
+from email.parser import BytesParser
+from email.utils import formatdate, make_msgid, parseaddr
+from html.parser import HTMLParser
+import imaplib
+import json
+import os
+from pathlib import Path
+import re
+import smtplib
+import ssl
+import stat
+import sys
+import tempfile
+import threading
+from urllib.parse import unquote, urlsplit
+
+MIB = 1024 * 1024
+MESSAGE_LIMIT = 12 * MIB
+ATTACHMENT_LIMIT = 8 * MIB
+TEXT_LIMIT = 300000
+TIMEOUT = 20
+BIDI = dict.fromkeys(map(ord, "\u061c\u200e\u200f\u202a\u202b\u202c\u202d\u202e\u2066\u2067\u2068\u2069"))
+ICONS = ("/usr/share/icons/hicolor/128x128/apps/seven-mail.png",
+         "/usr/share/icons/hicolor/scalable/apps/seven-mail.svg")
+
+
+class MailError(Exception):
+    """Only messages authored by the application should reach the user."""
+
+
+@dataclass(frozen=True)
+class Account:
+    address: str
+    username: str
+    password: str = field(repr=False)
+    incoming: str
+    incoming_port: int
+    outgoing: str
+    outgoing_port: int
+    starttls: bool
+
+
+@dataclass(frozen=True)
+class Draft:
+    to: str = ""
+    subject: str = ""
+    body: str = ""
+
+
+@dataclass(frozen=True)
+class Letter:
+    sender: str
+    recipient: str
+    subject: str
+    date: str
+    reply: str
+    body: str
+    files: tuple
+    message_id: str
+
+
+def clean(text, limit=512):
+    return " ".join(str(text or "").translate(BIDI).split())[:limit].replace("\0", "")
+
+
+def header(text):
+    if not isinstance(text, str) or len(text) > 512 or any(not c.isprintable() or c == "\t" for c in text):
+        raise MailError("O campo contém caracteres inválidos ou é muito longo.")
+    return text.strip()
+
+
+def host(text):
+    name = header(text).lower()
+    if (not name or len(name) > 253 or any(not re.fullmatch(
+            r"[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?", part) for part in name.split("."))):
+        raise MailError("Confira os servidores. Use apenas o nome, sem https:// ou porta.")
+    return name
+
+
+def address(text):
+    value = header(text)
+    local, sep, domain = value.rpartition("@")
+    if (not sep or len(value) > 254 or len(local) > 64 or ".." in local or local.strip(".") != local
+            or not re.fullmatch(r"[a-zA-Z0-9.!#$%&'*+/=?^_`{|}~-]+", local)):
+        raise MailError("Digite um endereço de e-mail válido, sem nome ou apelido.")
+    try:
+        return local + "@" + host(domain)
+    except MailError:
+        raise MailError("Confira o domínio do endereço de e-mail.") from None
+
+
+def account(address_text, user, password, incoming, imap_port, outgoing, smtp_port, starttls):
+    email = address(address_text)
+    username = header(user) or email
+    if not password or not password.isascii() or not password.isprintable() or not username.isascii():
+        raise MailError("Use usuário e senha de aplicativo com caracteres ASCII imprimíveis.")
+    if any(not re.fullmatch(r"[0-9]{1,5}", number) or not 1 <= int(number) <= 65535
+           for number in (imap_port, smtp_port)):
+        raise MailError("As portas devem estar entre 1 e 65535.")
+    return Account(email, username, password, host(incoming), int(imap_port),
+                   host(outgoing), int(smtp_port), starttls)
+
+
+def check_draft(draft):
+    if not isinstance(draft.body, str) or len(draft.body) > TEXT_LIMIT or "\x00" in draft.body:
+        raise MailError("A mensagem contém caracteres inválidos ou ultrapassa 300 mil caracteres.")
+    return Draft(header(draft.to), header(draft.subject), draft.body.replace("\r\n", "\n").replace("\r", "\n"))
+
+
+def decode(value):
+    if re.search(r"%(?![a-fA-F0-9]{2})", value):
+        raise MailError("Endereço codificado incorretamente.")
+    try:
+        return unquote(value, errors="strict")
+    except UnicodeError:
+        raise MailError("Endereço codificado incorretamente.") from None
+
+
+def open_target(value):
+    """Only explicitly supported URI fields. Never interpret attachments or launch commands."""
+    if not value or len(value) > 32768 or any(ord(c) < 32 or ord(c) == 127 for c in value):
+        raise MailError("Endereço ou caminho inválido.")
+    if value.startswith("/"):
+        path = Path(value)
+    else:
+        uri = urlsplit(value)
+        if uri.scheme == "mailto" and not uri.netloc and not uri.fragment:
+            fields = {}
+            for pair in uri.query.split("&") if uri.query else []:
+                name, equal, payload = pair.partition("=")
+                key = decode(name).lower()
+                if not equal or key not in ("subject", "body") or key in fields:
+                    raise MailError("O link de e-mail aceita somente destinatário, assunto e mensagem.")
+                fields[key] = decode(payload)
+            recipient = address(decode(uri.path)) if uri.path else ""
+            return check_draft(Draft(recipient, **fields))
+        if uri.scheme != "file" or uri.netloc not in ("", "localhost") or uri.query or uri.fragment:
+            raise MailError("Abra um arquivo .eml local ou um link de e-mail.")
+        path = Path(decode(uri.path))
+    if not path.is_absolute() or path.suffix.lower() != ".eml" or any(ord(c) < 32 for c in str(path)):
+        raise MailError("Escolha uma mensagem .eml local.")
+    return path
+
+
+def read_local(path, limit):
+    fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+    with os.fdopen(fd, "rb") as stream:
+        info = os.fstat(fd)
+        if not stat.S_ISREG(info.st_mode) or info.st_size > limit:
+            raise MailError("Arquivo incompatível ou acima do limite de tamanho.")
+        data = stream.read(limit + 1)
+        if len(data) > limit:
+            raise MailError("O arquivo ultrapassa o limite de tamanho.")
+        return data
+
+
+def draft_path():
+    return Path.home() / ".local" / "share" / "seven-mail" / "draft.json"
+
+
+def save_draft(draft):
+    data = json.dumps(vars(check_draft(draft)), ensure_ascii=False).encode("utf-8")
+    path = draft_path()
+    path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+    info = path.parent.lstat()
+    if not stat.S_ISDIR(info.st_mode) or info.st_uid != os.getuid():
+        raise MailError("A pasta de rascunhos não é segura.")
+    path.parent.chmod(0o700)
+    with tempfile.NamedTemporaryFile(dir=path.parent, delete=False) as temp:
+        try:
+            temp.write(data)
+            temp.flush()
+            os.fsync(temp.fileno())
+            os.replace(temp.name, path)
+        finally:
+            Path(temp.name).unlink(missing_ok=True)
+
+
+def load_draft():
+    data = json.loads(read_local(draft_path(), 2 * MIB))
+    return check_draft(Draft(**data))
+
+
+class PlainHTML(HTMLParser):
+    """Extract text nodes without a browser, active markup or resource loading."""
+
+    def __init__(self):
+        super().__init__()
+        self.hidden = 0
+        self.result = []
+
+    def handle_starttag(self, name, attrs):
+        if name in ("head", "style", "script", "svg", "iframe"):
+            self.hidden += 1
+        if name in ("p", "div", "br", "tr", "li", "h1", "h2", "h3"):
+            self.result.append("\n")
+
+    def handle_endtag(self, name):
+        if name in ("head", "style", "script", "svg", "iframe") and self.hidden:
+            self.hidden -= 1
+
+    def handle_data(self, data):
+        if not self.hidden:
+            self.result.append(data)
+
+
+def safe_name(name):
+    return re.sub(r"[^\w .()+-]", "_", clean(name, 96)).strip(". ") or "anexo"
+
+
+def parse_letter(data, summary=False):
+    if len(data) > MESSAGE_LIMIT:
+        raise MailError("A mensagem excede 12 MiB.")
+    msg = BytesParser(policy=policy.default).parsebytes(data, headersonly=summary)
+    text, files = "", []
+    if not summary:
+        body = msg.get_body(preferencelist=("plain", "html"))
+        if body is not None:
+            payload = body.get_payload(decode=True) or b""
+            try:
+                text = payload.decode(body.get_content_charset() or "utf-8", "replace")
+            except (LookupError, UnicodeError):
+                text = payload.decode("utf-8", "replace")
+            if body.get_content_type() == "text/html":
+                parser = PlainHTML()
+                parser.feed(text[:TEXT_LIMIT * 2])
+                parser.close()
+                text = re.sub(r"\n\s*\n+", "\n\n", "".join(parser.result)).strip()
+            text = text.translate(BIDI).replace("\0", "").replace("\r\n", "\n")
+            if len(text) > TEXT_LIMIT:
+                text = text[:TEXT_LIMIT] + "\n\n[Prévia limitada a 300 mil caracteres]"
+        for part in msg.walk():
+            if part is body or part.is_multipart() or not (part.is_attachment() or part.get_filename()):
+                continue
+            files.append((safe_name(part.get_filename()), part.get_payload(decode=True) or b""))
+            if len(files) == 16:
+                break
+    sender = clean(msg.get("From"))
+    try:
+        reply = address(parseaddr(clean(msg.get("Reply-To")) or sender)[1])
+    except (ValueError, MailError):
+        reply = ""
+    identifier = clean(msg.get("Message-ID"))
+    return Letter(sender, clean(msg.get("To")), clean(msg.get("Subject")), clean(msg.get("Date")),
+                  reply, text, tuple(files), identifier)
+
+
+def tls():
+    context = ssl.create_default_context()
+    context.minimum_version = ssl.TLSVersion.TLSv1_2
+    return context
+
+
+class Inbox(imaplib.IMAP4_SSL):
+    # Cap bytes before allocating IMAP literals, including unsolicited ones.
+    budget = MESSAGE_LIMIT + MIB
+
+    def read(self, size):
+        if size > self.budget:
+            raise MailError("A resposta do servidor excede o limite de leitura.")
+        self.budget -= size
+        return super().read(size)
+
+
+@contextmanager
+def mailbox(config):
+    with Inbox(config.incoming, config.incoming_port, ssl_context=tls(), timeout=TIMEOUT) as client:
+        client.login(config.username, config.password)
+        status, count = client.select("INBOX", readonly=True)
+        if status != "OK":
+            raise MailError("Não foi possível abrir a caixa de entrada.")
+        validity = client.response("UIDVALIDITY")[1][0]
+        if not validity:
+            raise MailError("O servidor não informou a versão da caixa de entrada.")
+        yield client, int(count[0]), validity
+
+
+def latest(config):
+    with mailbox(config) as (client, count, validity):
+        if count == 0:
+            return []
+        status, rows = client.fetch(f"{max(1, count - 39)}:{count}",
+                                    "(UID BODY.PEEK[HEADER.FIELDS (FROM SUBJECT DATE)])")
+        if status != "OK":
+            raise MailError("Não foi possível atualizar as mensagens.")
+        messages = []
+        for index, item in enumerate(rows):
+            if not isinstance(item, tuple):
+                continue
+            # The UID can precede or follow the literal in a FETCH response.
+            extra = rows[index + 1] if index + 1 < len(rows) else b""
+            meta = item[0] + b" " + (extra if isinstance(extra, bytes) else b"")
+            key = re.search(rb"\bUID (\d+)\b", meta, re.I)
+            if key:
+                try:
+                    letter = parse_letter(item[1], summary=True)
+                except (ValueError, TypeError, UnicodeError, RecursionError):
+                    continue
+                messages.append((key[1], validity, letter))
+        return list(reversed(messages))
+
+
+def fetch(config, uid, validity):
+    with mailbox(config) as (client, count, current):
+        if current != validity:
+            raise MailError("A caixa de entrada mudou. Atualize a lista.")
+        status, rows = client.uid("FETCH", uid, f"(BODY.PEEK[]<0.{MESSAGE_LIMIT + 1}>)")
+        if status == "OK":
+            for row in rows:
+                if isinstance(row, tuple):
+                    return parse_letter(row[1])
+        raise MailError("Mensagem indisponível. Atualize a caixa de entrada.")
+
+
+def prepare(config, draft, files, reference=""):
+    draft = check_draft(draft)
+    dest = address(draft.to)
+    msg = EmailMessage(policy=policy.SMTP)
+    msg["From"] = config.address
+    msg["To"] = dest
+    msg["Date"] = formatdate(localtime=True)
+    msg["Subject"] = draft.subject
+    msg["Message-ID"] = make_msgid(domain=config.address.rsplit("@", 1)[1])
+    if re.fullmatch(r"<[A-Za-z0-9._+-]{1,180}@[A-Za-z0-9.-]{1,128}>", reference):
+        msg["In-Reply-To"] = reference
+        msg["References"] = reference
+    msg.set_content(draft.body, cte="quoted-printable")
+    if len(files) > 10 or sum(len(data) for _, data in files) > ATTACHMENT_LIMIT:
+        raise MailError("Use até 10 anexos e 8 MiB no total.")
+    for name, data in files:
+        msg.add_attachment(data, maintype="application", subtype="octet-stream", filename=safe_name(name))
+    return msg
+
+
+def send(config, msg):
+    # No retry on ambiguous delivery. A failing QUIT must not imply a failed DATA.
+    options = dict(host=config.outgoing, port=config.outgoing_port, timeout=TIMEOUT)
+    client = (smtplib.SMTP(**options) if config.starttls
+              else smtplib.SMTP_SSL(**options, context=tls()))
+    try:
+        if config.starttls:
+            client.starttls(context=tls())
+        client.login(config.username, config.password)
+        client.send_message(msg, from_addr=config.address, to_addrs=[str(msg["To"])])
+    finally:
+        client.close()
+
+
+def error_message(error):
+    if isinstance(error, MailError):
+        return str(error)
+    if isinstance(error, ssl.SSLError):
+        return "A conexão TLS não pôde ser verificada. Confira o servidor, a porta e a data do sistema."
+    if isinstance(error, smtplib.SMTPAuthenticationError):
+        return "O servidor SMTP recusou o acesso. Confira o usuário e a senha de aplicativo."
+    if isinstance(error, smtplib.SMTPNotSupportedError):
+        return "O servidor não oferece o método de segurança ou autenticação escolhido."
+    if isinstance(error, imaplib.IMAP4.error):
+        return "O servidor IMAP recusou a operação. Confira o acesso IMAP e a senha de aplicativo."
+    if isinstance(error, smtplib.SMTPException):
+        return "O servidor SMTP não confirmou o envio. Confira a conta e o destinatário."
+    if isinstance(error, TimeoutError):
+        return "O servidor demorou a responder. Tente atualizar mais tarde."
+    if isinstance(error, FileExistsError):
+        return "Este arquivo já existe. Escolha um novo nome."
+    if isinstance(error, OSError):
+        return "Não foi possível acessar o arquivo ou servidor. Confira a rede, o endereço e as permissões."
+    return "Não foi possível abrir esses dados. Confira o formato e tente novamente."
+
+STYLE = b"""
+window {background: #f5f8fc; color: #172944; font: 14px Cantarell, sans-serif;}
+.sidebar {background: #101e35; color: #f4f9ff;}
+.bar {background: #fff; border-bottom: 1px solid #e0e6ef; color: #172944;}
+.brand {font-size: 22px; font-weight: bold; color: #ffffff;}
+.title {font-size: 24px; font-weight: bold; color: #162b49;}
+.subtitle {font-size: 17px; font-weight: bold; color: #203454;}
+.caption {color: #53657f; font-size: 13px;}
+.light {color: #adc2db; font-size: 13px;}
+.card {background: white; border: 1px solid #d9e3f0; border-radius: 14px;}
+button {background: #e7effb; border: none; color: #1b467d; padding: 7px 13px;
+        box-shadow: none; text-shadow: none; border-radius: 9px; font-weight: bold; min-height: 20px;}
+button:hover {background: #d9e8fd;}
+button:disabled {color: #8798ae;}
+button:focus {outline: 2px solid #469aff; outline-offset: -3px;}
+button.primary {background: #2465c9; color: white;}
+button.primary:hover {background: #1e55a6;}
+button.primary:disabled {background: #adc6e5;}
+button.new {background: #50e0d1; color: #0d2d41; padding: 10px; font-size: 15px;}
+button.new:hover {background: #7df1e5;}
+button.nav {background: transparent; color: #dbe9f9; padding: 7px 10px;}
+button.nav:hover {background: #223955;}
+button.nav:disabled {color: #788eaa;}
+entry, combobox button {background: white; color: #172944; border: 1px solid #ccd8e8;
+                         padding: 4px 9px; border-radius: 8px; min-height: 28px;}
+entry:focus {border-color: #3075de;}
+entry selection, textview text selection {background: #b7d6ff; color: #132742;}
+textview, textview text {background: #fff; color: #233954; font-size: 15px;}
+list {background: transparent; color: #e8f2ff;}
+row {background: transparent; color: #e8f2ff; border-radius: 9px; margin-bottom: 2px;}
+row:hover {background: #203854;}
+row:selected {background: #244873; color: #fff;}
+.labelrow {color:#8daacc; font-size: 11px; font-weight: bold; letter-spacing: 1px;}
+.status {background: #e7effb; color: #264c7b; font-size: 13px; padding: 8px 14px;}
+.failure {background: #ffe5e7; color: #8a1f36;}
+"""
+
+
+def styled(widget, style):
+    if style:
+        widget.get_style_context().add_class(style)
+    return widget
+
+
+def box(vertical=True, spacing=8, padding=0, style=None):
+    widget = Gtk.Box(orientation=Gtk.Orientation.VERTICAL if vertical else Gtk.Orientation.HORIZONTAL,
+                     spacing=spacing)
+    widget.set_border_width(padding)
+    return styled(widget, style)
+
+
+def add(parent, widget, expand=False, fill=True):
+    parent.pack_start(widget, expand, fill, 0)
+    return widget
+
+
+def label(text, style=None, wrap=False, align=0):
+    widget = Gtk.Label(label=text, xalign=align)
+    if wrap:
+        widget.set_line_wrap(True)
+        widget.set_line_wrap_mode(Pango.WrapMode.WORD_CHAR)
+        widget.set_max_width_chars(42)
+    else:
+        widget.set_ellipsize(Pango.EllipsizeMode.END)
+    return styled(widget, style)
+
+
+def button(text, callback, style=None):
+    widget = Gtk.Button(label=text)
+    widget.connect("clicked", lambda _: callback())
+    if style == "nav":
+        widget.get_child().set_xalign(0)
+    return styled(widget, style)
+
+
+def entry(name, text=""):
+    widget = Gtk.Entry()
+    widget.set_placeholder_text(name)
+    widget.set_max_length(512)
+    widget.set_text(text)
+    widget.get_accessible().set_name(name)
+    return widget
+
+
+def scroll(child):
+    pane = Gtk.ScrolledWindow()
+    pane.set_policy(Gtk.PolicyType.NEVER, Gtk.PolicyType.AUTOMATIC)
+    pane.add(child)
+    return pane
+
+
+def icon_pixbuf(size):
+    for path in ICONS:
+        try:
+            if Path(path).is_file():
+                return GdkPixbuf.Pixbuf.new_from_file_at_scale(path, size, size, True)
+        except GLib.Error:
+            continue
+    return None
+
+
+def image(size):
+    pix = icon_pixbuf(size)
+    if pix:
+        return Gtk.Image.new_from_pixbuf(pix)
+    widget = Gtk.Image.new_from_icon_name("mail-unread", Gtk.IconSize.DIALOG)
+    widget.set_pixel_size(size)
+    return widget
+
+
+def text_area(text, edit):
+    view = Gtk.TextView()
+    view.set_editable(edit)
+    view.set_cursor_visible(edit)
+    view.set_wrap_mode(Gtk.WrapMode.WORD_CHAR)
+    view.set_left_margin(12)
+    view.set_right_margin(12)
+    view.set_top_margin(12)
+    view.set_bottom_margin(12)
+    view.set_pixels_below_lines(3)
+    view.get_accessible().set_name("Mensagem")
+    view.get_buffer().set_text(text)
+    return view
+
+
+def confirm(parent, title, details, verb):
+    dialog = Gtk.MessageDialog(transient_for=parent, modal=True, destroy_with_parent=True,
+                               message_type=Gtk.MessageType.QUESTION, buttons=Gtk.ButtonsType.NONE, text=title)
+    dialog.format_secondary_text(details)
+    dialog.add_button("Cancelar", Gtk.ResponseType.CANCEL)
+    dialog.add_button(verb, Gtk.ResponseType.OK)
+    dialog.set_default_response(Gtk.ResponseType.CANCEL)
+    try:
+        return dialog.run() == Gtk.ResponseType.OK
+    finally:
+        dialog.destroy()
+
+
+def choose(parent, save_name=None):
+    action = Gtk.FileChooserAction.SAVE if save_name else Gtk.FileChooserAction.OPEN
+    dialog = Gtk.FileChooserDialog(title="Salvar uma cópia" if save_name else "Escolher arquivo",
+                                   transient_for=parent, action=action, modal=True)
+    dialog.set_local_only(True)
+    dialog.add_button("Cancelar", Gtk.ResponseType.CANCEL)
+    dialog.add_button("Salvar" if save_name else "Abrir", Gtk.ResponseType.OK)
+    if save_name:
+        dialog.set_current_name(save_name)
+    try:
+        if dialog.run() == Gtk.ResponseType.OK:
+            name = dialog.get_filename()
+            if name:
+                return Path(name)
+    finally:
+        dialog.destroy()
+    return None
+
+
+class MailWindow:
+    def __init__(self):
+        self.config = None
+        self.current = None
+        self.writing = False
+        self.busy = False
+        self.closed = False
+        self.sent_pending = False
+        self.window = Gtk.Window(title="Seven Mail")
+        if os.getenv("XDG_CURRENT_DESKTOP") == "Seven" and os.getenv("WAYLAND_DISPLAY"):
+            self.window.set_decorated(False)
+        self.window.set_default_size(970, 640)
+        self.window.set_size_request(700, 460)
+        self.window.connect("delete-event", self.closing)
+        self.window.connect("destroy", self.quit)
+        self.window.connect("key-press-event", self.shortcuts)
+        pix = icon_pixbuf(64)
+        if pix:
+            self.window.set_icon(pix)
+        root = box(False, 0)
+        self.window.add(root)
+
+        rail = add(root, box(True, 0, 0, "sidebar"))
+        self.sidebar = add(rail, box(True, 9, 16), True)
+        self.sidebar.set_size_request(244, -1)
+        brand = add(self.sidebar, box(False, 10))
+        add(brand, image(38))
+        add(brand, label("Seven Mail", "brand"))
+        add(self.sidebar, button("＋  Escrever", self.compose, "new")).set_margin_top(10)
+        self.inbox_button = add(self.sidebar, button("Caixa de entrada", self.refresh, "nav"))
+        self.draft_button = add(self.sidebar, button("Rascunho local", self.restore, "nav"))
+        add(self.sidebar, button("Abrir arquivo .eml", self.open_file, "nav"))
+        self.recent = add(self.sidebar, label("MENSAGENS RECENTES", "labelrow"))
+        self.recent.set_margin_top(10)
+        self.search = add(self.sidebar, Gtk.SearchEntry())
+        self.search.set_placeholder_text("Pesquisar mensagens")
+        self.search.get_accessible().set_name("Pesquisar por assunto ou remetente")
+        self.search.connect("search-changed", lambda _: self.rows.invalidate_filter())
+        self.rows = Gtk.ListBox()
+        self.rows.set_filter_func(lambda row: self.search.get_text().casefold() in row.terms)
+        self.rows.connect("row-activated", self.read_row)
+        self.row_view = add(self.sidebar, scroll(self.rows), True)
+        self.identity = add(self.sidebar, label("Nenhuma conta conectada", "light"))
+        self.identity.set_max_width_chars(24)
+        self.login = add(self.sidebar, button("Conectar conta", self.settings))
+        main = add(root, box(True, 0), True)
+        self.top = add(add(main, box(True, 0, 0, "bar")), box(False, 10, 15))
+        self.heading = add(self.top, label("Caixa de entrada", "subtitle"), True)
+        self.spinner = add(self.top, Gtk.Spinner())
+        self.discard = add(self.top, button("Excluir rascunho", self.delete_saved))
+        self.refresh_button = add(self.top, button("Atualizar", self.refresh))
+        self.pane = add(main, box(True, 12, 18), True)
+        self.status = add(main, label("", "status", wrap=True))
+        self.window.show_all()
+        self.welcome()
+
+    def shortcuts(self, window, event):
+        if self.busy:
+            return False
+        if event.state & Gdk.ModifierType.CONTROL_MASK:
+            key = (Gdk.keyval_name(event.keyval) or "").lower()
+            if key == "n":
+                self.compose()
+            elif key == "o":
+                self.open_file()
+            elif key == "s" and self.writing:
+                self.save()
+            elif key == "r" and self.current and not self.writing:
+                self.reply()
+            else:
+                return False
+            return True
+        if event.keyval == Gdk.KEY_F5:
+            self.refresh()
+            return True
+        return False
+
+    def closing(self, *_):
+        if self.sent_pending:
+            self.note("Aguarde o resultado do envio antes de fechar.", True)
+            return True
+        return not self.can_leave()
+
+    def quit(self, *_):
+        self.closed = True
+        self.config = None
+        Gtk.main_quit()
+
+    def can_leave(self):
+        return (not self.writing or (not self.files and self.current_draft() == self.saved)
+                or confirm(self.window, "Descartar alterações?", "Salve um rascunho para continuar depois. "
+                           "Os anexos precisam ser selecionados novamente.", "Descartar"))
+
+    def note(self, text="", error=False):
+        self.status.set_text(text)
+        self.status.set_visible(bool(text))
+        css = self.status.get_style_context()
+        css.add_class("failure") if error else css.remove_class("failure")
+
+    def update_sidebar(self):
+        attached = self.config is not None
+        self.identity.set_text(self.config.address if attached else "Nenhuma conta conectada")
+        self.identity.set_tooltip_text(self.identity.get_text())
+        self.login.set_label("Desconectar" if attached else "Conectar conta")
+        self.refresh_button.set_visible(attached)
+        self.discard.set_visible(self.writing and self.loaded)
+        self.draft_button.set_sensitive(draft_path().is_file())
+        self.search.set_visible(attached)
+        self.recent.set_visible(attached)
+        self.row_view.set_visible(attached)
+        self.identity.set_vexpand(not attached)
+        self.identity.set_valign(Gtk.Align.END)
+
+    def task(self, operation, done, progress, sending=False):
+        if self.busy:
+            return
+        self.busy = True
+        self.sent_pending = sending
+        self.note(progress)
+        self.spinner.start()
+        for area in (self.sidebar, self.pane, self.refresh_button):
+            area.set_sensitive(False)
+
+        def finish(result, failure):
+            if self.closed:
+                return False
+            self.busy = False
+            self.sent_pending = False
+            self.spinner.stop()
+            for area in (self.sidebar, self.pane, self.refresh_button):
+                area.set_sensitive(True)
+            self.note()
+            if failure:
+                self.note(failure + (" Verifique se a mensagem chegou antes de reenviar." if sending else ""), True)
+            else:
+                done(result)
+            return False
+
+        def worker():
+            try:
+                result = operation()
+            except Exception as exc:
+                GLib.idle_add(finish, None, error_message(exc))
+            else:
+                GLib.idle_add(finish, result, "")
+
+        threading.Thread(target=worker, daemon=True).start()
+
+    def page(self, title):
+        for item in self.pane.get_children():
+            item.destroy()
+        self.heading.set_text(title)
+        self.writing = False
+        self.current = None
+        self.files = []
+        self.note()
+        self.update_sidebar()
+
+    def welcome(self):
+        self.page("Caixa de entrada")
+        center = add(self.pane, box(True, 11), True, False)
+        center.set_halign(Gtk.Align.CENTER)
+        add(center, image(78))
+        if self.config:
+            populated = bool(self.rows.get_children())
+            add(center, label("Escolha uma mensagem" if populated else "Caixa de entrada vazia", "title", True, .5))
+            detail = ("As últimas 40 mensagens aparecem na barra lateral." if populated
+                      else "Use Atualizar para buscar novas mensagens.")
+            add(center, label(detail, "caption", True, .5))
+        else:
+            add(center, label("Seu e-mail no Seven", "title", True, .5))
+            add(center, label("Conecte sua conta IMAP para ler e responder.\nVocê também pode abrir mensagens salvas neste computador.",
+                              "caption", True, .5)).set_justify(Gtk.Justification.CENTER)
+            add(center, button("Conectar conta", self.settings, "primary")).set_margin_top(10)
+            add(center, button("Abrir mensagem .eml", self.open_file))
+            add(center, label("A senha fica na memória até você sair da conta.", "caption", True, .5))
+        self.pane.show_all()
+
+    def settings(self):
+        if self.config:
+            if not self.can_leave():
+                return
+            self.config = None
+            self.populate([])
+            self.welcome()
+            self.note("Conta desconectada.")
+            return
+        dialog = Gtk.Dialog(title="Conectar conta", transient_for=self.window, modal=True)
+        dialog.add_button("Cancelar", Gtk.ResponseType.CANCEL)
+        dialog.add_button("Conectar", Gtk.ResponseType.OK)
+        content = dialog.get_content_area()
+        content.set_border_width(18)
+        content.set_spacing(10)
+        add(content, label("Conta de e-mail", "title"))
+        add(content, label("Use a senha de aplicativo e os servidores informados pelo provedor. "
+                           "A senha não será salva em disco.", "caption", True))
+        grid = add(content, Gtk.Grid(column_spacing=10, row_spacing=8))
+
+        def line(index, caption, prompt, text="", with_port=False):
+            field = entry(prompt, text)
+            field.set_hexpand(True)
+            grid.attach(label(caption), 0, index, 1, 1)
+            grid.attach(field, 1, index, 1 if with_port else 2, 1)
+            if with_port:
+                port = entry("Porta " + caption, "993" if index == 3 else "465")
+                port.set_width_chars(5)
+                port.set_max_length(5)
+                grid.attach(port, 2, index, 1, 1)
+                return field, port
+            return field
+
+        email = line(0, "E-mail", "nome@provedor.com")
+        user = line(1, "Usuário", "Se for diferente do e-mail")
+        password = line(2, "Senha", "Senha de aplicativo")
+        password.set_visibility(False)
+        password.set_input_purpose(Gtk.InputPurpose.PASSWORD)
+        incoming, imap_port = line(3, "IMAP TLS", "imap.provedor.com", with_port=True)
+        outgoing, smtp_port = line(4, "SMTP", "smtp.provedor.com", with_port=True)
+        encryption = Gtk.ComboBoxText()
+        encryption.append_text("TLS direto")
+        encryption.append_text("STARTTLS obrigatório")
+        encryption.set_active(0)
+        encryption.get_accessible().set_name("Segurança do envio")
+        encryption.connect("changed", lambda widget: smtp_port.set_text("465" if widget.get_active() == 0 else "587"))
+        grid.attach(label("Envio"), 0, 5, 1, 1)
+        grid.attach(encryption, 1, 5, 2, 1)
+        warning = add(content, label("", "caption", True))
+        dialog.show_all()
+        result = None
+        try:
+            while dialog.run() == Gtk.ResponseType.OK:
+                try:
+                    result = account(email.get_text(), user.get_text(), password.get_text(),
+                                     incoming.get_text(), imap_port.get_text(), outgoing.get_text(),
+                                     smtp_port.get_text(), encryption.get_active() == 1)
+                    break
+                except MailError as error:
+                    warning.set_text(str(error))
+        finally:
+            password.set_text("")
+            dialog.destroy()
+        if result:
+            def connected(letters):
+                self.config = result
+                self.populate(letters)
+                if self.writing:
+                    self.submit_button.set_label("Enviar")
+                    self.update_sidebar()
+                elif self.current:
+                    self.update_sidebar()
+                else:
+                    self.welcome()
+                self.note("Conta conectada com IMAP sobre TLS.")
+            self.task(lambda: latest(result), connected, "Conectando à caixa de entrada…")
+
+    def populate(self, letters):
+        self.search.set_text("")
+        for row in self.rows.get_children():
+            row.destroy()
+        for uid, validity, item in letters:
+            row = Gtk.ListBoxRow()
+            row.message = (uid, validity)
+            row.terms = (item.sender + " " + item.subject).casefold()
+            group = box(True, 4, 9)
+            who = add(group, label(item.sender or "Sem remetente"))
+            what = add(group, label(item.subject or "Sem assunto", "light"))
+            for widget in (who, what):
+                widget.set_max_width_chars(22)
+                widget.set_tooltip_text(widget.get_text())
+            row.add(group)
+            self.rows.add(row)
+        self.rows.show_all()
+
+    def refresh(self):
+        if not self.can_leave():
+            return
+        if not self.config:
+            self.welcome()
+            return
+
+        def refreshed(letters):
+            self.populate(letters)
+            self.welcome()
+            self.note(f"Caixa atualizada. Mensagens recentes exibidas: {len(letters)}.")
+        self.task(lambda: latest(self.config), refreshed, "Atualizando a caixa de entrada…")
+
+    def read_row(self, _, row):
+        if self.config and self.can_leave():
+            self.task(lambda: fetch(self.config, *row.message), self.read, "Abrindo mensagem…")
+
+    def open_file(self):
+        path = choose(self.window)
+        if path and self.can_leave():
+            self.handle(str(path))
+
+    def handle(self, value):
+        try:
+            target = open_target(value)
+        except (MailError, ValueError) as error:
+            self.note(error_message(error), True)
+            return
+        if isinstance(target, Draft):
+            self.compose(target)
+        else:
+            self.task(lambda: parse_letter(read_local(target, MESSAGE_LIMIT)), self.read, "Lendo arquivo local…")
+
+    def read(self, letter):
+        self.page("Mensagem")
+        self.current = letter
+        heading = add(self.pane, box(False))
+        title = add(heading, label(letter.subject or "Sem assunto", "title", True), True)
+        title.set_lines(2)
+        title.set_ellipsize(Pango.EllipsizeMode.END)
+        title.set_tooltip_text(title.get_text())
+        add(heading, button("Responder", self.reply, "primary")).set_sensitive(bool(letter.reply))
+        for text in ("De  " + (letter.sender or "Remetente desconhecido"),
+                     "Para  " + letter.recipient if letter.recipient else "", letter.date):
+            if text:
+                field = add(self.pane, label(text, "caption"))
+                field.set_tooltip_text(text)
+                field.set_selectable(True)
+        if letter.files:
+            add(self.pane, button(f"Salvar anexo…   ({len(letter.files)})", self.save_attachment))
+        card = add(add(self.pane, box(True, 0, 0, "card"), True), box(True, 0, 8), True)
+        add(card, scroll(text_area(letter.body or "Sem conteúdo de texto.", False)), True)
+        add(self.pane, label("Somente texto. Imagens externas e links ativos estão desativados.", "caption"))
+        self.pane.show_all()
+
+    def save_attachment(self):
+        dialog = Gtk.Dialog(title="Salvar anexo", transient_for=self.window, modal=True)
+        dialog.add_button("Cancelar", Gtk.ResponseType.CANCEL)
+        dialog.add_button("Escolher destino", Gtk.ResponseType.OK)
+        content = dialog.get_content_area()
+        content.set_border_width(18)
+        content.set_spacing(10)
+        add(content, label("Abra anexos somente de fontes confiáveis. A cópia será salva sem permissão de execução.", "caption", True))
+        options = add(content, Gtk.ComboBoxText())
+        options.get_accessible().set_name("Escolha o anexo")
+        for name, data in self.current.files:
+            options.append_text(f"{name[:45]}   ·   {len(data):,} bytes")
+        options.set_active(0)
+        dialog.show_all()
+        try:
+            if dialog.run() != Gtk.ResponseType.OK:
+                return
+            name, data = self.current.files[options.get_active()]
+        finally:
+            dialog.destroy()
+        path = choose(self.window, name + ".anexo")
+        if path:
+            try:
+                fd = os.open(path, os.O_CREAT | os.O_EXCL | os.O_WRONLY | os.O_NOFOLLOW, 0o600)
+                with os.fdopen(fd, "wb") as out:
+                    out.write(data)
+                self.note("Cópia salva em " + str(path))
+            except OSError as error:
+                self.note(error_message(error), True)
+
+    def reply(self):
+        if not self.current or not self.current.reply:
+            return
+        subject = self.current.subject
+        if not subject.lower().startswith("re:"):
+            subject = "Re: " + subject
+        self.compose(Draft(self.current.reply, subject[:512]), reference=self.current.message_id)
+
+    def compose(self, draft=None, restored=False, reference=""):
+        if not self.can_leave():
+            return
+        draft = draft or Draft()
+        self.page("Nova mensagem")
+        self.writing = True
+        self.reference = reference
+        self.saved = draft if restored else Draft()
+        self.loaded = restored
+        self.destination = add(self.pane, entry("Para  ·  nome@provedor.com", draft.to))
+        self.subject = add(self.pane, entry("Assunto", draft.subject))
+        card = add(add(self.pane, box(True, 0, 0, "card"), True), box(True, 0, 8), True)
+        self.body = text_area(draft.body, True)
+        add(card, scroll(self.body), True)
+        self.file_row = add(self.pane, box(False))
+        self.file_label = add(self.file_row, label("", "caption"), True)
+        add(self.file_row, button("Remover último", self.detach))
+        actions = add(self.pane, box(False, 7))
+        add(actions, button("Anexar", self.attach))
+        add(actions, button("Salvar rascunho", self.save))
+        add(actions, box(), True)
+        self.submit_button = add(actions, button("Enviar" if self.config else "Conectar conta", self.submit, "primary"))
+        self.update_sidebar()
+        self.pane.show_all()
+        self.file_row.hide()
+        (self.body if draft.to else self.destination).grab_focus()
+        if draft.to and not restored:
+            self.note("Confira o endereço do destinatário antes de enviar.")
+
+    def current_draft(self):
+        buf = self.body.get_buffer()
+        return Draft(self.destination.get_text(), self.subject.get_text(),
+                     buf.get_text(buf.get_start_iter(), buf.get_end_iter(), True))
+
+    def update_files(self):
+        self.file_row.set_visible(bool(self.files))
+        names = "  ·  ".join(name for name, _ in self.files)
+        self.file_label.set_text(names)
+        self.file_label.set_tooltip_text(names)
+
+    def detach(self):
+        if self.files:
+            self.files.pop()
+        self.update_files()
+
+    def attach(self):
+        if len(self.files) >= 10:
+            self.note("Use no máximo dez anexos por mensagem.", True)
+            return
+        path = choose(self.window)
+        if not path:
+            return
+        room = ATTACHMENT_LIMIT - sum(len(data) for _, data in self.files)
+
+        def attached(data):
+            self.files.append((safe_name(path.name), data))
+            self.update_files()
+        self.task(lambda: read_local(path, room), attached, "Lendo anexo…")
+
+    def save(self):
+        if draft_path().exists() and not confirm(self.window, "Substituir o rascunho local?",
+                                              "O texto anterior será substituído. Os anexos não ficam no rascunho.",
+                                              "Substituir"):
+            return
+        try:
+            draft = self.current_draft()
+            save_draft(draft)
+            self.saved = draft
+            self.loaded = True
+            self.update_sidebar()
+            self.note("Rascunho salvo localmente, sem anexos.")
+        except (MailError, OSError, ValueError) as error:
+            self.note(error_message(error), True)
+
+    def restore(self):
+        try:
+            self.compose(load_draft(), restored=True)
+        except (OSError, ValueError, TypeError, MailError) as error:
+            self.note(error_message(error), True)
+
+    def delete_saved(self):
+        if not confirm(self.window, "Excluir o rascunho local?", "O texto aberto continua na tela até você sair.", "Excluir"):
+            return
+        try:
+            if load_draft() != check_draft(self.saved):
+                raise MailError("Outra janela alterou o rascunho. Confira o conteúdo antes de excluí-lo.")
+            draft_path().unlink()
+            self.saved = Draft()
+            self.loaded = False
+            self.update_sidebar()
+            self.note("Rascunho excluído deste computador.")
+        except (OSError, ValueError, TypeError, MailError) as error:
+            self.note(error_message(error), True)
+
+    def submit(self):
+        if not self.config:
+            self.settings()
+            return
+        try:
+            msg = prepare(self.config, self.current_draft(), self.files, self.reference)
+        except (ValueError, MailError) as error:
+            self.note(error_message(error), True)
+            return
+        details = (f"De: {self.config.address}\nPara: {msg['To']}\n"
+                   f"Assunto: {clean(msg['Subject'], 130) or 'Sem assunto'}\n"
+                   f"Servidor: {self.config.outgoing}\nAnexos: {len(self.files)}")
+        if self.files:
+            details += " · " + ", ".join(name for name, _ in self.files)[:160]
+        if not confirm(self.window, "Enviar esta mensagem?", details, "Enviar agora"):
+            return
+
+        def sent(_):
+            if self.loaded and draft_path().is_file():
+                try:
+                    if load_draft() == check_draft(self.saved):
+                        draft_path().unlink()
+                except (MailError, OSError, ValueError, TypeError):
+                    pass
+            self.welcome()
+            self.note("Mensagem aceita pelo servidor SMTP. O Seven Mail não arquiva uma cópia local.")
+        self.task(lambda: send(self.config, msg), sent, "Enviando por conexão segura…", sending=True)
+
+
+def main():
+    global Gtk, Gdk, GLib, Pango, GdkPixbuf
+    import gi
+    gi.require_version("Gtk", "3.0")
+    gi.require_version("Gdk", "3.0")
+    from gi.repository import GLib
+
+    GLib.set_prgname("seven-mail")
+    GLib.set_application_name("Seven Mail")
+    from gi.repository import Gtk, Gdk, Pango, GdkPixbuf
+    Gtk.init(["seven-mail"])
+    Gdk.set_program_class("seven-mail")
+    css = Gtk.CssProvider()
+    css.load_from_data(STYLE)
+    Gtk.StyleContext.add_provider_for_screen(Gdk.Screen.get_default(), css, Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION)
+    client = MailWindow()
+    if len(sys.argv) == 2:
+        client.handle(sys.argv[1])
+    elif len(sys.argv) > 2:
+        client.note("Abra uma mensagem de cada vez.", True)
+    Gtk.main()
+
+
+if __name__ == "__main__":
+    if sys.argv[1:] == ["--version"]:
+        print("Seven Mail 0.2.0")
+    else:
+        main()

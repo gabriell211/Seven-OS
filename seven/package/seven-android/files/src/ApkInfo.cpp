@@ -131,6 +131,32 @@ bool readAttributes(QByteArrayView attributes, int stride, int count,
     return !info.packageName.isEmpty() && (!haveMajor || haveCode);
 }
 
+bool readMinimumSdk(QByteArrayView attributes, int stride, int count,
+                    const StringPool &pool, ApkInfo &info)
+{
+    bool seen = false;
+    if (count > 256) return false;
+    for (int i = 0; i < count; ++i) {
+        const auto attr = attributes.sliced(i * stride, stride);
+        if (pool.get(u32(attr, 0)) != "http://schemas.android.com/apk/res/android"
+            || pool.get(u32(attr, 4)) != "minSdkVersion") continue;
+        if (seen || u16(attr, 12) != 8 || attr[14] != 0) return false;
+        seen = true;
+        const auto type = quint8(attr[15]);
+        const auto value = u32(attr, 16);
+        if (type == 0x10 || type == 0x11) {
+            info.minSdk = value;
+        } else if (type == 0x03) {
+            // A development codename has no numeric comparison. Android's
+            // package manager still enforces all manifest requirements.
+            const auto text = pool.get(value);
+            if (text.isEmpty()) return false;
+            info.minSdk = text.toUInt();
+        }
+    }
+    return true;
+}
+
 bool readManifest(QByteArrayView data, ApkInfo &info)
 {
     if (data.size() < 8 || u16(data, 0) != 3 || u16(data, 2) != 8 || u32(data, 4) != data.size())
@@ -138,6 +164,7 @@ bool readManifest(QByteArrayView data, ApkInfo &info)
     data = data.sliced(8);
     StringPool pool;
     QList<quint64> elements, namespaces;
+    bool haveSdk = false;
     while (!data.isEmpty()) {
         if (data.size() < 8) return false;
         const auto type = u16(data, 0);
@@ -172,6 +199,9 @@ bool readManifest(QByteArrayView data, ApkInfo &info)
             if (elements.isEmpty()) {
                 if (!info.packageName.isEmpty() || u32(node, 0) != noIndex || pool.get(name) != "manifest"
                     || !readAttributes(node.sliced(start), stride, count, pool, info)) return false;
+            } else if (elements.size() == 1 && u32(node, 0) == noIndex && pool.get(name) == "uses-sdk") {
+                if (haveSdk || !readMinimumSdk(node.sliced(start), stride, count, pool, info)) return false;
+                haveSdk = true;
             }
             elements.append(key);
             break;

@@ -4,6 +4,10 @@ set -eu
 [ "$#" -eq 1 ] || exit 1
 case "$1" in
 	*[[:cntrl:]]*) exit 1 ;;
+	[Mm][Aa][Ii][Ll][Tt][Oo]:*)
+		[ "${#1}" -le 8192 ] || exit 1
+		exec /usr/bin/gio open "$1"
+		;;
 	[Hh][Tt][Tt][Pp]://*|[Hh][Tt][Tt][Pp][Ss]://*)
 		# A web link ending in .apk still belongs to the user's browser.
 		case "$1" in *[[:space:]]*) exit 1 ;; esac
@@ -13,6 +17,15 @@ case "$1" in
 			""|*@*|*\\*) exit 1 ;;
 		esac
 		exec /usr/bin/gio open "$1"
+		;;
+	*.[Ee][Mm][Ll])
+		case "$1" in
+			/*) path=$1 ;;
+			*:*) exit 1 ;;
+			*) path=$PWD/$1 ;;
+		esac
+		[ -f "$path" ] && [ -r "$path" ] || exit 1
+		exec /usr/bin/gio open "$path"
 		;;
 	*.[Aa][Pp][Kk])
 		case "$1" in

@@ -10,6 +10,9 @@ struct GuardRules {
     static constexpr size_t maxDomains = 128;
     bool trackers = true;
     bool httpsOnly = false;
+    bool privacySignal = true;
+    // Exceptions apply to a single exact host and only the built-in list.
+    std::set<std::string> trackerExceptions;
     std::set<std::string> domains;
 
     static std::string normalize(const std::string &name);

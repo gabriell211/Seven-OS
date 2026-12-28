@@ -1,0 +1,40 @@
+Subject: [PATCH] waydroid: select software composition on 2D virtio GPUs
+
+Without VirGL the DRM render node is unusable by Android GBM. SurfaceFlinger
+aborts while priming the shader cache. Let the existing no-DRI path select
+default gralloc and software rendering, unless another GPU supports 3D.
+Explicit drm_device overrides and unknown devices retain upstream behavior.
+
+Upstream: Not submitted (Seven OS virtual machines)
+
+--- a/tools/helpers/gpu.py
++++ b/tools/helpers/gpu.py
+@@ -17,6 +17,17 @@
+     except IndexError:
+         return ""
+-
++
++def has_virtio_3d(dev):
++    # The virtio sysfs bitmap starts with bit 0 (VIRTIO_GPU_F_VIRGL).
++    # A render node exists even when the host offers only 2D scanout.
++    root = "/sys/class/drm/{}/device".format(dev)
++    for path in [root + "/features"] + glob.glob(root + "/virtio*/features"):
++        with suppress(OSError):
++            with open(path, "rb") as features:
++                return features.read(1) != b"0"
++    # Older kernels may lack this attribute. Preserve the upstream choice.
++    return True
++
+ def getDriNode(args):
+     cfg = tools.config.load(args)
+     node = cfg["waydroid"].get("drm_device")
+@@ -31,5 +42,8 @@
+     for node in sorted(glob.glob("/dev/dri/renderD*")):
+         renderDev = os.path.basename(node)
+-        if getKernelDriver(args, renderDev) not in unsupported:
++        driver = getKernelDriver(args, renderDev)
++        if driver in ("virtio-pci", "virtio-mmio", "virtio_gpu") and not has_virtio_3d(renderDev):
++            continue
++        if driver not in unsupported:
+             return node, getCardFromRender(args, renderDev)
+     return "", ""

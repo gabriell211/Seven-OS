@@ -297,8 +297,14 @@ void Browser::open(const string &input) {
     refresh();
 }
 
-void Browser::guardCount(Tab *tab) {
+void Browser::guardCount(Tab *tab, GuardBlock reason) {
     if (tab->blocked >= 100) return;
+    switch (reason) {
+        case GuardBlock::Domain: ++tab->customBlocked; break;
+        case GuardBlock::Tracker: ++tab->trackersBlocked; break;
+        case GuardBlock::Insecure: ++tab->httpBlocked; break;
+        default: return;
+    }
     ++tab->blocked;
     if (current == tab) {
         setText(guardBadge,tab->blocked >= 100 ? "99+" : std::to_string(tab->blocked));
@@ -307,7 +313,7 @@ void Browser::guardCount(Tab *tab) {
 }
 
 void Browser::guardBlock(Tab *tab, const string &uri, GuardBlock reason) {
-    guardCount(tab);
+    guardCount(tab,reason);
     tab->uri = uri;
     tab->failed = tab->guardDenied = true;
     tab->title = "Bloqueado pelo Seven Guard";
@@ -379,7 +385,11 @@ void Browser::setupWeb(Tab *t) {
         auto *tab = static_cast<Tab*>(p);
         const char *name = webkit_user_message_get_name(msg);
         if (!g_strcmp0(name,"seven-guard-ready")) tab->guardReady = true;
-        else if (!g_strcmp0(name,"seven-guard-block")) tab->owner->guardCount(tab);
+        else if (!g_strcmp0(name,"seven-guard-block")) {
+            auto *value = webkit_user_message_get_parameters(msg);
+            if (value && g_variant_is_of_type(value,G_VARIANT_TYPE_UINT32))
+                tab->owner->guardCount(tab,static_cast<GuardBlock>(g_variant_get_uint32(value)));
+        }
         else return FALSE;
         return TRUE;
     }),t);
@@ -483,6 +493,19 @@ void Browser::setupWeb(Tab *t) {
         auto *action = webkit_navigation_policy_decision_get_navigation_action(WEBKIT_NAVIGATION_POLICY_DECISION(decision));
         const char *uri = webkit_uri_request_get_uri(webkit_navigation_action_get_request(action));
         if (!uri) return FALSE;
+        if (!g_ascii_strncasecmp(uri, "mailto:", 7)) {
+            // Never turn page redirects or script-initiated navigation into a
+            // desktop launch. The handler must always open an editable draft.
+            if (webkit_navigation_action_is_user_gesture(action) &&
+                webkit_navigation_action_get_navigation_type(action) == WEBKIT_NAVIGATION_TYPE_LINK_CLICKED &&
+                !webkit_navigation_action_is_redirect(action) && strlen(uri) <= 8192 &&
+                !strpbrk(uri, "\r\n")) {
+                if (!g_app_info_launch_default_for_uri(uri, nullptr, nullptr))
+                    tab->owner->message("Não foi possível abrir o aplicativo de e-mail.");
+            }
+            webkit_policy_decision_ignore(decision);
+            return TRUE;
+        }
         if (type == WEBKIT_POLICY_DECISION_TYPE_NEW_WINDOW_ACTION ||
             webkit_navigation_action_get_mouse_button(action) == 2 ||
             (webkit_navigation_action_get_modifiers(action) & GDK_CONTROL_MASK)) {
@@ -496,7 +519,7 @@ void Browser::setupWeb(Tab *t) {
             if (!g_strcmp0(webkit_web_view_get_uri(view),uri) || webkit_navigation_action_is_user_gesture(action))
                 tab->owner->guardBlock(tab,uri,reason);
             else {
-                tab->owner->guardCount(tab);
+                tab->owner->guardCount(tab,reason);
                 if (tab->owner->current == tab) tab->owner->message("Seven Guard bloqueou um endereço nesta aba.");
             }
             webkit_policy_decision_ignore(decision);

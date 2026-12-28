@@ -12,7 +12,7 @@ struct Tab {
     WebKitWebView *view{};
     string uri, draft, title = "Nova aba";
     bool home = true, failed = false, guardReady = false, guardDenied = false;
-    unsigned blocked = 0;
+    unsigned blocked = 0, customBlocked = 0, trackersBlocked = 0, httpBlocked = 0;
 };
 struct Transfer {
     string name, status;
@@ -63,7 +63,7 @@ private:
     void guardPanel();
     bool applyGuard(const GuardRules &rules);
     void guardBlock(Tab *tab, const string &uri, GuardBlock reason);
-    void guardCount(Tab *tab);
+    void guardCount(Tab *tab, GuardBlock reason);
     void message(const string &text);
     void zoom(double amount);
     void fullScreen();

@@ -23,6 +23,8 @@ Window {
     readonly property bool compact: width < 730
     property bool searching: false
     property bool listMode: false
+    readonly property bool windowsSelected: !!grid.currentItem && !grid.currentItem.isDirectory
+        && ["exe", "msi"].includes(grid.currentItem.extension)
 
     function icon(name) {
         const fullColor = name.startsWith("seven-") || name === "folder" || name === "file"
@@ -56,6 +58,14 @@ Window {
         const name = grid.currentItem.name
         const folder = grid.currentItem.isDirectory
         if (SevenFiles.activate(grid.currentIndex) && !folder) notify("Abrindo " + name + "…")
+    }
+    function openCompatible() {
+        if (windowsSelected && SevenFiles.openCompatible(grid.currentIndex))
+            notify("Abrindo com Wine em X11, com renderização por software…")
+    }
+    function openKey(modifiers) {
+        if (windowsSelected && modifiers & Qt.ShiftModifier) openCompatible()
+        else openCurrent()
     }
     function refresh() {
         SevenFiles.refresh()
@@ -275,8 +285,8 @@ Window {
             model: SevenFiles
             keyNavigationWraps: false
             ScrollBar.vertical: ScrollBar {}
-            Keys.onReturnPressed: root.openCurrent()
-            Keys.onEnterPressed: root.openCurrent()
+            Keys.onReturnPressed: event => root.openKey(event.modifiers)
+            Keys.onEnterPressed: event => root.openKey(event.modifiers)
             Keys.onPressed: event => {
                 if (event.key === Qt.Key_Backspace) {
                     SevenFiles.up()
@@ -295,6 +305,7 @@ Window {
                 readonly property bool selected: GridView.isCurrentItem
                 readonly property string glyph: isDirectory ? "folder" : extension === "url" ? "seven-browser"
                     : extension === "apk" ? "seven-android"
+                    : extension === "eml" ? "seven-mail"
                     : ["exe", "msi"].includes(extension) ? "windows"
                     : ["png", "jpg", "jpeg", "webp", "svg"].includes(extension) ? "image" : "file"
                 width: grid.cellWidth
@@ -395,8 +406,12 @@ Window {
             Layout.fillWidth: true
             Layout.leftMargin: 18
             Layout.rightMargin: 18
-            Layout.preferredHeight: 35
-            Caption { text: grid.count === 1 ? "1 item" : grid.count + " itens"; color: root.muted; font.pixelSize: 12 }
+            Layout.preferredHeight: root.windowsSelected ? 43 : 35
+            Caption {
+                text: root.windowsSelected ? "X11 por software  ·  Shift+Enter"
+                    : grid.count === 1 ? "1 item" : grid.count + " itens"
+                color: root.muted; font.pixelSize: 12
+            }
             Caption {
                 Layout.fillWidth: true
                 horizontalAlignment: Text.AlignRight
@@ -404,6 +419,17 @@ Window {
                     (grid.currentItem.isDirectory ? "" : "   ·   " + root.sizeText(grid.currentItem.size)) : ""
                 color: root.muted
                 font.pixelSize: 12
+            }
+            ActionButton {
+                objectName: "wineCompatibility"
+                visible: root.windowsSelected
+                sidebar: true
+                selected: true
+                glyph: "windows"
+                implicitWidth: root.compact ? 166 : 216
+                text: root.compact ? "Modo compatível" : "Abrir em modo compatível"
+                Accessible.description: "Abrir com Wine em X11 e renderização por software. Shift+Enter."
+                onClicked: root.openCompatible()
             }
         }
     }

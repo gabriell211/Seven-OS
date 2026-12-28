@@ -165,6 +165,33 @@ void FileModel::refresh()
     load();
 }
 
+bool FileModel::openCompatible(int row)
+{
+    if (row < 0 || row >= m_entries.size()) {
+        return false;
+    }
+    const QFileInfo entry(m_entries.at(row).absoluteFilePath());
+    const QString extension = entry.suffix().toLower();
+    const QString resolved = entry.canonicalFilePath();
+    const QFileInfo target(resolved);
+    if ((extension != "exe" && extension != "msi") || resolved.isEmpty()
+        || target.suffix().toLower() != extension || !target.isFile() || !target.isReadable()) {
+        emit error(tr("Escolha um arquivo .exe ou .msi local e legível."));
+        return false;
+    }
+    if (!QFileInfo(QStringLiteral("/usr/bin/wine")).isExecutable()
+        || !QFileInfo(QStringLiteral("/usr/libexec/seven-win-x11")).isExecutable()) {
+        emit error(tr("O modo de compatibilidade do Wine com X11 não está disponível nesta imagem."));
+        return false;
+    }
+    if (!SystemBridge::startClient(QStringLiteral("/usr/bin/seven-winexec"),
+                                   {QStringLiteral("--x11"), QStringLiteral("--software"), resolved})) {
+        emit error(tr("Não foi possível abrir o programa em modo de compatibilidade."));
+        return false;
+    }
+    return true;
+}
+
 bool FileModel::activate(int row)
 {
     if (row < 0 || row >= m_entries.size()) {
@@ -192,6 +219,20 @@ bool FileModel::activate(int row)
         }
         if (!SystemBridge::startClient(QStringLiteral("/usr/bin/seven-android"), {resolved})) {
             emit error(tr("Não foi possível iniciar o instalador Android."));
+            return false;
+        }
+        return true;
+    }
+
+    // Mail remains data even with an executable bit or a misleading symlink.
+    if (extension.trimmed() == "eml" || targetExtension.trimmed() == "eml") {
+        if (extension != "eml" || targetExtension != "eml" || resolved.isEmpty()
+            || !target.isFile() || !target.isReadable()) {
+            emit error(tr("Escolha uma mensagem .eml local e legível."));
+            return false;
+        }
+        if (!SystemBridge::startClient(QStringLiteral("/usr/bin/seven-mail"), {resolved})) {
+            emit error(tr("Não foi possível abrir a mensagem no Seven Mail."));
             return false;
         }
         return true;

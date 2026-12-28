@@ -24,8 +24,10 @@ Window {
     readonly property string stage: Phone.state
     readonly property bool home: stage === "home"
     readonly property bool review: stage === "review"
-    readonly property bool foreign: review && !!Phone.package.foreign
+    readonly property bool newerAndroid: review && !!Phone.package.newerAndroid
+    readonly property bool foreign: review && (!!Phone.package.foreign || newerAndroid)
     readonly property bool error: stage === "error"
+    readonly property bool services: Phone.package.id === "com.google.android.gms"
     readonly property bool installing: stage === "installing"
     readonly property bool cancellable: stage === "busy" || stage === "preparing" || stage === "starting"
 
@@ -53,9 +55,15 @@ Window {
         id: picker
         title: "Escolher aplicativo Android"
         nameFilters: ["Pacote Android (*.apk *.APK)", "Todos os arquivos (*)"]
-        onAccepted: Phone.review(selectedFile)
+        property bool onlyServices: false
+        function choose(servicesOnly) {
+            onlyServices = servicesOnly
+            title = servicesOnly ? "Escolher APK do Google Play Services" : "Escolher aplicativo Android"
+            open()
+        }
+        onAccepted: if (onlyServices) Phone.reviewServices(selectedFile); else Phone.review(selectedFile)
     }
-    Shortcut { sequence: "Ctrl+O"; enabled: root.home && !picker.visible; onActivated: picker.open() }
+    Shortcut { sequence: "Ctrl+O"; enabled: root.home && !picker.visible; onActivated: picker.choose(false) }
     Shortcut {
         sequence: "Escape"
         enabled: root.review || root.cancellable || root.error
@@ -179,6 +187,7 @@ Window {
                 text: Phone.ready ? "Android pronto" : "Primeiro uso"
                 color: Phone.ready ? root.accent : root.muted
                 font.pixelSize: 13
+                font.weight: Font.DemiBold
             }
         }
         Rectangle { anchors.bottom: parent.bottom; width: parent.width; height: 1; color: "#293c51" }
@@ -190,6 +199,10 @@ Window {
         anchors.bottom: footer.top
         width: parent.width
         contentHeight: Math.max(height, page.height + root.gap * 2)
+        onContentHeightChanged: {
+            if (root.home && servicesToggle && servicesToggle.checked)
+                contentY = Math.max(0, contentHeight - height)
+        }
         clip: true
         boundsBehavior: Flickable.StopAtBounds
         ScrollBar.vertical: ScrollBar {
@@ -210,17 +223,18 @@ Window {
             Item {
                 visible: root.home
                 width: parent.width
-                height: Math.max(welcome.height, artwork.visible ? 142 : 0)
+                height: Math.max(welcome.height, artwork.visible ? artwork.height * artwork.scale : 0)
                 Column {
                     id: welcome
-                    width: parent.width - (artwork.visible ? 210 : 0)
+                    width: parent.width - (artwork.visible ? 210 * artwork.scale : 0)
                     spacing: root.compact ? 7 : 13
                     anchors.verticalCenter: parent.verticalCenter
                     Column {
-                        Copy { text: "Aplicativos Android"; font.pixelSize: root.compact ? 23 : 31; font.weight: Font.Bold }
-                        Copy { text: "em janelas do Seven"; color: root.accent; font.pixelSize: root.compact ? 23 : 31; font.weight: Font.Bold }
+                        Copy { text: "Aplicativos Android"; font.pixelSize: root.compact || servicesToggle.checked ? 23 : 31; font.weight: Font.Bold }
+                        Copy { text: "em janelas do Seven"; color: root.accent; font.pixelSize: root.compact || servicesToggle.checked ? 23 : 31; font.weight: Font.Bold }
                     }
                     Copy {
+                        visible: !servicesToggle.checked
                         width: parent.width
                         color: root.muted
                         text: "O Android e o Seven OS compartilham o mesmo kernel Linux."
@@ -229,6 +243,8 @@ Window {
                 Item {
                     id: artwork
                     visible: !root.compact && parent.width > 550
+                    scale: servicesToggle.checked ? 0.4 : 1
+                    transformOrigin: Item.Right
                     anchors.right: parent.right
                     anchors.verticalCenter: parent.verticalCenter
                     width: 190
@@ -283,7 +299,8 @@ Window {
                 Copy {
                     width: parent.width
                     color: root.foreign ? root.amber : root.muted
-                    text: root.foreign ? "Este APK exige outra arquitetura. Escolha uma versão x86_64 ou universal."
+                    text: root.newerAndroid ? "Este aplicativo exige uma versão mais recente do Android."
+                        : root.foreign ? "Este APK exige outra arquitetura. Escolha uma versão x86_64 ou universal."
                                        : "Confirme apenas se você confiar na origem deste APK."
                 }
             }
@@ -366,8 +383,35 @@ Window {
             Note {
                 visible: (root.home || root.review) && !root.foreign
                 glyph: "info"
-                body: root.home ? "O Android vem sem a Play Store. Use apenas APKs de fontes confiáveis."
+                body: root.services ? "Serviço em segundo plano. O nome do pacote não comprova a autoria. Confira a origem do APK antes de continuar."
+                    : root.home ? "O Android vem sem a Play Store. Use apenas APKs de fontes confiáveis."
                                 : "Este aplicativo abrirá em uma janela do Seven. O Android vem sem a Play Store."
+            }
+            Column {
+                visible: root.home
+                width: parent.width
+                spacing: 10
+                Action {
+                    id: servicesToggle
+                    width: parent.width
+                    text: checked ? "Google Play Services    −" : "Google Play Services    +"
+                    checkable: true
+                    onToggled: if (!checked) scroll.contentY = 0
+                }
+                Copy {
+                    visible: servicesToggle.checked
+                    width: parent.width
+                    color: root.muted
+                    text: "Escolha um APK x86_64 ou universal da Uptodown. O Seven verifica o pacote e a arquitetura. A edição Vanilla não oferece o framework do Google e alguns recursos podem falhar."
+                }
+                RowLayout {
+                    visible: servicesToggle.checked
+                    width: parent.width
+                    spacing: 10
+                    Action { text: "Abrir Uptodown"; Layout.fillWidth: true; onClicked: Phone.servicesPage(false) }
+                    Action { text: "Outras versões"; Layout.fillWidth: true; onClicked: Phone.servicesPage(true) }
+                    Action { text: "Selecionar APK"; Layout.fillWidth: true; onClicked: picker.choose(true) }
+                }
             }
             Note {
                 visible: Phone.volatileStorage && (root.home || root.review) && !root.foreign
@@ -462,9 +506,9 @@ Window {
                 enabled: !root.foreign
                 primary: !root.cancellable
                 text: root.home ? "Escolher APK" : root.error ? "Voltar" : root.review
-                    ? (Phone.ready ? "Instalar e abrir" : "Preparar e instalar") : "Cancelar"
+                    ? (Phone.ready ? (root.services ? "Instalar serviço" : "Instalar e abrir") : "Preparar e instalar") : "Cancelar"
                 onClicked: {
-                    if (root.home) picker.open()
+                    if (root.home) picker.choose(false)
                     else if (root.review && !root.foreign) Phone.accept()
                     else Phone.dismiss()
                 }
@@ -474,7 +518,7 @@ Window {
                 Layout.fillWidth: true
                 horizontalAlignment: Text.AlignHCenter
                 color: root.muted
-                text: "Esta janela fechará quando o aplicativo abrir."
+                text: root.services ? "Aguarde a confirmação do Android." : "Esta janela fechará quando o aplicativo abrir."
             }
         }
     }

@@ -29,6 +29,8 @@ public:
     bool busy() const { return m_worker != nullptr; }
     void openInstalled(const QString &id);
     Q_INVOKABLE void review(const QUrl &url);
+    Q_INVOKABLE void servicesPage(bool versions);
+    Q_INVOKABLE void reviewServices(const QUrl &url);
     Q_INVOKABLE void accept();
     Q_INVOKABLE void dismiss();
 signals:
@@ -37,6 +39,7 @@ signals:
 private:
     void show(QString state, QString message = {}, int percent = -1);
     void progress(const QString &message, int percent);
+    void reviewLocal(const QUrl &url, bool services);
     void launch();
     void installOrOpen();
     void run(std::function<QString()> job, std::function<void()> done);

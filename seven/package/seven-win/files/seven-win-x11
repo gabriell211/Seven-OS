@@ -1,0 +1,99 @@
+#!/usr/bin/python3 -I
+"""One authenticated, local Xwayland display per legacy Wine invocation."""
+from contextlib import ExitStack
+import os
+from pathlib import Path
+import secrets
+import select
+import signal
+import struct
+import subprocess
+import sys
+import tempfile
+
+
+def stop(child):
+    if child.poll() is None:
+        child.terminate()
+        try:
+            child.wait(5)
+        except subprocess.TimeoutExpired:
+            child.kill()
+            child.wait()
+
+
+def geometry():
+    # Leave space for the Seven title bar and dock on low-resolution displays.
+    try:
+        import gi
+        gi.require_version("Gdk", "3.0")
+        from gi.repository import Gdk
+        display = Gdk.Display.get_default()
+        if display and display.get_n_monitors():
+            area = display.get_monitor(0).get_geometry()
+            return f"{max(640, min(1024, area.width - 48))}x{max(420, min(680, area.height - 140))}"
+    except (ImportError, ValueError):
+        pass
+    return "1024x660"
+
+
+def run(args):
+    if not args or os.getuid() == 0 or not os.getenv("WAYLAND_DISPLAY"):
+        raise SystemExit("Seven WinExec precisa de uma sessão Wayland de usuário.")
+    with tempfile.TemporaryDirectory(prefix="seven-x11-") as work, ExitStack() as stack:
+        # FamilyWild and empty display number allow Xwayland to choose a free
+        # number. Only this process tree receives the private authority file.
+        auth = Path(work, ".Xauthority")
+        auth.write_bytes(struct.pack(">HHH", 65535, 0, 0) +
+                         b"\x00\x12MIT-MAGIC-COOKIE-1\x00\x10" + secrets.token_bytes(16))
+        auth.chmod(0o600)
+        read, write = os.pipe()
+        with os.fdopen(read, "rb") as pipe:
+            cmd = ["Xwayland", "-nolisten", "tcp", "-auth", str(auth),
+                   "-geometry", geometry(), "-displayfd", str(write)]
+            if os.getenv("LIBGL_ALWAYS_SOFTWARE") == "1" or not list(Path("/dev/dri").glob("renderD*")):
+                cmd.append("-shm")
+            try:
+                server = subprocess.Popen(cmd, pass_fds=(write,))
+                stack.callback(stop, server)
+            finally:
+                os.close(write)
+            if not select.select([pipe], [], [], 30)[0]:
+                raise SystemExit("Tempo esgotado ao iniciar Xwayland.")
+            display = pipe.readline(32).strip()
+            if not display.isdigit():
+                raise SystemExit("Falha ao iniciar Xwayland.")
+        env = dict(os.environ, DISPLAY=":" + display.decode(), XAUTHORITY=str(auth),
+                   QT_QPA_PLATFORM="xcb", GDK_BACKEND="x11", XDG_SESSION_TYPE="x11")
+        for key in ("WAYLAND_DISPLAY", "WAYLAND_SOCKET"):
+            env.pop(key, None)
+        env["WINEDLLOVERRIDES"] = "winewayland.drv=d;" + env.get("WINEDLLOVERRIDES", "")
+        wm = subprocess.Popen(["openbox", "--sm-disable"], env=env)
+        stack.callback(stop, wm)
+        wallpaper = "/usr/share/seven-win/aura.jpg"
+        if Path(wallpaper).is_file() and Path("/usr/bin/xwallpaper").is_file():
+            try:
+                subprocess.run(["/usr/bin/xwallpaper", "--zoom", wallpaper],
+                               env=env, timeout=12, check=False)
+            except (OSError, subprocess.TimeoutExpired):
+                pass
+        proc = subprocess.Popen(args, env=env)
+        stack.callback(stop, proc)
+        code = proc.wait()
+        if not code:
+            # Launchers can exit while their children still use this display.
+            subprocess.run(["wineserver", "-w"], env=env, check=True)
+        return code
+
+
+def cancel(*_):
+    raise SystemExit(1)
+
+
+if __name__ == "__main__":
+    for sig in (signal.SIGTERM, signal.SIGHUP):
+        signal.signal(sig, cancel)
+    try:
+        sys.exit(run(sys.argv[1:]))
+    except OSError as exc:
+        sys.exit(f"Seven WinExec: {exc}")
