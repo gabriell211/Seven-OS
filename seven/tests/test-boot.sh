@@ -12,6 +12,11 @@ check_log() {
     # truncated runs. A timeout always fails, even after a positive marker.
     tr -d '\r' < "$log" | awk -v mode="$mode" '
       /Kernel panic|not syncing|VFS: Unable to mount root|SEVEN_BOOT_FAILED/ { failed=1 }
+      # Older Live media write the first marker immediately after the
+      # GRUB clear-screen + cursor/colour sequence. Strip only that prefix.
+      mode == "live" && /SEVEN_INIT_STARTED live$/ {
+          sub(/^.*\033\[2J(\033\[[0-9;]*[Hm])+SEVEN_INIT_STARTED /, "SEVEN_INIT_STARTED ")
+      }
       $0 == "SEVEN_INIT_STARTED " mode { if (step != 0) failed=1; step=1 }
       $0 == "SEVEN_DESKTOP_OK " mode && step == 1 { step=2 }
       $0 == "SEVEN_WIN_SMOKE_OK" && step == 2 && mode == "disk" { step=3 }
