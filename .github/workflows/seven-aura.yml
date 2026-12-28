@@ -1,0 +1,37 @@
+name: Seven Aura · Buildroot
+on:
+  push:
+    branches: [feat/seven-aura]
+    paths: [.github/workflows/seven-aura.yml]
+
+permissions:
+  contents: read
+  actions: read
+
+jobs:
+  wine:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 350
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+          sparse-checkout: |
+            .github
+            seven
+      - name: Verify the WebKit checkpoint built by the Seven Setup branch
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/17996643764" | jq -e '
+            .name == "seven-stage-webkit" and (.expired | not)
+            and .workflow_run.head_repository_id == 1401502604
+            and .workflow_run.id == 52071915686
+            and .workflow_run.head_sha == "2a71aa438ace3d90ec7f728a5970464af2b51436"
+            and .digest == "sha256:ae646c2b378555ab509c010768dfec50ebe1e06c0e09c1de1f3e6635bece57a3"'
+      - uses: ./.github/actions/seven-stage
+        with:
+          stage: wine
+          previous: webkit
+          previous-run: '52071915686'
