@@ -7,6 +7,12 @@ inputs:
   previous:
     description: Buildroot checkpoint from this workflow run
     default: ''
+  previous-run:
+    description: Optional trusted GitHub Actions run for the previous Buildroot stage
+    default: ''
+  kernel-run:
+    description: Optional trusted GitHub Actions run for the matching kernel
+    default: ''
 runs:
   using: composite
   steps:
@@ -32,12 +38,18 @@ runs:
       uses: actions/download-artifact@v8
       with:
         name: seven-stage-${{ inputs.previous }}
+        github-token: ${{ github.token }}
+        run-id: ${{ inputs.previous-run || github.run_id }}
+        digest-mismatch: error
         path: ${{ runner.temp }}
     - name: Download matching kernel
       if: inputs.stage == 'image'
       uses: actions/download-artifact@v8
       with:
         name: seven-stage-kernel
+        github-token: ${{ github.token }}
+        run-id: ${{ inputs.kernel-run || github.run_id }}
+        digest-mismatch: error
         path: ${{ runner.temp }}
     - name: Build ${{ inputs.stage }}
       shell: bash
