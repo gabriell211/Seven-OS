@@ -39,6 +39,7 @@ if command -v grub-mkfont >/dev/null && [[ -s "$font" && -s "$mono" ]]; then
     done
     grub-mkfont -s 14 -r 0x20-0xff,0x2500-0x257f -o "$theme/mono.pf2" "$mono"
     cp "$SEVEN_DIR/board/seven/aura-grub.txt" "$theme/theme.txt"
+    cp "$SEVEN_DIR/board/seven/LICENSE.dejavu" "$theme/LICENSE.dejavu"
     cp "$SEVEN_DIR/package/seven-desktop/files/wallpapers/aura.jpg" "$theme/"
     # GRUB requires at least the center tile for a selection background.
     python3 - "$theme/focus_c.png" <<'PYTHON'
