@@ -13,14 +13,14 @@ Window {
     minimumHeight: 380
     visible: true
     title: "Configurações"
-    color: light ? "#f7f9fc" : "#101827"
+    color: light ? "#f7f9fc" : "#0f172b"
 
     readonly property bool light: SevenSystem.lightTheme
-    readonly property color sidebar: light ? "#e9eff7" : "#0c1320"
-    readonly property color card: light ? "#ffffff" : "#192437"
-    readonly property color line: light ? "#d9e1ed" : "#2c3b52"
+    readonly property color sidebar: light ? "#e9eff7" : "#0a1122"
+    readonly property color card: light ? "#ffffff" : "#192640"
+    readonly property color line: light ? "#d9e1ed" : "#324467"
     readonly property color ink: light ? "#172338" : "#f4f7ff"
-    readonly property color muted: light ? "#51627b" : "#aabbd3"
+    readonly property color muted: light ? "#51627b" : "#b6c5e0"
     readonly property color accent: SevenSystem.accent
     readonly property color activeInk: light ? Qt.darker(accent, 2) : accent
     readonly property color selected: Qt.alpha(accent, light ? 0.24 : 0.13)
@@ -42,7 +42,7 @@ Window {
         { name: "Tela", icon: "display", details: "Resolução, escala e plataforma gráfica", view: displayView },
         { name: "Som", icon: "sound", details: "Áudio, volume e modo silencioso", terms: "mudo silenciar", view: audioView },
         { name: "Rede e Internet", icon: "wifi", details: "Wi-Fi, interfaces e endereços IP", view: networkView },
-        { name: "Aplicativos", icon: "apps", details: "Seven Browser, loja, instalação e compatibilidade com Windows", view: appsView },
+        { name: "Aplicativos", icon: "apps", details: "Seven Browser, jogos, Steam, loja e compatibilidade com Windows", view: appsView },
         { name: "Privacidade", icon: "user", details: "Histórico de aplicativos recentes, conta, pasta pessoal e navegação privada", view: privacyView },
         { name: "Atualizações", icon: "download", details: "Versão instalada e atualizações do sistema", view: updatesView },
         { name: "Sobre", icon: "info", details: "Computador, arquitetura, kernel e tempo ligado", view: aboutView }
@@ -157,7 +157,7 @@ Window {
             text: action.text
             font.pixelSize: root.narrow ? 12 : 13
             font.weight: Font.DemiBold
-            color: action.primary ? "#101827" : action.danger ? (root.light ? "#ae3042" : "#ffaaa8") : root.ink
+            color: action.primary ? "#0f172b" : action.danger ? (root.light ? "#ae3042" : "#ffaaa8") : root.ink
             verticalAlignment: Text.AlignVCenter
             horizontalAlignment: Text.AlignHCenter
         }
@@ -184,7 +184,7 @@ Window {
                 width: 17
                 height: 17
                 radius: 9
-                color: control.value ? "#101827" : "#ffffff"
+                color: control.value ? "#0f172b" : "#ffffff"
             }
         }
     }
@@ -561,7 +561,7 @@ Window {
                 RowLayout {
                     spacing: root.gap
                     Repeater {
-                        model: [{key: "laguna", label: "Laguna"}, {key: "horizonte", label: "Horizonte"}, {key: "aurora", label: "Aurora"}]
+                        model: [{key: "aura", label: "Aura"}, {key: "laguna", label: "Laguna"}, {key: "horizonte", label: "Horizonte"}, {key: "aurora", label: "Aurora"}]
                         Clickable {
                             id: wallpaper
                             required property var modelData
@@ -689,6 +689,7 @@ Window {
                             { program: "seven-browser", name: "Seven Browser" },
                             { program: "seven-files", name: "Arquivos" },
                             { program: "seven-terminal", name: "Terminal" },
+                            { program: "seven-games", name: "Jogos" },
                             { program: "seven-store", name: "Loja" },
                             { program: "seven-monitor", name: "Monitor" },
                             { program: "seven-settings", name: "Configurações" },
@@ -899,6 +900,12 @@ Window {
                 }
                 Rule {}
                 Fact { title: "Atalho no teclado"; value: "Ctrl + Alt + B" }
+            }
+            Link {
+                text: "Jogos"
+                iconName: "seven-games"
+                description: "Preparar ou abrir a Steam  ·  Super + G"
+                onClicked: SevenSystem.launch("seven-games")
             }
             Link {
                 text: "Loja"

@@ -123,14 +123,14 @@ int main(int argc, char **argv)
     if (mode == "write") {
         CHECK(bridge.setProperty("lightTheme", true));
         CHECK(bridge.setProperty("showClock", false));
-        CHECK(bridge.setProperty("showShortcuts", false));
+        CHECK(bridge.setProperty("showShortcuts", true));
         CHECK(bridge.setProperty("accent", "#73aaff"));
         CHECK(bridge.setProperty("wallpaper", "horizonte"));
         bridge.setPinnedApps({"seven-files", "seven-browser", "seven-files", "../bad"});
         return 0;
     }
     if (mode == "replace") {
-        CHECK(bridge.lightTheme() && !bridge.showClock() && !bridge.showShortcuts());
+        CHECK(bridge.lightTheme() && !bridge.showClock() && bridge.showShortcuts());
         bridge.setPinnedApps({});
         bridge.setWallpaper("aurora");
         return 0;
@@ -153,10 +153,10 @@ int main(int argc, char **argv)
         return 0;
     }
 
-    CHECK(!bridge.lightTheme() && bridge.showClock() && bridge.showShortcuts());
-    CHECK(bridge.accent() == "#58d6c7" && bridge.wallpaper() == "laguna");
+    CHECK(!bridge.lightTheme() && bridge.showClock() && !bridge.showShortcuts());
+    CHECK(bridge.accent() == "#58d6c7" && bridge.wallpaper() == "aura");
     CHECK(bridge.pinnedApps() == QStringList({"seven-browser", "seven-files", "seven-terminal",
-                                             "seven-store", "seven-monitor", "seven-settings"}));
+                                             "seven-store", "seven-games", "seven-settings"}));
     CHECK(bridge.rememberApps() && bridge.recentApps().isEmpty() && !bridge.desktopUser().isEmpty());
 
     const auto defaults = bridge.pinnedApps();
@@ -189,7 +189,7 @@ int main(int argc, char **argv)
     QObject::connect(&bridge, &SystemBridge::wallpaperChanged, [&] { ++notifications; });
     CHECK(QProcess::execute(app.applicationFilePath(), {"write"}) == 0);
     CHECK(waitUntil([&] { return bridge.wallpaper() == "horizonte" && bridge.lightTheme(); }));
-    CHECK(!bridge.showClock() && !bridge.showShortcuts() && bridge.accent() == "#73aaff");
+    CHECK(!bridge.showClock() && bridge.showShortcuts() && bridge.accent() == "#73aaff");
     CHECK(bridge.pinnedApps() == QStringList({"seven-files", "seven-browser"}));
     CHECK(QProcess::execute(app.applicationFilePath(), {"replace"}) == 0);
     CHECK(waitUntil([&] { return bridge.wallpaper() == "aurora" && bridge.pinnedApps().isEmpty(); }));

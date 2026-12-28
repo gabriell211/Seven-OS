@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=Games
+Name[pt_BR]=Jogos
+Comment=Prepare the Steam runtime or open Steam
+Comment[pt_BR]=Prepare o ambiente de jogos ou abra a Steam
+Exec=/usr/bin/seven-games
+Icon=seven-games
+Terminal=false
+Categories=Game;
+Keywords=Steam;Proton;

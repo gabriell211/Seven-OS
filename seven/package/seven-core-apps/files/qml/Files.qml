@@ -11,14 +11,14 @@ Window {
     minimumHeight: 380
     visible: true
     title: "Arquivos"
-    color: light ? "#f7f9fc" : "#101827"
+    color: light ? "#f7f9fc" : "#0f172b"
 
     readonly property bool light: SevenSystem.lightTheme
     readonly property color accent: SevenSystem.accent
     readonly property color ink: light ? "#172338" : "#f4f7ff"
-    readonly property color muted: light ? "#51627b" : "#aabbd3"
-    readonly property color line: light ? "#d9e1ed" : "#2c3b52"
-    readonly property color surface: light ? "#ffffff" : "#192437"
+    readonly property color muted: light ? "#51627b" : "#b6c5e0"
+    readonly property color line: light ? "#d9e1ed" : "#324467"
+    readonly property color surface: light ? "#ffffff" : "#192640"
     readonly property color selection: Qt.alpha(accent, light ? 0.24 : 0.15)
     readonly property bool compact: width < 730
     property bool searching: false
@@ -124,7 +124,7 @@ Window {
         id: side
         width: Math.max(153, Math.min(196, root.width * 0.218))
         height: parent.height
-        color: root.light ? "#edf2f9" : "#0c1320"
+        color: root.light ? "#edf2f9" : "#0a1122"
         Rectangle { anchors.right: parent.right; height: parent.height; width: 1; color: root.line }
         ColumnLayout {
             anchors.fill: parent
@@ -223,7 +223,7 @@ Window {
                 placeholderTextColor: root.muted
                 color: activeFocus || root.searching ? root.ink : "transparent"
                 selectionColor: root.accent
-                selectedTextColor: "#0c1320"
+                selectedTextColor: "#0a1122"
                 font.family: "Cantarell"
                 font.pixelSize: 14
                 selectByMouse: true

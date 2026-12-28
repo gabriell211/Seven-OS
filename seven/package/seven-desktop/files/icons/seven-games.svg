@@ -1,0 +1,17 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="128" height="128" viewBox="0 0 128 128">
+  <title>Jogos</title>
+  <defs>
+    <linearGradient id="surface" x2=".8" y2="1">
+      <stop stop-color="#edb5ff"/><stop offset=".44" stop-color="#9a78ff"/><stop offset="1" stop-color="#5737d7"/>
+    </linearGradient>
+    <linearGradient id="pad" x2=".3" y2="1">
+      <stop stop-color="#fff"/><stop offset="1" stop-color="#dadcff"/>
+    </linearGradient>
+  </defs>
+  <rect x="8" y="10" width="112" height="110" rx="33" fill="#302080"/>
+  <rect x="8" y="7" width="112" height="110" rx="33" fill="url(#surface)" stroke="#dcbfff" stroke-opacity=".65" stroke-width="2"/>
+  <path d="M26 49Q29 32 46 32L64 35 82 32Q99 32 102 49L110 83Q110 103 92 94L79 81H49L36 94Q18 103 18 83Z" fill="#412294" opacity=".62"/>
+  <path d="M26 45Q29 28 46 28L64 31 82 28Q99 28 102 45L110 78Q110 98 92 89L79 76H49L36 89Q18 98 18 78Z" fill="url(#pad)"/>
+  <path d="M36 54H56M46 44V64" stroke="#503bb4" stroke-width="7" stroke-linecap="round"/>
+  <circle cx="78" cy="59" r="6" fill="#7452df"/><circle cx="90" cy="47" r="6" fill="#0bb8cb"/>
+</svg>

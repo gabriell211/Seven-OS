@@ -12,18 +12,19 @@ Window {
     minimumHeight: 380
     visible: true
     title: "Seven Store"
-    color: light ? "#f7f9fc" : "#101827"
+    color: light ? "#f7f9fc" : "#0f172b"
 
     readonly property bool light: SevenSystem.lightTheme
     readonly property color accent: SevenSystem.accent
     readonly property color ink: light ? "#172338" : "#f4f7ff"
-    readonly property color muted: light ? "#51627b" : "#aabbd3"
-    readonly property color line: light ? "#d9e1ed" : "#2c3b52"
-    readonly property color surface: light ? "#ffffff" : "#192437"
+    readonly property color muted: light ? "#51627b" : "#b6c5e0"
+    readonly property color line: light ? "#d9e1ed" : "#324467"
+    readonly property color surface: light ? "#ffffff" : "#192640"
     readonly property bool compact: width < 690 || height < 510
     readonly property int margin: compact ? 14 : 22
     readonly property var catalog: [
         { title: "Seven Browser", description: "Navegue na web e organize seus favoritos.", command: "seven-browser" },
+        { title: "Jogos", description: "Prepare a Steam e acesse sua biblioteca de jogos.", command: "seven-games" },
         { title: "Seven Android", description: "Abra APKs em janelas do Seven OS.", command: "seven-android" },
         { title: "Arquivos", description: "Encontre pastas e abra arquivos e programas.", command: "seven-files" },
         { title: "Configurações", description: "Personalize o sistema, o som e a rede Wi-Fi.", command: "seven-settings" },
@@ -92,7 +93,7 @@ Window {
             text: action.text
             font.weight: Font.DemiBold
             horizontalAlignment: Text.AlignHCenter
-            color: action.enabled ? (action.primary ? "#0c1320" : root.light ? root.ink : root.accent) : root.muted
+            color: action.enabled ? (action.primary ? "#0a1122" : root.light ? root.ink : root.accent) : root.muted
         }
     }
 
@@ -127,7 +128,7 @@ Window {
                 selectByMouse: true
                 color: root.ink
                 selectionColor: root.accent
-                selectedTextColor: "#0c1320"
+                selectedTextColor: "#0a1122"
                 placeholderTextColor: root.muted
                 font.family: "Cantarell"
                 font.pixelSize: 14

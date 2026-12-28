@@ -32,3 +32,4 @@ if grep -Eq 'ReferenceError|TypeError|failed to load|Binding loop|Unable to assi
     exit 1
 fi
 bash "$root/tests/test-system-bridge.sh"
+bash "$root/tests/test-games.sh"

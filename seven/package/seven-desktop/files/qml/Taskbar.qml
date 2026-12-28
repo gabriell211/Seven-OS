@@ -1,15 +1,34 @@
 import QtQuick
 import QtQuick.Controls
 
-GlassPanel {
+Item {
     id: bar
     required property var host
     readonly property bool narrow: width < 1000
     readonly property bool tiny: width < 780
-    readonly property int tile: narrow ? 44 : 52
-    height: narrow ? 56 : 66
-    radius: narrow ? 16 : 21
-    color: host.light ? "#eaf4f8ff" : "#e40c1525"
+    readonly property int tile: narrow ? 44 : 58
+    height: narrow ? 58 : 76
+
+    // Separate surfaces leave the wallpaper visible between each group.
+    component Island: GlassPanel {
+        anchors.verticalCenter: parent.verticalCenter
+        height: bar.narrow ? 48 : 56
+        radius: height / 2
+    }
+    Island {
+        x: finder.x - 6
+        width: finder.width + 12
+    }
+    Island {
+        x: dock.x - 9
+        width: dock.width + 18
+        height: bar.height
+        radius: bar.narrow ? 20 : 27
+    }
+    Island {
+        x: tray.x - 7
+        width: tray.width + 14
+    }
     visible: !host.activeFrame || !host.activeFrame.fullscreen || host.panel !== ""
 
     AbstractButton {
@@ -22,8 +41,8 @@ GlassPanel {
         Accessible.name: "Pesquisar"
         onClicked: bar.host.toggle("start")
         background: Rectangle {
-            color: Qt.alpha(bar.host.ink, finder.hovered ? 0.14 : 0.075)
-            border.color: finder.visualFocus ? bar.host.accent : Qt.alpha(bar.host.ink, 0.08)
+            color: Qt.alpha(bar.host.ink, finder.hovered ? 0.14 : 0)
+            border.color: finder.visualFocus ? bar.host.accent : "transparent"
             radius: height / 2
         }
         contentItem: Item {
@@ -55,9 +74,9 @@ GlassPanel {
     }
     Row {
         id: dock
-        readonly property real available: tray.x - finder.x - finder.width - 22
+        readonly property real available: tray.x - finder.x - finder.width - 52
         width: Math.min(available, bar.tile * (bar.host.dockItems.length + 1) + 20)
-        x: Math.max(finder.x + finder.width + 10, Math.min((bar.width - width) / 2, tray.x - width - 8))
+        x: Math.max(finder.x + finder.width + 26, Math.min((bar.width - width) / 2, tray.x - width - 26))
         anchors.verticalCenter: parent.verticalCenter
         spacing: 6
         AbstractButton {
@@ -77,7 +96,7 @@ GlassPanel {
             contentItem: Item {
                 Image {
                     anchors.centerIn: parent
-                    width: bar.tile - 13; height: width
+                    width: bar.tile - 10; height: width
                     source: bar.host.icon("seven")
                     sourceSize: Qt.size(96,96)
                     scale: logo.pressed ? 0.9 : logo.hovered ? 1.1 : 1
@@ -135,20 +154,20 @@ GlassPanel {
                 }
                 contentItem: Item {
                     Image {
-                        width: Math.min(task.width - 3, bar.tile - 11)
+                        width: Math.min(task.width - 3, bar.tile - 10)
                         height: width
                         sourceSize: Qt.size(96,96)
                         source: bar.host.icon(task.modelData.key)
                         anchors.centerIn: parent
-                        anchors.verticalCenterOffset: task.hovered ? -3 : -1
-                        scale: task.pressed ? 0.9 : task.hovered ? 1.09 : 1
+                        anchors.verticalCenterOffset: task.hovered ? -4 : -1
+                        scale: task.pressed ? 0.9 : task.hovered ? 1.12 : 1
                         Behavior on scale { NumberAnimation { duration: 130 } }
                         Behavior on anchors.verticalCenterOffset { NumberAnimation { duration: 100 } }
                     }
                     Rectangle {
                         visible: !!task.frame
                         anchors.horizontalCenter: parent.horizontalCenter
-                        y: parent.height - 5
+                        y: parent.height - 4
                         width: task.current ? 17 : 6; height: 3; radius: 2
                         color: task.current ? bar.host.accent : bar.host.muted
                     }
@@ -164,7 +183,7 @@ GlassPanel {
         spacing: 4
         AbstractButton {
             id: devices
-            width: bar.tiny ? 56 : 79; height: bar.tile - 6
+            width: bar.tiny ? 56 : 79; height: bar.tile - 8
             hoverEnabled: true
             Accessible.name: "Controles rápidos"
             onClicked: bar.host.toggle("controls")
@@ -189,7 +208,7 @@ GlassPanel {
         }
         AbstractButton {
             id: clock
-            width: bar.tiny ? 55 : 86; height: bar.tile - 6
+            width: bar.tiny ? 55 : 86; height: bar.tile - 8
             hoverEnabled: true
             Accessible.name: "Calendário"
             onClicked: bar.host.toggle("calendar")
@@ -214,7 +233,7 @@ GlassPanel {
             }
         }
         AbstractButton {
-            width: 12; height: bar.tile - 6
+            width: 12; height: bar.tile - 8
             Accessible.name: "Mostrar área de trabalho"
             hoverEnabled: true
             onClicked: bar.host.showDesktop()

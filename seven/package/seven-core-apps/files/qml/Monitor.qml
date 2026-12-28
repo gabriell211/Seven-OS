@@ -11,13 +11,13 @@ Window {
     minimumHeight: 380
     visible: true
     title: "Monitor do Sistema"
-    color: light ? "#f7f9fc" : "#101827"
+    color: light ? "#f7f9fc" : "#0f172b"
 
     readonly property bool light: SevenSystem.lightTheme
     readonly property color ink: light ? "#172338" : "#f4f7ff"
-    readonly property color muted: light ? "#51627b" : "#aabbd3"
-    readonly property color line: light ? "#d9e1ed" : "#2c3b52"
-    readonly property color surface: light ? "#ffffff" : "#192437"
+    readonly property color muted: light ? "#51627b" : "#b6c5e0"
+    readonly property color line: light ? "#d9e1ed" : "#324467"
+    readonly property color surface: light ? "#ffffff" : "#192640"
     readonly property color accent: SevenSystem.accent
     readonly property bool compact: height < 465 || width < 680
     readonly property int margin: compact ? 13 : 22

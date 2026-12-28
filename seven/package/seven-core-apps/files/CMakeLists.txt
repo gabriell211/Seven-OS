@@ -31,6 +31,10 @@ file(GLOB seven_wallpapers CONFIGURE_DEPENDS "${seven_shared}/wallpapers/*")
 
 function(add_seven_app target qml_file)
     qt_add_executable(${target} src/main.cpp)
+    if(target STREQUAL "seven-games")
+        target_sources(${target} PRIVATE src/Steam.cpp src/Steam.hpp)
+        target_compile_definitions(${target} PRIVATE SEVEN_GAMES)
+    endif()
 
     target_compile_definitions(${target} PRIVATE
         SEVEN_APP_NAME="${target}"
@@ -48,7 +52,7 @@ function(add_seven_app target qml_file)
         BASE "${seven_shared}/icons"
         FILES ${seven_icons}
     )
-    if(target STREQUAL "seven-settings")
+    if(target STREQUAL "seven-settings" OR target STREQUAL "seven-games")
         qt_add_resources(${target} "${target}_wallpapers"
             PREFIX "/seven/wallpapers"
             BASE "${seven_shared}/wallpapers"
@@ -68,4 +72,5 @@ endfunction()
 add_seven_app(seven-files Files.qml)
 add_seven_app(seven-settings Settings.qml)
 add_seven_app(seven-store Store.qml)
+add_seven_app(seven-games Games.qml)
 add_seven_app(seven-monitor Monitor.qml)

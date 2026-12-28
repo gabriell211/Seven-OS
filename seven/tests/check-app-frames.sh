@@ -19,7 +19,7 @@ cleanup() {
 trap cleanup EXIT
 trap 'exit 1' INT TERM HUP
 
-for app in seven-files seven-settings seven-monitor seven-store; do
+for app in seven-files seven-settings seven-monitor seven-store seven-games; do
     log="$work/$app.log"
     : > "$log"
     "$dir/$app" > "$log" 2>&1 &

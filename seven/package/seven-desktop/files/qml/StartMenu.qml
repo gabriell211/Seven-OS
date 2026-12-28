@@ -21,8 +21,8 @@ GlassPanel {
     readonly property var shown: browsing ? results : SevenSystem.pinnedApps
     readonly property int columns: browsing ? 2 : Math.max(6, shown.length)
     readonly property int rows: Math.max(3, Math.min(4, Math.ceil(shown.length / columns)))
-    width: Math.min(host.width - 2 * host.gap, 672)
-    height: Math.min(host.floorY - 6, small ? 402 : 458)
+    width: Math.min(host.width - 2 * host.gap, 694)
+    height: Math.min(host.floorY - 6, small ? 410 : 470)
     enabled: host.panel === "start"
 
     function normalized(text) {
@@ -58,7 +58,7 @@ GlassPanel {
         x: start.inset; y: start.inset
         width: parent.width - 2 * x; height: start.small ? 45 : 51
         leftPadding: 48; rightPadding: 46
-        placeholderText: "Buscar aplicativos ou abrir um endereço"
+        placeholderText: "Pesquisar aplicativos, jogos ou sites"
         Accessible.name: placeholderText
         color: start.host.ink
         font.pixelSize: 16
@@ -69,8 +69,8 @@ GlassPanel {
         selectedTextColor: "#102334"
         background: Rectangle {
             radius: 15
-            color: start.host.light ? "white" : "#0b1220"
-            border.color: search.activeFocus ? Qt.alpha(start.host.accent, 0.74) : start.host.edge
+            color: start.host.light ? "white" : "#92091021"
+            border.color: search.activeFocus ? Qt.alpha(start.host.accent, 0.62) : start.host.edge
             Image {
                 x: 17; anchors.verticalCenter: parent.verticalCenter
                 source: start.host.glyph("search")
@@ -253,7 +253,7 @@ GlassPanel {
             spacing: 12
             Repeater {
                 model: activity.recent ? (SevenSystem.recentApps.length > 1 ? SevenSystem.recentApps.slice(0,2)
-                                           : [SevenSystem.recentApps[0], "private"]) : ["private", "background"]
+                                           : [SevenSystem.recentApps[0], "private"]) : ["seven-android", "background"]
                 delegate: AbstractButton {
                     id: action
                     required property string modelData
@@ -264,7 +264,8 @@ GlassPanel {
                     hoverEnabled: true
                     text: privateMode ? "Janela privada" : wallpaper ? "Papel de parede" : start.host.label(modelData)
                     background: Rectangle {
-                        color: action.hovered || action.visualFocus ? start.host.edge : start.host.card
+                        color: action.hovered || action.visualFocus ? start.host.edge
+                               : action.modelData === "seven-android" ? Qt.alpha(start.host.accent, 0.11) : start.host.card
                         radius: 15
                         border.color: action.visualFocus ? start.host.accent : start.host.edge
                     }
@@ -273,7 +274,8 @@ GlassPanel {
                             x: 16; width: 42; height: width
                             anchors.verticalCenter: parent.verticalCenter
                             source: action.wallpaper ? "qrc:/seven/wallpapers/" + (SevenSystem.wallpaper === "laguna" ? "horizonte.jpg"
-                                    : SevenSystem.wallpaper === "horizonte" ? "aurora.svg" : "laguna.jpg")
+                                    : SevenSystem.wallpaper === "horizonte" ? "aurora.svg"
+                                    : SevenSystem.wallpaper === "aurora" ? "aura.jpg" : "laguna.jpg")
                                     : start.host.icon(action.privateMode ? "seven-browser" : action.modelData)
                             fillMode: Image.PreserveAspectCrop
                             clip: true
@@ -284,7 +286,7 @@ GlassPanel {
                             x: 71; spacing: 2
                             Text { text: action.text; font.pixelSize: 15; font.weight: Font.DemiBold; color: start.host.ink }
                             Text {
-                                text: action.privateMode ? "Seven Browser" : action.wallpaper ? "Trocar paisagem" : "Abrir novamente"
+                                text: action.privateMode ? "Seven Browser" : action.wallpaper ? "Trocar paisagem" : action.modelData === "seven-android" ? "Instalar um APK" : "Abrir novamente"
                                 font.pixelSize: 13
                                 color: start.host.muted
                             }

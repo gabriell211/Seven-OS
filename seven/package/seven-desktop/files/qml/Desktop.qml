@@ -6,15 +6,16 @@ FocusScope {
     focus: true
     readonly property bool light: SevenSystem.lightTheme
     readonly property color ink: light ? "#17273c" : "#f4f7ff"
-    readonly property color muted: light ? "#52637a" : "#aabbd3"
-    readonly property color card: light ? "#e6edf6" : "#1b283c"
-    readonly property color edge: light ? "#cedbea" : "#303f56"
+    readonly property color muted: light ? "#52637a" : "#b7c5dd"
+    readonly property color card: light ? "#e6edf6" : "#202e4a"
+    readonly property color edge: light ? "#cedbea" : "#374965"
     readonly property color accent: SevenSystem.accent
     readonly property bool compact: width < 1020 || height < 700
     readonly property int gap: compact ? 8 : 14
     readonly property int floorY: bar.y - gap
     readonly property var locale: Qt.locale(SevenSystem.regionalLocale)
     readonly property var catalog: ({
+        "seven-games": ["Jogos", "steam valve proton jogos games biblioteca"],
         "seven-android": ["Android", "seven android apk celular smartphone aplicativos móveis"],
         "seven-files": ["Arquivos", "pastas documentos pessoal downloads"],
         "seven-settings": ["Configurações", "ajustes personalizar sistema rede som wifi aparência"],
@@ -64,7 +65,7 @@ FocusScope {
     }
     function toggle(name) { panel = panel === name ? "" : name }
     function launch(key) {
-        if (key === "seven-setup") {
+        if (key === "seven-setup" || key === "seven-games") {
             for (let i = 0; i < frames.count; ++i) {
                 const frame = frames.itemAt(i)
                 if (frame && frame.appKey === key) {
@@ -72,7 +73,7 @@ FocusScope {
                     return
                 }
             }
-            if (!SevenSystem.liveSession) return
+            if (key === "seven-setup" && !SevenSystem.liveSession) return
         }
         if (SevenSystem.launch(key)) panel = ""
     }
@@ -125,7 +126,7 @@ FocusScope {
         panel = "application"
     }
     function changeWallpaper() {
-        const choices = ["laguna", "horizonte", "aurora"]
+        const choices = ["aura", "laguna", "horizonte", "aurora"]
         SevenSystem.wallpaper = choices[(choices.indexOf(SevenSystem.wallpaper) + 1) % choices.length]
     }
 
@@ -146,6 +147,7 @@ FocusScope {
     Shortcut { sequence: "Ctrl+Alt+B"; onActivated: SevenSystem.openBrowser("", true) }
     Shortcut { sequence: "Meta+Shift+B"; onActivated: SevenSystem.openPrivateBrowser() }
     Shortcut { sequence: "Meta+D"; onActivated: desk.showDesktop() }
+    Shortcut { sequence: "Meta+G"; onActivated: desk.launch("seven-games") }
     Shortcut { sequence: "Meta+E"; onActivated: desk.launch("seven-files") }
     Shortcut { sequence: "Meta+I"; onActivated: desk.launch("seven-settings") }
     Shortcut { sequence: "Meta+A"; onActivated: desk.toggle("controls") }
@@ -198,20 +200,37 @@ FocusScope {
 
     Column {
         id: timeBlock
-        x: desk.compact ? 28 : 52
-        y: desk.compact ? 15 : 33
+        x: desk.compact ? 30 : 64
+        y: desk.compact ? 25 : 54
         visible: SevenSystem.showClock
         opacity: desk.activeFrame && desk.activeFrame.x < x + width + 18
                  && desk.activeFrame.y < y + height + 12 ? 0 : 1
         enabled: opacity > 0
         Behavior on opacity { NumberAnimation { duration: 120 } }
-        spacing: -6
+        spacing: -5
+        Row {
+            leftPadding: 5
+            spacing: 8
+            Image {
+                source: desk.icon("seven")
+                sourceSize: Qt.size(64,64)
+                width: 24; height: 24
+            }
+            Text {
+                anchors.verticalCenter: parent.verticalCenter
+                font.pixelSize: 13
+                font.letterSpacing: 3
+                font.weight: Font.DemiBold
+                color: "#ddf5ff"
+                text: SevenSystem.liveSession ? "SEVEN  /  LIVE" : "SEVEN OS"
+            }
+        }
         Text {
             text: desk.locale.toString(desk.now, SevenSystem.regionalLocale === "en_US" ? "h:mm AP" : "HH:mm")
             color: "white"
-            font.pixelSize: desk.compact ? 62 : 86
+            font.pixelSize: desk.compact ? 68 : 98
             font.weight: Font.Light
-            font.letterSpacing: -3
+            font.letterSpacing: -4
             style: Text.Raised
             styleColor: "#60071626"
         }
@@ -358,7 +377,7 @@ FocusScope {
             }
             Rectangle { width: 222; height: 1; color: desk.edge }
             SidebarButton {
-                width: 222; glyph: "plus"; text: "Nova janela"
+                width: 222; glyph: "plus"; text: appActions.key === "seven-games" ? "Abrir Jogos" : "Nova janela"
                 visible: !!appActions.key && appActions.key !== "seven-setup"
                 onClicked: {
                     if (appActions.key === "seven-browser") {

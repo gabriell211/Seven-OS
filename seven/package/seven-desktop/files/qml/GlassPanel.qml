@@ -3,13 +3,17 @@ import QtQuick
 Rectangle {
     id: panel
     property bool floating: true
-    radius: 22
-    color: SevenSystem.lightTheme ? "#f9f5f8ff" : "#f70e1727"
-    border.color: SevenSystem.lightTheme ? "#dbffffff" : "#38b6cce9"
+    radius: 26
+    color: SevenSystem.lightTheme ? "#f5f8ff" : "#10182d"
+    gradient: Gradient {
+        GradientStop { position: 0; color: SevenSystem.lightTheme ? "#f2ffffff" : "#f01c2b49" }
+        GradientStop { position: 1; color: SevenSystem.lightTheme ? "#f5e9effb" : "#fa0c1226" }
+    }
+    border.color: SevenSystem.lightTheme ? "#dbffffff" : "#52c1dafa"
     visible: opacity > 0
     transformOrigin: Item.Bottom
     scale: floating ? 0.97 + opacity * 0.03 : 1
-    Behavior on opacity { NumberAnimation { duration: 120; easing.type: Easing.OutCubic } }
+    Behavior on opacity { NumberAnimation { duration: 165; easing.type: Easing.OutCubic } }
     Repeater {
         model: panel.floating ? 4 : 0
         delegate: Rectangle {

@@ -46,7 +46,7 @@ int main(int argc, char **argv)
     auto *apps = window->findChild<QQuickItem *>("startApps");
     auto *install = window->findChild<QQuickItem *>("startInstaller");
     CHECK(desk && bar && start && theme && search && apps && install);
-    for (const auto &asset : {"wallpapers/laguna.jpg", "wallpapers/horizonte.jpg",
+    for (const auto &asset : {"wallpapers/aura.jpg", "icons/seven-games.svg", "wallpapers/laguna.jpg", "wallpapers/horizonte.jpg",
                               "wallpapers/aurora.svg", "icons/seven.svg", "icons/seven-settings.svg", "icons/seven-setup.svg"}) {
         CHECK(!QImage(QString(":/seven/") + asset).isNull());
     }
@@ -64,6 +64,9 @@ int main(int argc, char **argv)
             CHECK(start->boundingRect().contains(install->mapRectToItem(start, install->boundingRect())));
             CHECK(install->mapRectToScene(install->boundingRect()).right() < theme->mapToScene({}).x());
         }
+        search->setProperty("text", "steam");
+        CHECK(QTest::qWaitFor([&] { return apps->property("count").toInt() == 1; }));
+        CHECK(start->property("shown").value<QJSValue>().property(0).toString() == "seven-games");
         search->setProperty("text", "instalar");
         CHECK(QTest::qWaitFor([&] { return apps->property("count").toInt() == int(live); }));
         search->setProperty("text", "");
@@ -88,7 +91,7 @@ int main(int argc, char **argv)
         QTest::keyClick(window, Qt::Key_Escape, Qt::ControlModifier);
         CHECK(QTest::qWaitFor([&] { return search->hasActiveFocus() && start->opacity() == 1; }));
         CHECK(start->setProperty("all", true));
-        CHECK(QTest::qWaitFor([&] { return apps->property("count").toInt() == 7 + count; }));
+        CHECK(QTest::qWaitFor([&] { return apps->property("count").toInt() == 8 + count; }));
         search->setProperty("text", "camera");
         CHECK(QTest::qWaitFor([&] { return apps->property("count").toInt() == count; }));
         if (count) {

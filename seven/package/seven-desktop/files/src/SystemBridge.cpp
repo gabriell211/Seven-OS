@@ -24,11 +24,11 @@
 
 namespace {
 const QStringList defaultPins = {"seven-browser", "seven-files", "seven-terminal",
-                                 "seven-store", "seven-monitor", "seven-settings"};
-const QStringList programs = defaultPins + QStringList{"seven-android"};
+                                 "seven-store", "seven-games", "seven-settings"};
+const QStringList programs = defaultPins + QStringList{"seven-android", "seven-monitor"};
 const QString androidPrefix = QStringLiteral("android:");
 const QString setupProgram = QStringLiteral("/usr/bin/seven-setup");
-const QStringList wallpapers = {"laguna", "horizonte", "aurora"};
+const QStringList wallpapers = {"aura", "laguna", "horizonte", "aurora"};
 const QStringList accents = {"#58d6c7", "#73aaff", "#ac94ff", "#ffad7c"};
 
 bool historyEnabled(const QSettings &settings)
@@ -205,7 +205,7 @@ void SystemBridge::reloadPreferences()
     update(m_displayName, validName.match(name).hasMatch() ? name : QString{}, &SystemBridge::desktopUserChanged);
     update(m_lightTheme, flag("lightTheme", false), &SystemBridge::lightThemeChanged);
     update(m_showClock, flag("showClock", true), &SystemBridge::showClockChanged);
-    update(m_showShortcuts, flag("showShortcuts", true), &SystemBridge::showShortcutsChanged);
+    update(m_showShortcuts, flag("showShortcuts", false), &SystemBridge::showShortcutsChanged);
     update(m_wallpaper, choice("wallpaper", wallpapers), &SystemBridge::wallpaperChanged);
     update(m_accent, choice("accent", accents), &SystemBridge::accentChanged);
     update(m_pinnedApps, knownPrograms(settings.value("pinnedApps", defaultPins).toStringList()),

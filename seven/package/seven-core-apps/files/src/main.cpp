@@ -1,3 +1,6 @@
+#ifdef SEVEN_GAMES
+#include "Steam.hpp"
+#endif
 #include "FileModel.hpp"
 #include "SystemInfo.hpp"
 
@@ -58,7 +61,13 @@ int main(int argc, char *argv[])
     SystemInfo system;
     FileModel files;
 
+#ifdef SEVEN_GAMES
+    Steam steam;
+#endif
     QQmlApplicationEngine engine;
+#ifdef SEVEN_GAMES
+    engine.rootContext()->setContextProperty(QStringLiteral("Steam"), &steam);
+#endif
     engine.rootContext()->setContextProperty(QStringLiteral("SevenSystem"), &system);
     engine.rootContext()->setContextProperty(QStringLiteral("SevenFiles"), &files);
 

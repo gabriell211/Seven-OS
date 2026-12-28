@@ -126,7 +126,7 @@ private:
     QFileSystemWatcher m_settingsWatcher;
     bool m_lightTheme{false};
     bool m_showClock{true};
-    bool m_showShortcuts{true};
+    bool m_showShortcuts{false};
     QString m_wallpaper;
     QString m_accent;
     QStringList m_pinnedApps;
