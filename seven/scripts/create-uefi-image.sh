@@ -34,11 +34,21 @@ cp "$SEVEN_DIR/board/seven/grub-efi.cfg" "$IMAGES/efi-part/EFI/BOOT/grub.cfg"
 rm -rf "$TMP"
 rm -f "$IMAGES/seven-efi.vfat" "$IMAGES/seven-os.img"
 
-"$HOST/bin/genimage"     --rootpath "$BUILDROOT_OUT/target"     --tmppath "$TMP"     --inputpath "$IMAGES"     --outputpath "$IMAGES"     --config "$SEVEN_DIR/board/seven/genimage-efi.cfg"
+export PATH="$HOST/bin:$HOST/sbin:$PATH"
+"$HOST/bin/genimage" \
+    --rootpath "$BUILDROOT_OUT/target" \
+    --tmppath "$TMP" \
+    --inputpath "$IMAGES" \
+    --outputpath "$IMAGES" \
+    --config "$SEVEN_DIR/board/seven/genimage-efi.cfg"
 
-[ -f "$IMAGES/seven-os.img" ] || {
-    echo "Seven UEFI disk image was not generated." >&2
+disk="$IMAGES/seven-os.img"
+expected="$(sed -n 's/.*partition-uuid = "\([^"]*\)".*/\1/p' "$SEVEN_DIR/board/seven/genimage-efi.cfg")"
+actual="$(sfdisk --part-uuid "$disk" 2)"
+[[ -n "$expected" && "${actual,,}" == "$expected" ]] || {
+    echo "Generated root PARTUUID does not match the GPT configuration." >&2
     exit 1
 }
-
-echo "[Seven] UEFI disk image: $IMAGES/seven-os.img"
+[[ "$(grep -Fc "root=PARTUUID=$expected " "$SEVEN_DIR/board/seven/grub-efi.cfg")" == 3 ]] ||
+    { echo "GRUB and GPT disagree." >&2; exit 1; }
+echo "[Seven] UEFI disk image: $disk"

@@ -1,199 +1,244 @@
-# Validation revision 8
 name: Seven OS Build Validation
 
 on:
+  pull_request:
+    branches: [main]
   push:
-    branches:
-      - main
-    paths:
-      - "seven/**"
-      - "Makefile"
-      - "Kconfig"
-      - "include/linux/uts.h"
-      - "init/version-timestamp.c"
-      - "scripts/**"
-      - "arch/x86/**"
-      - "usr/**"
-      - "certs/**"
-      - ".github/workflows/seven-build.yml"
+    branches: [main]
   workflow_dispatch:
-
-concurrency:
-  group: seven-os-main-build-v4
-  cancel-in-progress: true
 
 permissions:
   contents: read
 
+concurrency:
+  group: seven-os-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
-  build:
-    name: Build and boot Seven OS
+  preflight:
     runs-on: ubuntu-24.04
-    timeout-minutes: 360
-
+    timeout-minutes: 20
     steps:
-      - name: Checkout Seven OS
-        uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
-          fetch-depth: 1
+          persist-credentials: false
+      - run: bash seven/tests/check-source.sh
+      - uses: ./.github/actions/seven-stage
+        with:
+          stage: configure
 
-      - name: Free runner disk space
-        shell: bash
+  qt-test:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    container: debian:trixie-slim
+    steps:
+      - name: Install native Qt dependencies
         run: |
-          set -euxo pipefail
-          sudo rm -rf /usr/local/lib/android || true
-          sudo rm -rf /opt/ghc || true
-          sudo rm -rf /usr/share/dotnet || true
-          sudo rm -rf /opt/hostedtoolcache/CodeQL || true
-          sudo apt-get clean
-          df -h
+          apt-get update -qq
+          apt-get install -y --no-install-recommends ca-certificates git bash cmake make g++ \
+            qt6-base-dev qt6-declarative-dev qt6-wayland-dev libwayland-dev libgl-dev libxkbcommon-dev \
+            qml6-module-qtquick qml6-module-qtquick-window qml6-module-qtquick-layouts \
+            qml6-module-qtquick-controls qml6-module-qtquick-dialogs qml6-module-qtquick-templates \
+            qml6-module-qtqml-workerscript qml6-module-qtwayland-compositor
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - run: bash seven/tests/test-seven-desktop.sh
 
-      - name: Install host build dependencies
-        shell: bash
-        run: |
-          set -euxo pipefail
-          sudo apt-get update
-          sudo apt-get install -y --no-install-recommends \
-            autoconf \
-            automake \
-            bc \
-            bison \
-            build-essential \
-            ca-certificates \
-            cmake \
-            cpio \
-            device-tree-compiler \
-            file \
-            flex \
-            gawk \
-            git \
-            gzip \
-            libelf-dev \
-            libssl-dev \
-            make \
-            meson \
-            ninja-build \
-            ovmf \
-            patch \
-            perl \
-            pkg-config \
-            python3 \
-            qemu-system-x86 \
-            rsync \
-            tar \
-            unzip \
-            wget \
-            xz-utils
+  kernel:
+    needs: preflight
+    runs-on: ubuntu-24.04
+    timeout-minutes: 350
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/seven-stage
+        with:
+          stage: kernel
 
-      - name: Preflight scripts
-        shell: bash
-        run: |
-          set -euxo pipefail
+  base:
+    needs: [preflight, qt-test]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 350
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+          sparse-checkout: |
+            .github
+            seven
+      - uses: ./.github/actions/seven-stage
+        with:
+          stage: base
 
-          python3 - <<'PY'
-          from pathlib import Path
-          import subprocess
+  tools:
+    needs: base
+    runs-on: ubuntu-24.04
+    timeout-minutes: 350
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+          sparse-checkout: |
+            .github
+            seven
+      - uses: ./.github/actions/seven-stage
+        with:
+          stage: tools
+          previous: base
 
-          root = Path("seven")
-          for path in root.rglob("*"):
-              if not path.is_file():
-                  continue
+  llvm:
+    needs: tools
+    runs-on: ubuntu-24.04
+    timeout-minutes: 350
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+          sparse-checkout: |
+            .github
+            seven
+      - uses: ./.github/actions/seven-stage
+        with:
+          stage: llvm
+          previous: tools
 
-              try:
-                  first = path.read_bytes()[:128]
-              except OSError:
-                  continue
+  graphics:
+    needs: llvm
+    runs-on: ubuntu-24.04
+    timeout-minutes: 350
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+          sparse-checkout: |
+            .github
+            seven
+      - uses: ./.github/actions/seven-stage
+        with:
+          stage: graphics
+          previous: llvm
 
-              if first.startswith(b"#!/bin/sh") or first.startswith(b"#!/usr/bin/env bash") or first.startswith(b"#!/bin/bash"):
-                  subprocess.run(["bash", "-n", str(path)], check=True)
-          PY
+  qt-tools:
+    needs: graphics
+    runs-on: ubuntu-24.04
+    timeout-minutes: 350
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+          sparse-checkout: |
+            .github
+            seven
+      - uses: ./.github/actions/seven-stage
+        with:
+          stage: qt-tools
+          previous: graphics
 
-          while IFS= read -r -d '' script; do
-            python3 -m py_compile "$script"
-          done < <(find seven -type f -name '*.py' -print0)
+  desktop:
+    needs: qt-tools
+    runs-on: ubuntu-24.04
+    timeout-minutes: 350
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+          sparse-checkout: |
+            .github
+            seven
+      - uses: ./.github/actions/seven-stage
+        with:
+          stage: desktop
+          previous: qt-tools
 
-      - name: Seven Windows compatibility tests
-        shell: bash
-        run: |
-          set -euxo pipefail
-          bash seven/tests/test-seven-win.sh
+  wine:
+    needs: desktop
+    runs-on: ubuntu-24.04
+    timeout-minutes: 350
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+          sparse-checkout: |
+            .github
+            seven
+      - uses: ./.github/actions/seven-stage
+        with:
+          stage: wine
+          previous: desktop
 
-      - name: Build Seven OS
-        shell: bash
+  image:
+    needs: [kernel, wine]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 350
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+          sparse-checkout: |
+            .github
+            seven
+      - uses: ./.github/actions/seven-stage
+        with:
+          stage: image
+          previous: wine
+
+  # When the host harness changes, retest the previous ISO immediately.
+  # This diagnostic never replaces the full build or checks on the new image.
+  recheck-live:
+    if: github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    permissions:
+      contents: read
+      actions: read
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          fetch-depth: 3
+          persist-credentials: false
+          sparse-checkout: |
+            .github
+            seven/tests
+      - name: Find a previous ISO on this branch
+        id: previous
         env:
-          JOBS: "4"
-          SEVEN_BUILD_ISO: "1"
+          GH_TOKEN: ${{ github.token }}
+          BRANCH: ${{ github.head_ref }}
         run: |
-          set -euxo pipefail
-          bash seven/build.sh
-
-      - name: Validate generated artifacts
-        shell: bash
-        run: |
-          set -euxo pipefail
-          BUILD_ROOT="../Seven-OS-build"
-          test -s "$BUILD_ROOT/images/seven-kernel"
-          test -s "$BUILD_ROOT/images/seven-initramfs.cpio.gz"
-          test -s "$BUILD_ROOT/images/rootfs.ext2"
-          test -s "$BUILD_ROOT/images/seven-os.img"
-          test -s "$BUILD_ROOT/images/seven-os-live.iso"
-
-          {
-            echo "Seven OS build manifest"
-            echo "Commit: $GITHUB_SHA"
-            echo
-            ls -lh "$BUILD_ROOT/images"
-            echo
-            sha256sum \
-              "$BUILD_ROOT/images/seven-kernel" \
-              "$BUILD_ROOT/images/seven-initramfs.cpio.gz" \
-              "$BUILD_ROOT/images/rootfs.ext2" \
-              "$BUILD_ROOT/images/seven-os.img" \
-              "$BUILD_ROOT/images/seven-os-live.iso"
-          } | tee seven-build-manifest.txt
-
-      - name: Boot smoke test
-        shell: bash
-        run: |
-          set -euxo pipefail
-          BUILD_ROOT="../Seven-OS-build"
-          LOG="$RUNNER_TEMP/seven-qemu.log"
-
-          set +e
-          timeout 90s qemu-system-x86_64 \
-            -m 2048 \
-            -smp 2 \
-            -kernel "$BUILD_ROOT/images/seven-kernel" \
-            -initrd "$BUILD_ROOT/images/seven-initramfs.cpio.gz" \
-            -append "console=ttyS0 rdinit=/sbin/init systemd.unit=multi-user.target loglevel=6" \
-            -nic user,model=virtio-net-pci \
-            -nographic \
-            -no-reboot >"$LOG" 2>&1
-          status=$?
-          set -e
-
-          cat "$LOG"
-
-          if grep -Eqi "Kernel panic|not syncing|VFS: Unable to mount root|Failed to execute /sbin/init" "$LOG"; then
-            echo "Seven OS smoke boot detected a fatal boot failure." >&2
-            exit 1
-          fi
-
-          if ! grep -Eqi "Seven version|Seven OS|systemd|Reached target.*Multi-User" "$LOG"; then
-            echo "Seven OS smoke boot did not reach a recognizable userspace state." >&2
-            exit 1
-          fi
-
-          if [ "$status" -ne 0 ] && [ "$status" -ne 124 ]; then
-            echo "QEMU exited unexpectedly with status $status." >&2
-            exit "$status"
-          fi
-
-      - name: Upload build manifest
-        if: always()
-        uses: actions/upload-artifact@v4
+          set -euo pipefail
+          if git diff --quiet HEAD^1 HEAD -- seven/tests/test-boot.sh; then exit 0; fi
+          repo="repos/$GITHUB_REPOSITORY/actions"
+          # A harness-only follow-up may arrive before its parent produced an image.
+          for parent in $(git rev-list --first-parent --max-count=2 HEAD^1); do
+            runs="$(gh api "$repo/workflows/seven-build.yml/runs?event=pull_request&head_sha=$parent&per_page=10")"
+            run="$(jq -r --arg branch "$BRANCH" --arg repo "$GITHUB_REPOSITORY" --arg sha "$parent" '
+              [.workflow_runs[] | select(.head_repository.full_name == $repo and .head_branch == $branch
+                and .head_sha == $sha and .conclusion == "failure")][0].id // empty' <<< "$runs")"
+            if [[ ! "$run" =~ ^[0-9]+$ ]]; then continue; fi
+            artifacts="$(gh api "$repo/runs/$run/artifacts?per_page=100")"
+            if jq -e 'any(.artifacts[]; .name == "seven-stage-image" and (.expired | not))' <<< "$artifacts"; then
+              echo "run=$run" >> "$GITHUB_OUTPUT"
+              echo "Retesting Live ISO from $parent, run $run"
+              break
+            fi
+          done
+      - if: steps.previous.outputs.run != ''
+        uses: ./.github/actions/seven-boot
         with:
-          name: seven-build-manifest
-          path: seven-build-manifest.txt
-          if-no-files-found: ignore
-          retention-days: 7
+          previous: ${{ steps.previous.outputs.run }}
+
+  boot:
+    needs: image
+    runs-on: ubuntu-24.04
+    timeout-minutes: 75
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+          sparse-checkout: |
+            .github
+            seven/tests
+      - uses: ./.github/actions/seven-boot

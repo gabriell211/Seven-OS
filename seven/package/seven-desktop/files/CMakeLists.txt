@@ -8,10 +8,12 @@ set(CMAKE_AUTOMOC ON)
 
 find_package(Qt6 REQUIRED COMPONENTS
     Core
+    DBus
     Gui
     Qml
     Quick
     WaylandCompositor
+    WaylandCompositorXdgShell
 )
 
 qt_standard_project_setup(REQUIRES 6.5)
@@ -21,6 +23,10 @@ qt_add_executable(seven-desktop
     src/SystemBridge.cpp
     src/SystemBridge.hpp
 )
+
+foreach(component Main GlassPanel SidebarButton MetricCard)
+    set_source_files_properties(qml/${component}.qml PROPERTIES QT_RESOURCE_ALIAS "${component}.qml")
+endforeach()
 
 qt_add_qml_module(seven-desktop
     URI Seven.Desktop
@@ -34,10 +40,12 @@ qt_add_qml_module(seven-desktop
 
 target_link_libraries(seven-desktop PRIVATE
     Qt6::Core
+    Qt6::DBus
     Qt6::Gui
     Qt6::Qml
     Qt6::Quick
     Qt6::WaylandCompositor
+    Qt6::WaylandCompositorXdgShell
 )
 
 install(TARGETS seven-desktop

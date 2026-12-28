@@ -1,65 +1,80 @@
-# Seven OS system layer
+# Seven OS Developer Preview
 
-The Linux-derived kernel lives at the repository root and is the Seven Kernel.
+O Seven OS combina o kernel x86-64 deste repositório com o Buildroot 2026.08,
+systemd, Qt 6, Wayland e Wine 11. A Loja lista os aplicativos locais e abre
+instaladores. Não há um repositório remoto de aplicativos neste projeto.
 
-This directory contains the Seven-specific system layer that does not belong inside the kernel itself: userspace identity, root filesystem overlays, reproducible image configuration, and boot tooling.
+## Compilação
 
-## First milestone
+Use um checkout dedicado em Linux x86-64. A etapa do kernel recupera arquivos
+ausentes da versão Linux v7.3-rc5 fixada em `build.sh` e restaura permissões
+de execução de scripts. O diretório de trabalho precisa comportar os fontes e
+objetos do kernel, LLVM, Clang, Mesa, Qt e Wine. As dependências de host estão
+em [seven-stage](../.github/actions/seven-stage/action.yml). Em outras
+distribuições, ajuste os nomes de pacotes e, se preciso, `SEVEN_GRUB_EFI_DIR`.
 
-The current milestone builds:
+Na raiz do repositório, execute
 
-- the Seven Kernel directly from this repository;
-- a minimal x86_64 userspace;
-- BusyBox init and core utilities through Buildroot;
-- a Seven-branded root filesystem;
-- an initramfs image;
-- a QEMU-bootable Seven OS developer environment.
-
-Buildroot is used only to produce the initial userspace/toolchain/root filesystem. It does not replace the kernel in this repository.
-
-## Build
-
-On a Linux development host with the standard kernel and Buildroot dependencies installed:
-
-```bash
-bash seven/build.sh
+```sh
+bash seven/tests/check-source.sh
+bash seven/build.sh configure
+JOBS=4 bash seven/build.sh
 ```
 
-Artifacts are written outside the source tree by default:
+O destino padrão é `../Seven-OS-build`. Para mudar, exporte `SEVEN_BUILD_DIR`
+com um caminho absoluto antes de iniciar. Use um diretório separado para
+cada versão de toolchain e para testes de VM. `SEVEN_BUILD_ISO=0` permite
+gerar apenas o kernel, os sistemas de arquivos e a imagem de disco.
 
-```text
-../Seven-OS-build/images/seven-kernel
-../Seven-OS-build/images/seven-initramfs.cpio.gz
+A compilação por etapas usa o mesmo diretório de trabalho em todas as fases.
+`kernel` pode rodar em paralelo à sequência abaixo, antes de `image`.
+
+```sh
+set -e
+bash seven/build.sh kernel
+for phase in base tools llvm graphics qt-tools desktop wine image; do
+    bash seven/build.sh "$phase"
+done
 ```
 
-Boot the result with:
+A integração contínua guarda a saída do Buildroot entre etapas. Cada etapa
+usa o mesmo caminho absoluto e os artefatos da mesma execução. As ferramentas
+LLVM-MinGW são conferidas por SHA-256. O arquivo `image.tar.zst` contém as
+imagens de validação e seus checksums. Confira também o resultado do job
+`boot` antes de considerar essa imagem testada.
 
-```bash
-bash seven/run-qemu.sh
-```
+## Inicialização e validação
 
-The first boot target is intentionally small. Desktop graphics, Wayland, audio, NetworkManager, package management, installer, recovery and the Seven Desktop will be layered onto this reproducible base.
+- `bash seven/run-qemu-uefi.sh` inicia o disco GPT com OVMF em modo temporário.
+  As alterações desse teste são descartadas ao fechar a VM.
+- `bash seven/run-qemu.sh --serial` usa diretamente o kernel e o initramfs
+  para diagnóstico. Esse comando não verifica o GRUB.
+- Em VMs com vídeo VirtIO, os quatro aplicativos Qt usam renderização por
+  software e enviam os quadros ao compositor Wayland por memória compartilhada.
+  O compositor continua usando EGLFS. Definir `QSG_RHI_BACKEND=opengl` ao
+  iniciar um aplicativo permite testar a aceleração do cliente.
+- `bash seven/tests/test-seven-desktop.sh` requer Qt 6.5 ou superior com
+  Wayland Compositor, Qt Quick e D-Bus. Compila o compositor e os quatro
+  aplicativos e verifica os primeiros quadros dos aplicativos sem tela.
+- Para validar as mídias em QEMU, compile com `SEVEN_VALIDATE_VM=1` e
+  execute `bash seven/tests/test-boot.sh` com o mesmo `SEVEN_BUILD_DIR`.
+  A VM recebe 6 GiB de RAM. O modo Live extrai a raiz em RAM e usa memória
+  adicional conforme os aplicativos são abertos.
+  A imagem de validação inclui um serviço de teste para a VM identificada
+  por SMBIOS. O teste exige boot UEFI por NVMe e por ISO, quadro do
+  compositor, socket Wayland, abertura simultânea dos quatro aplicativos
+  e desligamento normal. No disco, também exige
+  execução Win64 e instalação e execução Win32 via MSI. Consulte os
+  [testes do Wine](windows/README.md).
 
+## Instalação
 
-## Windows application compatibility
+A ISO Live inclui `seven-os.img` e `seven-os.img.sha256`. O instalador deve
+ser executado como root no ambiente Live. `seven-install --list` lista os
+discos. A gravação exige um disco inteiro, gravável, sem montagens ou volumes
+ativos, com setor lógico de 512 bytes e capacidade suficiente. Uma imagem
+personalizada também precisa do arquivo adjacente `.sha256`.
 
-The base image now includes the `seven-win` integration package and enables
-the kernel primitives required for Windows compatibility:
-
-- `CONFIG_NTSYNC=y`
-- `CONFIG_BINFMT_MISC=y`
-- `seven-winexec`
-- PE/MSI `binfmt_misc` registration
-- isolated per-application runtime prefixes
-
-The Wine runtime is deliberately kept replaceable behind `seven-winexec`.
-The bootstrap build is now configured for Wine 11.0's new WoW64 architecture,
-with PE support for both x86_64 and i386 through a pinned LLVM-MinGW toolchain.
-`seven-wininstall` is the installation entry point for `.exe` and `.msi`
-packages. The current runtime is intentionally non-graphical; Wayland/Vulkan,
-audio and gaming integrations will be layered on in Phase 2.
-
-The full Wine cross-build and real executable smoke test remain part of the
-end-to-end image validation milestone.
-
-See [windows/README.md](windows/README.md).
+**A confirmação de gravação apaga os dados do disco escolhido.** Valide a
+imagem primeiro em uma máquina virtual com disco descartável. O checksum
+detecta corrupção da imagem e pressupõe uma mídia de origem confiável.

@@ -120,8 +120,8 @@ Window {
                 Text { text: SevenSystem.osName; color: "#c9d6eb"; font.pixelSize: 11 }
                 Text { text: SevenSystem.kernel; color: "#7488aa"; font.pixelSize: 10 }
                 Text {
-                    text: SevenSystem.windowsRuntimeAvailable ? "Windows Runtime: OK" : "Windows Runtime: indisponível"
-                    color: SevenSystem.windowsRuntimeAvailable ? "#42d7ad" : "#ff7c87"
+                    text: SevenSystem.wineInstalled ? "Wine detectado" : "Wine indisponível"
+                    color: SevenSystem.wineInstalled ? "#42d7ad" : "#ff7c87"
                     font.pixelSize: 10
                 }
             }

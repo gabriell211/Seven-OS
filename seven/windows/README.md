@@ -16,8 +16,9 @@ placing the Windows ABI inside the Seven Kernel.
   integration;
 - exposes `--status`, `--prefix` and `--version` diagnostics.
 
-At boot, `S40seven-win` mounts `binfmt_misc` and registers handlers for PE
-executables and MSI packages.
+At boot, `systemd-binfmt` reads `/usr/lib/binfmt.d/70-seven-win.conf` to
+register PE and MSI handlers. The launcher converts MSI paths to Windows paths
+using `winepath.exe` in the destination prefix before invoking `msiexec`.
 
 ## Kernel support
 
@@ -58,9 +59,9 @@ The resulting image is required to contain `/usr/bin/wine`,
 `/usr/bin/seven-winexec` and `/usr/bin/seven-wininstall`. The build aborts
 if any of them is missing.
 
-This is the initial non-graphical runtime foundation. Wayland, Vulkan, audio,
-fonts and gaming-specific integrations will be enabled as the Seven Desktop
-stack is added.
+Buildroot selects Wayland and audio integration according to its package
+configuration. A successful console probe does not establish compatibility
+with any particular desktop application, graphics API or game.
 
 ## Prefix layout
 
@@ -84,8 +85,31 @@ SEVEN_WINDOWS_PREFIX="$HOME/.local/share/seven/windows/apps/example" \
   seven-winexec "/path/to/program.exe"
 ```
 
-This prevents one Windows application's registry and dependencies from
-corrupting another application's environment.
+The packaged defaults in `/etc/seven/seven-windows.conf` preserve explicit
+environment settings, including `SEVEN_WINDOWS_PREFIX_ROOT`,
+`SEVEN_WINDOWS_WINE_BINARY`, `SEVEN_WINDOWS_DEBUG` and `SEVEN_WINDOWS_ARCH`.
+Use absolute paths for prefixes. Separate prefixes isolate Wine registry
+settings and dependencies. Applications still have the user's file permissions.
+
+## Validation
+
+`bash seven/tests/test-seven-win.sh` checks argument forwarding, packaged
+configuration and prefix selection using a disposable command recorder.
+It cannot certify Windows execution.
+
+The image test requires the pinned LLVM-MinGW toolchain and `wixl` on the
+build host. Before creating the test root filesystem, run
+
+```sh
+bash seven/tests/build-win-smoke.sh "$LLVM_MINGW_DIR" \
+    "$BUILDROOT_OUT/target/usr/libexec/seven-win-smoke"
+```
+
+Run `sh /usr/libexec/seven-win-smoke/run.sh` in the VM as the Seven user.
+The test runs a Win64 console program, installs a Win32 program from an MSI
+with the bundled installer and runs that installed copy. It requires the
+expected output from both programs, verifies prefix reuse and removes its
+temporary prefix. Require exit code 0 and the final line `SEVEN_WIN_SMOKE_OK`.
 
 ## Usage
 

@@ -5,11 +5,23 @@ from pathlib import Path
 import sys
 
 
-CURRENT_MARKER = "# Seven OS: Wine 11 new WoW64 x86_64/i386 integration v2."
+CURRENT_MARKER = "# Seven OS: Wine 11 new WoW64 x86_64/i386 integration v3."
+CONFIGURE_ONLY_MARKER = "# Seven OS: Wine 11 new WoW64 x86_64/i386 integration v2."
 PREVIOUS_MARKER = "# Seven OS: enable Wine 11 new WoW64 on the x86_64 target."
 FIRST_MARKER = "# Seven OS: enable 64-bit Wine target for the new WoW64 architecture."
 
 CURRENT_BLOCK = f"""{CURRENT_MARKER}
+ifeq ($(BR2_x86_64),y)
+WINE_CONF_ENV += PATH="$(SEVEN_LLVM_MINGW_DIR)/bin":$(BR_PATH)
+WINE_MAKE_ENV += PATH="$(SEVEN_LLVM_MINGW_DIR)/bin":$(BR_PATH)
+WINE_CONF_OPTS += --enable-archs=x86_64,i386 --with-mingw=llvm-mingw
+else
+WINE_CONF_OPTS += --disable-win64 --without-mingw
+endif
+
+"""
+
+CONFIGURE_ONLY_BLOCK = f"""{CONFIGURE_ONLY_MARKER}
 ifeq ($(BR2_x86_64),y)
 WINE_CONF_ENV += PATH="$(SEVEN_LLVM_MINGW_DIR)/bin:$(BR_PATH)"
 WINE_CONF_OPTS += --enable-archs=x86_64,i386 --with-mingw=llvm-mingw
@@ -66,14 +78,20 @@ def patch_makefile(path: Path) -> bool:
     text = path.read_text(encoding="utf-8")
 
     if CURRENT_MARKER in text:
+        if CURRENT_BLOCK not in text:
+            fail(f"current Seven Wine patch has unexpected shape: {path}")
         return False
 
-    if PREVIOUS_MARKER in text:
-        if PREVIOUS_BLOCK not in text:
-            fail(f"previous Seven Wine patch has unexpected shape: {path}")
-        text = text.replace(PREVIOUS_BLOCK, CURRENT_BLOCK, 1)
-        path.write_text(text, encoding="utf-8")
-        return True
+    for marker, block in (
+        (CONFIGURE_ONLY_MARKER, CONFIGURE_ONLY_BLOCK),
+        (PREVIOUS_MARKER, PREVIOUS_BLOCK),
+    ):
+        if marker in text:
+            if block not in text:
+                fail(f"previous Seven Wine patch has unexpected shape: {path}")
+            text = text.replace(block, CURRENT_BLOCK, 1)
+            path.write_text(text, encoding="utf-8")
+            return True
 
     # Migrate the first Seven prototype, which still left the target
     # --without-mingw option in WINE_CONF_OPTS.

@@ -2,20 +2,21 @@
 set -eu
 
 die() {
-	printf 'seven-image-verify: %s\n' "$*" >&2
-	exit 1
+    printf 'seven-image-verify: %s\n' "$*" >&2
+    exit 1
 }
 
-image="${1:-}"
-[ -n "$image" ] || die "usage: seven-image-verify /path/to/seven-os.img"
-[ -f "$image" ] || die "image not found: $image"
-
-checksum="${2:-$(dirname "$image")/seven-os.img.sha256}"
+[ "$#" -ge 1 ] && [ "$#" -le 2 ] || die "usage: seven-image-verify image [checksum]"
+image="$1"
+checksum="${2:-$image.sha256}"
+[ -f "$image" ] && [ -s "$image" ] || die "missing or empty image: $image"
 [ -f "$checksum" ] || die "checksum not found: $checksum"
 
-(
-	cd "$(dirname "$image")"
-	sha256sum -c "$(basename "$checksum")"
-)
-
+# Verify the requested file, even if the manifest lives in another directory.
+IFS= read -r line < "$checksum" || die "invalid checksum file"
+expected="${line%% *}"
+[ "$line" = "$expected  ${image##*/}" ] || die "checksum does not name this image"
+printf '%s\n' "$expected" | grep -Eq '^[a-f0-9]{64}$' || die "invalid SHA-256"
+actual="$(sha256sum < "$image")" || die "cannot read image"
+[ "${actual%% *}" = "$expected" ] || die "checksum mismatch"
 echo "Seven image verification: OK"

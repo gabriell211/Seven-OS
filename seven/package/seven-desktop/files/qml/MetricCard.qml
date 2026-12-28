@@ -8,7 +8,7 @@ GlassPanel {
     property string suffix: "%"
     property color accent: "#25a7ff"
 
-    implicitWidth: 82
+    implicitWidth: 68
     implicitHeight: 92
     radius: 12
 

@@ -17,19 +17,19 @@ command -v qemu-system-x86_64 >/dev/null 2>&1 || die "qemu-system-x86_64 is requ
 [ -f "$KERNEL" ] || die "Seven kernel not found. Run: bash seven/build.sh"
 [ -f "$INITRAMFS" ] || die "Seven initramfs not found. Run: bash seven/build.sh"
 
-KVM_ARGS=()
+KVM_ARGS=(-accel "tcg,thread=multi" -cpu Nehalem)
 if [ -r /dev/kvm ] && [ -w /dev/kvm ]; then
     KVM_ARGS=(-enable-kvm -cpu host)
 fi
 
 COMMON_ARGS=(
     "${KVM_ARGS[@]}"
-    -m 4096
+    -m 6144
     -smp 4
     -kernel "$KERNEL"
     -initrd "$INITRAMFS"
-    -append "console=tty0 console=ttyS0 rdinit=/sbin/init"
-    -nic user,model=virtio-net-pci
+    -append "console=tty0 console=ttyS0 rdinit=/init rootfstype=ramfs"
+    -nic "user,model=virtio-net-pci"
     -device virtio-keyboard-pci
     -device virtio-tablet-pci
     -no-reboot
@@ -37,13 +37,13 @@ COMMON_ARGS=(
 
 case "$MODE" in
     desktop|"")
-        exec qemu-system-x86_64             "${COMMON_ARGS[@]}"             -device virtio-vga-gl             -display "$DISPLAY_BACKEND,gl=on"             -serial mon:stdio
+        exec qemu-system-x86_64 "${COMMON_ARGS[@]}" -device virtio-vga-gl -display "$DISPLAY_BACKEND,gl=on" -serial mon:stdio
         ;;
     --software|software)
-        exec qemu-system-x86_64             "${COMMON_ARGS[@]}"             -device virtio-vga             -display "$DISPLAY_BACKEND"             -serial mon:stdio
+        exec qemu-system-x86_64 "${COMMON_ARGS[@]}" -device virtio-vga -display "$DISPLAY_BACKEND" -serial mon:stdio
         ;;
     --serial|serial)
-        exec qemu-system-x86_64             "${COMMON_ARGS[@]}"             -display none             -nographic
+        exec qemu-system-x86_64 "${COMMON_ARGS[@]}" -display none -serial mon:stdio
         ;;
     *)
         cat >&2 <<'EOF'

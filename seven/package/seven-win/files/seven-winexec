@@ -82,20 +82,18 @@ target="${1:-}"
 [ -n "$target" ] || die "no Windows executable was provided."
 shift
 
-if command -v readlink >/dev/null 2>&1; then
-	resolved="$(readlink -f "$target" 2>/dev/null || true)"
-else
-	resolved=""
-fi
+resolved="$(readlink -f -- "$target")" || die "file not found: $target"
+[ -f "$resolved" ] && [ -r "$resolved" ] || die "file not found or unreadable: $target"
 
-if [ -z "$resolved" ]; then
-	case "$target" in
-		/*) resolved="$target" ;;
-		*) resolved="$(pwd)/$target" ;;
-	esac
-fi
-
-[ -f "$resolved" ] || die "file not found: $target"
+case "$resolved" in
+	*.[mM][sS][iI]) kind="msi" ;;
+	*.[eE][xX][eE]) kind="exe" ;;
+	*)
+		[ "$mode" != "install" ] || die "installer must be an .exe or .msi file."
+		# binfmt_misc also invokes this launcher for PE files without a suffix.
+		kind="exe"
+		;;
+esac
 
 base="$(basename "$resolved")"
 safe_base="$(printf '%s' "$base" | tr -c 'A-Za-z0-9._-' '_')"
@@ -104,7 +102,7 @@ path_id="$(printf '%s' "$resolved" | cksum | awk '{print $1}')"
 if [ -n "${SEVEN_WINDOWS_PREFIX_ROOT:-}" ]; then
 	prefix_root="$SEVEN_WINDOWS_PREFIX_ROOT"
 else
-	data_home="${XDG_DATA_HOME:-${HOME:-/tmp}/.local/share}"
+	data_home="${XDG_DATA_HOME:-${HOME:?HOME or XDG_DATA_HOME must be set}/.local/share}"
 	prefix_root="$data_home/seven/windows/apps"
 fi
 
@@ -123,6 +121,11 @@ else
 	esac
 fi
 
+case "$prefix" in
+	/*) ;;
+	*) die "the Wine prefix must be an absolute path." ;;
+esac
+
 if [ "$mode" = "prefix" ]; then
 	printf '%s\n' "$prefix"
 	exit 0
@@ -132,7 +135,7 @@ command -v "$SEVEN_WINDOWS_WINE_BINARY" >/dev/null 2>&1 || {
 	die "Wine runtime is not installed. Install the Seven Windows Runtime first."
 }
 
-mkdir -p "$prefix"
+(umask 077; mkdir -p -- "$prefix")
 
 export WINEPREFIX="$prefix"
 if [ -n "$SEVEN_WINDOWS_ARCH" ]; then
@@ -144,17 +147,12 @@ fi
 export WINEDEBUG="${WINEDEBUG:-$SEVEN_WINDOWS_DEBUG}"
 export WINEDLLOVERRIDES="${WINEDLLOVERRIDES:-winemenubuilder.exe=d}"
 
-case "$resolved" in
-	*.msi|*.MSI)
-		exec "$SEVEN_WINDOWS_WINE_BINARY" msiexec /i "$resolved" "$@"
-		;;
-	*.exe|*.EXE)
-		exec "$SEVEN_WINDOWS_WINE_BINARY" "$resolved" "$@"
-		;;
-	*)
-		if [ "$mode" = "install" ]; then
-			die "installer must be an .exe or .msi file."
-		fi
-		exec "$SEVEN_WINDOWS_WINE_BINARY" "$resolved" "$@"
-		;;
-esac
+if [ "$kind" = "msi" ]; then
+	# msiexec consumes a Windows path. Resolve it in this prefix's drive map.
+	msi_path="$("$SEVEN_WINDOWS_WINE_BINARY" winepath.exe -w "$resolved")" ||
+		die "could not convert the MSI path."
+	[ -n "$msi_path" ] || die "the MSI file is outside the Wine drive map."
+	exec "$SEVEN_WINDOWS_WINE_BINARY" msiexec /i "$msi_path" "$@"
+fi
+
+exec "$SEVEN_WINDOWS_WINE_BINARY" "$resolved" "$@"

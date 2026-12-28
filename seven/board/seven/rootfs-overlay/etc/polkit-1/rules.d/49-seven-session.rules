@@ -1,31 +1,12 @@
+// The desktop uses the locked seven account. Keep privileged installation
+// and system-wide connection changes under the normal administrator policy.
 polkit.addRule(function(action, subject) {
-    if (subject.user !== "seven") {
-        return polkit.Result.NOT_HANDLED;
-    }
-
-    var allowed = [
-        "org.freedesktop.login1.power-off",
-        "org.freedesktop.login1.power-off-multiple-sessions",
-        "org.freedesktop.login1.reboot",
-        "org.freedesktop.login1.reboot-multiple-sessions",
-        "org.freedesktop.login1.suspend",
-        "org.freedesktop.login1.suspend-multiple-sessions",
-        "org.freedesktop.login1.hibernate",
-        "org.freedesktop.login1.hibernate-multiple-sessions",
-        "org.freedesktop.NetworkManager.network-control",
-        "org.freedesktop.NetworkManager.wifi.scan",
-        "org.freedesktop.NetworkManager.settings.modify.own",
-        "org.freedesktop.NetworkManager.settings.modify.system"
-    ];
-
-    if (allowed.indexOf(action.id) >= 0) {
+    if (subject.user === "seven" &&
+        (action.id === "org.freedesktop.NetworkManager.enable-disable-wifi" ||
+         action.id === "org.freedesktop.NetworkManager.wifi.scan" ||
+         action.id === "org.freedesktop.NetworkManager.network-control" ||
+         action.id === "org.freedesktop.NetworkManager.settings.modify.own")) {
         return polkit.Result.YES;
     }
-
-    if (action.id === "org.freedesktop.policykit.exec" &&
-        action.lookup("program") === "/usr/bin/seven-install") {
-        return polkit.Result.YES;
-    }
-
     return polkit.Result.NOT_HANDLED;
 });

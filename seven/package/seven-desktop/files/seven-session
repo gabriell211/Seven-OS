@@ -31,6 +31,3 @@ sleep 1
 start_optional wireplumber
 
 /usr/bin/seven-desktop
-status=$?
-
-exit "$status"

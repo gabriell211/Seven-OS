@@ -1,6 +1,12 @@
 #include "SystemBridge.hpp"
 
+#include <QDBusConnection>
+#include <QDBusMessage>
+#include <QDBusPendingCallWatcher>
+#include <QDBusPendingReply>
 #include <QFile>
+#include <QFileInfo>
+#include <QProcessEnvironment>
 #include <QProcess>
 #include <QStorageInfo>
 #include <QSysInfo>
@@ -47,52 +53,51 @@ double SystemBridge::diskPercent() const
     return m_diskPercent;
 }
 
-bool SystemBridge::windowsRuntimeAvailable() const
+static bool executableFile(const QString &path)
 {
-    return m_windowsRuntimeAvailable;
+    const QFileInfo file(path);
+    return file.isFile() && file.isExecutable();
+}
+
+bool SystemBridge::wineInstalled() const
+{
+    return executableFile(QStringLiteral("/usr/bin/wine"))
+        && executableFile(QStringLiteral("/usr/bin/seven-winexec"))
+        && executableFile(QStringLiteral("/usr/bin/seven-wininstall"));
+}
+
+bool SystemBridge::isInstalled(const QString &program) const
+{
+    static const QStringList apps = {
+        QStringLiteral("seven-files"), QStringLiteral("seven-settings"),
+        QStringLiteral("seven-monitor"), QStringLiteral("seven-store"),
+        QStringLiteral("seven-terminal")
+    };
+    return apps.contains(program)
+        && executableFile(QStringLiteral("/usr/bin/") + program)
+        && (program != QStringLiteral("seven-terminal") || executableFile(QStringLiteral("/usr/bin/foot")));
+}
+
+bool SystemBridge::startClient(const QString &program, const QStringList &arguments)
+{
+    // The compositor owns EGLFS. Its clients must connect to the Wayland socket.
+    QProcessEnvironment env = QProcessEnvironment::systemEnvironment();
+    env.insert(QStringLiteral("QT_QPA_PLATFORM"), QStringLiteral("wayland"));
+    env.insert(QStringLiteral("WAYLAND_DISPLAY"), QStringLiteral("wayland-0"));
+    env.remove(QStringLiteral("QT_QPA_EGLFS_ALWAYS_SET_MODE"));
+    QProcess process;
+    process.setProcessEnvironment(env);
+    process.setProgram(program);
+    process.setArguments(arguments);
+    return process.startDetached();
 }
 
 bool SystemBridge::launch(const QString &program)
 {
-    const QString executable = program.trimmed();
-    if (executable.isEmpty()) {
-        return false;
-    }
-
-    if (QProcess::startDetached(
-            QStringLiteral("/usr/bin/env"),
-            {
-                QStringLiteral("XDG_RUNTIME_DIR=/run/seven"),
-                QStringLiteral("WAYLAND_DISPLAY=wayland-0"),
-                QStringLiteral("QT_QPA_PLATFORM=wayland"),
-                executable
-            })) {
+    if (isInstalled(program) && startClient(QStringLiteral("/usr/bin/") + program)) {
         return true;
     }
-
-    emit launchFailed(executable);
-    return false;
-}
-
-bool SystemBridge::launchWindows(const QString &path)
-{
-    const QString executable = path.trimmed();
-    if (executable.isEmpty()) {
-        return false;
-    }
-
-    if (QProcess::startDetached(
-            QStringLiteral("/usr/bin/env"),
-            {
-                QStringLiteral("XDG_RUNTIME_DIR=/run/seven"),
-                QStringLiteral("WAYLAND_DISPLAY=wayland-0"),
-                QStringLiteral("/usr/bin/seven-winexec"),
-                executable
-            })) {
-        return true;
-    }
-
-    emit launchFailed(executable);
+    emit operationFailed(tr("Não foi possível abrir %1.").arg(program));
     return false;
 }
 
@@ -104,8 +109,8 @@ void SystemBridge::refreshMetrics()
         const QStringList fields = line.split(' ', Qt::SkipEmptyParts);
 
         if (fields.size() >= 5 && fields[0] == QStringLiteral("cpu")) {
-            quint64 values[10]{};
-            const int valueCount = std::min(10, static_cast<int>(fields.size() - 1));
+            quint64 values[8]{}; // guest and guest_nice are already included in user and nice.
+            const int valueCount = std::min(8, static_cast<int>(fields.size() - 1));
 
             for (int i = 0; i < valueCount; ++i) {
                 bool ok = false;
@@ -146,9 +151,11 @@ void SystemBridge::refreshMetrics()
         quint64 totalKb = 0;
         quint64 availableKb = 0;
 
+        // procfs reports a zero file size, so atEnd() can be true before the first read.
         QTextStream stream(&meminfo);
-        while (!stream.atEnd()) {
-            const QString line = stream.readLine();
+        QString line;
+        bool hasAvailable = false;
+        while (stream.readLineInto(&line)) {
             const auto parts = line.split(':');
             if (parts.size() != 2) {
                 continue;
@@ -164,10 +171,11 @@ void SystemBridge::refreshMetrics()
                 totalKb = value;
             } else if (parts[0] == QStringLiteral("MemAvailable")) {
                 availableKb = value;
+                hasAvailable = true;
             }
         }
 
-        if (totalKb > 0) {
+        if (totalKb > 0 && hasAvailable) {
             const double used = static_cast<double>(totalKb - std::min(totalKb, availableKb));
             m_memoryPercent = std::clamp(
                 (used / static_cast<double>(totalKb)) * 100.0,
@@ -176,10 +184,6 @@ void SystemBridge::refreshMetrics()
             );
         }
     }
-
-    m_windowsRuntimeAvailable =
-        QFile::exists(QStringLiteral("/usr/bin/wine")) &&
-        QFile::exists(QStringLiteral("/usr/bin/seven-winexec"));
 
     const QStorageInfo root = QStorageInfo::root();
     if (root.isValid() && root.bytesTotal() > 0) {
@@ -196,10 +200,40 @@ void SystemBridge::refreshMetrics()
 
 void SystemBridge::powerOff()
 {
-    QProcess::startDetached(QStringLiteral("/usr/bin/loginctl"), {QStringLiteral("poweroff")});
+    requestPower(QStringLiteral("PowerOff"));
 }
 
 void SystemBridge::reboot()
 {
-    QProcess::startDetached(QStringLiteral("/usr/bin/loginctl"), {QStringLiteral("reboot")});
+    requestPower(QStringLiteral("Reboot"));
+}
+
+void SystemBridge::requestPower(const QString &method)
+{
+    if (m_powerPending) {
+        return;
+    }
+    const auto bus = QDBusConnection::systemBus();
+    if (!bus.isConnected()) {
+        emit operationFailed(tr("A conexão com o D-Bus do sistema está indisponível."));
+        return;
+    }
+    auto call = QDBusMessage::createMethodCall(
+        QStringLiteral("org.freedesktop.login1"),
+        QStringLiteral("/org/freedesktop/login1"),
+        QStringLiteral("org.freedesktop.login1.Manager"), method);
+    // Do not bypass inhibitors or request an interactive authorization prompt.
+    call << false;
+    m_powerPending = true;
+    emit powerPendingChanged();
+    auto *watcher = new QDBusPendingCallWatcher(bus.asyncCall(call, 10000), this);
+    connect(watcher, &QDBusPendingCallWatcher::finished, this, [this](QDBusPendingCallWatcher *pending) {
+        const QDBusPendingReply<> reply = *pending;
+        pending->deleteLater();
+        m_powerPending = false;
+        emit powerPendingChanged();
+        if (reply.isError()) {
+            emit operationFailed(tr("Falha no controle de energia. %1").arg(reply.error().message()));
+        }
+    });
 }

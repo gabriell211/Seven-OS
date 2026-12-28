@@ -1,0 +1,109 @@
+name: Seven build stage
+description: Resume a pinned Buildroot tree or compile the Seven kernel independently.
+inputs:
+  stage:
+    description: Phase to build
+    required: true
+  previous:
+    description: Buildroot checkpoint from this workflow run
+    default: ''
+runs:
+  using: composite
+  steps:
+    - name: Install build tools
+      shell: bash
+      env:
+        PHASE: ${{ inputs.stage }}
+      run: |
+        set -euo pipefail
+        if [[ "$PHASE" != configure ]]; then
+          # Ephemeral hosted runner. LLVM and Qt need room for their object files.
+          sudo rm -rf /usr/local/lib/android /opt/ghc /usr/share/dotnet /opt/hostedtoolcache/CodeQL
+        fi
+        sudo apt-get update -qq
+        sudo apt-get install -y --no-install-recommends \
+          autoconf automake bc bison build-essential ca-certificates cmake cpio curl \
+          device-tree-compiler dosfstools fdisk file flex gawk git grub-common grub-efi-amd64-bin \
+          gzip libelf-dev libssl-dev meson mtools ninja-build patch perl pkg-config \
+          python3 rsync tar unzip wget wixl xorriso xz-utils zstd
+        df -h .
+    - name: Download previous checkpoint
+      if: inputs.previous != ''
+      uses: actions/download-artifact@v8
+      with:
+        name: seven-stage-${{ inputs.previous }}
+        path: ${{ runner.temp }}
+    - name: Download matching kernel
+      if: inputs.stage == 'image'
+      uses: actions/download-artifact@v8
+      with:
+        name: seven-stage-kernel
+        path: ${{ runner.temp }}
+    - name: Build ${{ inputs.stage }}
+      shell: bash
+      env:
+        PHASE: ${{ inputs.stage }}
+        PREVIOUS: ${{ inputs.previous }}
+        SEVEN_BUILD_DIR: ${{ runner.temp }}/seven-build
+        SEVEN_VALIDATE_VM: '1'
+        JOBS: '4'
+      run: |
+        set -euo pipefail
+        mkdir -p "$SEVEN_BUILD_DIR"
+        restore() {
+          local archive="$RUNNER_TEMP/$1.tar.zst"
+          tar --zstd -xf "$archive" -C "$SEVEN_BUILD_DIR"
+          rm -f "$archive"
+        }
+        if [[ -n "$PREVIOUS" ]]; then
+          restore "$PREVIOUS"
+          [[ "$(cat "$SEVEN_BUILD_DIR/workspace")" == "$GITHUB_WORKSPACE" ]]
+        fi
+        if [[ "$PHASE" == image ]]; then restore kernel; fi
+        bash seven/build.sh "$PHASE" 2>&1 | tee "$RUNNER_TEMP/build.log" | \
+          awk '/^>>>|^\[Seven|error:|[Ff]ailed|\*\*\*/ || NR % 500 == 0 { print; fflush() }'
+        cd "$SEVEN_BUILD_DIR"
+        case "$PHASE" in
+          configure) exit 0 ;;
+          kernel) paths=(kernel-install) ;;
+          image)
+            cd images
+            sha256sum seven-kernel seven-initramfs.cpio.gz rootfs.ext2 seven-os.img seven-os-live.iso > SHA256SUMS
+            paths=(seven-kernel seven-initramfs.cpio.gz rootfs.ext2 seven-os.img seven-os.img.sha256 seven-os-live.iso SHA256SUMS)
+            ;;
+          *)
+            printf '%s\n' "$GITHUB_WORKSPACE" > workspace
+            paths=(workspace rootfs)
+            ;;
+        esac
+        # Several LLVM packages unpack the entire monorepo. No remaining
+        # phase needs these copies after both Clang variants are installed.
+        # Keep Buildroot's .stamp_* and .files-list* and all installed trees.
+        exclude=()
+        for dir in rootfs/build/{host-llvm-cmake,host-llvm,host-clang,host-libclc,libclc,llvm,clang}-[0-9]*; do
+          [[ -f "$dir/.stamp_installed" ]] || continue
+          case "$PHASE" in
+            llvm|graphics|qt-tools|desktop|wine) exclude+=("--exclude=$dir/[!.]*") ;;
+          esac
+        done
+        tar --sparse --exclude='*/CMakeFiles/*.dir/*.o' "${exclude[@]}" \
+          -cf - "${paths[@]}" | zstd -T2 -3 -o "$RUNNER_TEMP/$PHASE.tar.zst"
+    - name: Save stage
+      if: inputs.stage != 'configure'
+      uses: actions/upload-artifact@v7
+      with:
+        name: seven-stage-${{ inputs.stage }}
+        path: ${{ runner.temp }}/${{ inputs.stage }}.tar.zst
+        compression-level: 0
+        if-no-files-found: error
+        overwrite: true
+        retention-days: ${{ inputs.stage == 'kernel' && 7 || 2 }}
+    - name: Preserve build diagnostics
+      if: always()
+      uses: actions/upload-artifact@v7
+      with:
+        name: seven-log-${{ inputs.stage }}
+        path: ${{ runner.temp }}/build.log
+        if-no-files-found: ignore
+        overwrite: true
+        retention-days: 7

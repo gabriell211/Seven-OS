@@ -11,151 +11,212 @@ Window {
     title: "Configurações"
     color: "#071021"
 
-    Rectangle {
-        anchors.fill: parent
-        color: "#071021"
-        border.width: 1
-        border.color: "#285b9b"
-        radius: 10
+    readonly property var pages: ["Sistema", "Tela", "Som", "Rede e Internet", "Aplicativos",
+                                  "Privacidade", "Atualizações", "Sobre"]
+    property int page: 0
+
+    function selectPage(index) {
+        page = index
+        if (page === 2) SevenSystem.checkAudio()
+        if (page === 3) SevenSystem.checkNetwork()
+    }
+
+    component Detail: Text {
+        Layout.fillWidth: true
+        color: "#bbd0ed"
+        font.pixelSize: 14
+        wrapMode: Text.Wrap
+        textFormat: Text.PlainText
+    }
+
+    component Gauge: ProgressBar {
+        id: gauge
+        Layout.fillWidth: true
+        Layout.preferredHeight: 9
+        background: Rectangle { color: "#1b3050"; radius: 4 }
+        contentItem: Item {
+            Rectangle {
+                width: gauge.visualPosition * parent.width
+                height: parent.height
+                color: "#5098ff"
+                radius: 4
+            }
+        }
     }
 
     RowLayout {
         anchors.fill: parent
-        anchors.margins: 14
-        spacing: 12
+        anchors.margins: 16
+        spacing: 16
 
         Rectangle {
-            Layout.preferredWidth: 190
+            Layout.preferredWidth: root.width < 670 ? 150 : 196
             Layout.fillHeight: true
+            color: "#0d192e"
             radius: 12
-            color: "#0c172b"
-            border.width: 1
-            border.color: "#20385f"
 
-            Column {
+            ListView {
                 anchors.fill: parent
-                anchors.margins: 10
-                spacing: 6
-
-                Text {
-                    text: "Configurações"
-                    color: "#ffffff"
-                    font.pixelSize: 18
-                    font.bold: true
-                    bottomPadding: 8
-                }
-
-                Repeater {
-                    model: ["Sistema", "Tela", "Som", "Rede e Internet", "Aplicativos", "Privacidade", "Atualizações", "Sobre"]
-
-                    Rectangle {
-                        required property string modelData
-                        required property int index
-                        width: parent.width
-                        height: 40
+                anchors.margins: 8
+                model: root.pages
+                currentIndex: root.page
+                clip: true
+                spacing: 4
+                delegate: Button {
+                    id: category
+                    required property int index
+                    required property string modelData
+                    width: ListView.view.width
+                    height: 40
+                    highlighted: root.page === index
+                    text: modelData
+                    onClicked: root.selectPage(index)
+                    background: Rectangle {
+                        color: category.highlighted ? "#155ee9" : category.hovered ? "#1a2d4f" : "transparent"
+                        border.color: category.visualFocus ? "#91bdff" : "transparent"
                         radius: 8
-                        color: index === 0 ? "#155ee9" : "#101d35"
-
-                        Text {
-                            anchors.verticalCenter: parent.verticalCenter
-                            anchors.left: parent.left
-                            anchors.leftMargin: 12
-                            text: modelData
-                            color: "#edf4ff"
-                            font.pixelSize: 12
-                        }
+                    }
+                    contentItem: Text {
+                        leftPadding: 6
+                        text: category.text
+                        color: "#eef5ff"
+                        verticalAlignment: Text.AlignVCenter
+                        elide: Text.ElideRight
                     }
                 }
             }
         }
 
-        Flickable {
-            Layout.fillWidth: true
+        ColumnLayout {
             Layout.fillHeight: true
-            contentWidth: width
-            contentHeight: content.implicitHeight
-            clip: true
+            Layout.fillWidth: true
+            spacing: 14
 
-            Column {
-                id: content
-                width: parent.width
-                spacing: 12
+            Text {
+                text: root.pages[root.page]
+                color: "#ffffff"
+                font.pixelSize: 23
+                font.bold: true
+            }
 
-                Text {
-                    text: "Sistema"
-                    color: "#ffffff"
-                    font.pixelSize: 22
-                    font.bold: true
-                }
+            ScrollView {
+                Layout.fillWidth: true
+                Layout.fillHeight: true
+                contentWidth: availableWidth
+                clip: true
 
-                Rectangle {
+                ColumnLayout {
                     width: parent.width
-                    height: 125
-                    radius: 12
-                    color: "#0e1a31"
-                    border.width: 1
-                    border.color: "#203b67"
+                    spacing: 12
 
-                    Column {
-                        anchors.fill: parent
-                        anchors.margins: 16
-                        spacing: 8
-
-                        Text { text: SevenSystem.osName; color: "#ffffff"; font.pixelSize: 18; font.bold: true }
-                        Text { text: "Host: " + SevenSystem.hostname; color: "#a9bbd8"; font.pixelSize: 12 }
-                        Text { text: "Kernel: " + SevenSystem.kernel; color: "#a9bbd8"; font.pixelSize: 12 }
-                        Text { text: "Tempo ligado: " + SevenSystem.uptime; color: "#73b8ff"; font.pixelSize: 11 }
-                    }
-                }
-
-                Repeater {
-                    model: [
-                        ["Tela", "Wayland / Seven Desktop ativo"],
-                        ["Compatibilidade Windows", SevenSystem.windowsRuntimeAvailable ? "Wine 11 disponível • Win32/Win64" : "Runtime indisponível"],
-                        ["Segurança", "NTSYNC e isolamento do Seven Kernel"],
-                        ["Atualizações", "Canal Developer Preview"]
-                    ]
-
-                    Rectangle {
-                        required property var modelData
-                        width: parent.width
-                        height: 66
-                        radius: 11
-                        color: "#0c172b"
-                        border.width: 1
-                        border.color: "#1f365d"
-
-                        Column {
-                            anchors.left: parent.left
-                            anchors.leftMargin: 14
-                            anchors.verticalCenter: parent.verticalCenter
-                            spacing: 4
-                            Text { text: modelData[0]; color: "#ffffff"; font.pixelSize: 13; font.bold: true }
-                            Text { text: modelData[1]; color: "#8ea4c6"; font.pixelSize: 11 }
+                    ColumnLayout {
+                        visible: root.page === 0
+                        Layout.fillWidth: true
+                        spacing: 12
+                        Detail { text: SevenSystem.hostname + "  •  " + SevenSystem.osName }
+                        Detail { text: "Tempo ligado  " + SevenSystem.uptime }
+                        Detail { text: "Memória em uso  " + Math.round(SevenSystem.memoryPercent) + "%" }
+                        Gauge { value: SevenSystem.memoryPercent / 100; Accessible.name: "Memória em uso" }
+                        Detail { text: "Disco em uso  " + Math.round(SevenSystem.diskPercent) + "%" }
+                        Gauge { value: SevenSystem.diskPercent / 100; Accessible.name: "Disco em uso" }
+                        Button { text: "Abrir Monitor"; onClicked: SevenSystem.launch("seven-monitor") }
+                        RowLayout {
+                            enabled: !SevenSystem.powerPending
+                            Button { text: "Reiniciar"; onClicked: power.ask(true) }
+                            Button { text: "Desligar"; onClicked: power.ask(false) }
                         }
                     }
-                }
 
-                Row {
-                    spacing: 10
-
-                    Button {
-                        text: "Reiniciar"
-                        onClicked: SevenSystem.reboot()
+                    ColumnLayout {
+                        visible: root.page === 1
+                        Layout.fillWidth: true
+                        Detail { text: "Resolução lógica  " + Screen.width + " × " + Screen.height }
+                        Detail { text: "Escala da tela  " + Math.round(Screen.devicePixelRatio * 100) + "%" }
+                        Detail { text: "Plataforma gráfica  " + SevenSystem.platform }
                     }
 
-                    Button {
-                        text: "Desligar"
-                        onClicked: SevenSystem.powerOff()
+                    ColumnLayout {
+                        visible: root.page === 2 || root.page === 3
+                        Layout.fillWidth: true
+                        spacing: 14
+                        Detail { text: root.page === 2 ? "Saída de áudio padrão" : "Interfaces de rede" }
+                        Detail { text: SevenSystem.deviceStatus; font.family: "monospace" }
+                        Flow {
+                            Layout.fillWidth: true
+                            enabled: !SevenSystem.deviceBusy
+                            spacing: 6
+                            Button { visible: root.page === 2; text: "−5%"; onClicked: SevenSystem.adjustVolume(-1) }
+                            Button { visible: root.page === 2; text: "+5%"; onClicked: SevenSystem.adjustVolume(1) }
+                            Button { visible: root.page === 2; text: "Alternar mudo"; onClicked: SevenSystem.adjustVolume(0) }
+                            Button { visible: root.page === 3; text: "Ativar Wi-Fi"; onClicked: SevenSystem.setWifi(true) }
+                            Button { visible: root.page === 3; text: "Desativar Wi-Fi"; onClicked: SevenSystem.setWifi(false) }
+                            Button {
+                                text: "Atualizar"
+                                onClicked: root.page === 2 ? SevenSystem.checkAudio() : SevenSystem.checkNetwork()
+                            }
+                        }
+                    }
+
+                    ColumnLayout {
+                        visible: root.page === 4
+                        Layout.fillWidth: true
+                        Detail { text: SevenSystem.wineInstalled ? "Wine detectado. A compatibilidade varia por programa." : "Wine indisponível." }
+                        Button { text: "Ver aplicativos locais"; onClicked: SevenSystem.launch("seven-store") }
+                    }
+
+                    ColumnLayout {
+                        visible: root.page === 5
+                        Layout.fillWidth: true
+                        Detail { text: "Pasta pessoal  " + SevenSystem.account }
+                        Detail { text: "Programas iniciados nesta sessão podem acessar seus arquivos. Use apenas instaladores de fontes confiáveis." }
+                        Button { text: "Abrir pasta pessoal"; onClicked: SevenSystem.launch("seven-files") }
+                    }
+
+                    ColumnLayout {
+                        visible: root.page === 6
+                        Layout.fillWidth: true
+                        Detail { text: SevenSystem.osName + "  •  " + SevenSystem.kernel }
+                        Detail { text: "Esta imagem não possui um repositório remoto de atualizações configurado." }
+                    }
+
+                    ColumnLayout {
+                        visible: root.page === 7
+                        Layout.fillWidth: true
+                        Detail { text: SevenSystem.osName }
+                        Detail { text: "Kernel  " + SevenSystem.kernel }
+                        Detail { text: "Computador  " + SevenSystem.hostname }
+                        Detail { text: "Interface  Seven Desktop" }
                     }
                 }
             }
+            Detail { id: error; visible: text.length > 0; color: "#ff9d9d" }
         }
+    }
+
+    Dialog {
+        id: power
+        property bool restart: false
+        function ask(reboot) {
+            restart = reboot
+            error.text = ""
+            open()
+        }
+        modal: true
+        anchors.centerIn: parent
+        title: restart ? "Reiniciar o computador?" : "Desligar o computador?"
+        standardButtons: Dialog.Yes | Dialog.Cancel
+        Label { text: "Salve seus arquivos antes de continuar." }
+        onAccepted: restart ? SevenSystem.reboot() : SevenSystem.powerOff()
+    }
+
+    Connections {
+        target: SevenSystem
+        function onOperationFailed(message) { error.text = message }
     }
 
     Timer {
         interval: 5000
-        running: true
+        running: root.page === 0
         repeat: true
         onTriggered: SevenSystem.refresh()
     }
