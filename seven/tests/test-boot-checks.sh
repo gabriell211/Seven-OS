@@ -30,6 +30,25 @@ echo 'SEVEN_BOOT_FAILED live' >> "$tmp/log"
 reject live 0
 echo 'Boot log checks: PASS'
 
+# A GRUB screen reset is a line boundary. Arbitrary text, failure
+# records and an incomplete sequence must not satisfy the first marker.
+live_log() {
+    printf '%bSEVEN_INIT_STARTED live\r\n' "$1" > "$tmp/log"
+    printf '%s\r\n' 'SEVEN_BINDER_OK live' 'SEVEN_DESKTOP_OK live' 'SEVEN_BOOT_OK live' >> "$tmp/log"
+}
+clear='\033[2J\033[01;01H\033[0m\033[37m\033[40m'
+live_log "GRUB countdown 0s.${clear}"
+check live 0
+reject live 1
+live_log "Kernel command line: "
+reject live 0
+live_log "SEVEN_BOOT_FAILED live${clear}"
+reject live 0
+live_log "GRUB countdown 0s.\033[2J"
+reject live 0
+live_log "${clear}unexpected text "
+reject live 0
+
 # Exercise mode selection and failure aggregation without opening disks.
 export OVMF_CODE="$tmp/OVMF_CODE.fd" OVMF_VARS="$tmp/OVMF_VARS.fd"
 printf 'firmware' > "$OVMF_CODE"
