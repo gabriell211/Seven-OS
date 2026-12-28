@@ -560,7 +560,7 @@ class MailWindow:
         brand = add(self.sidebar, box(False, 10))
         add(brand, image(38))
         add(brand, label("Seven Mail", "brand"))
-        add(self.sidebar, button("＋  Escrever", self.compose, "new")).set_margin_top(10)
+        add(self.sidebar, button("+  Escrever", self.compose, "new")).set_margin_top(10)
         self.inbox_button = add(self.sidebar, button("Caixa de entrada", self.refresh, "nav"))
         self.draft_button = add(self.sidebar, button("Rascunho local", self.restore, "nav"))
         add(self.sidebar, button("Abrir arquivo .eml", self.open_file, "nav"))
