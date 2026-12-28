@@ -51,3 +51,43 @@ sed -i '2d' "$tmp/log"
 echo 'SEVEN_BOOT_FAILED live' >> "$tmp/log"
 reject live 0
 echo 'Boot log checks: PASS'
+
+# Exercise mode selection and failure aggregation without opening disks.
+export OVMF_CODE="$tmp/OVMF_CODE.fd" OVMF_VARS="$tmp/OVMF_VARS.fd"
+printf 'firmware' > "$OVMF_CODE"
+printf 'vars' > "$OVMF_VARS"
+mkdir "$tmp/bin"
+export PATH="$tmp/bin:$PATH"
+cat > "$tmp/bin/qemu-system-x86_64" <<'QEMU'
+#!/usr/bin/env bash
+set -eu
+mode=disk
+for arg; do
+    case "$arg" in
+        -cdrom) mode=live ;;
+        file:*) log="${arg#file:}" ;;
+    esac
+done
+[[ " $* " == *" -accel tcg,thread=multi -cpu Nehalem "* ]]
+echo "$mode" >> "$SEVEN_BUILD_DIR/order"
+exec > "$log"
+echo "SEVEN_INIT_STARTED $mode"
+if [[ "$mode" == "${FAILED_MODE:-}" ]]; then echo "SEVEN_BOOT_FAILED $mode"; exit 0; fi
+if [[ "$mode" == disk ]]; then echo 'SEVEN_ROOT_OK apfs'; fi
+echo "SEVEN_BINDER_OK $mode"
+echo "SEVEN_DESKTOP_OK $mode"
+if [[ "$mode" == disk ]]; then echo SEVEN_WIN_SMOKE_OK; fi
+echo "SEVEN_BOOT_OK $mode"
+QEMU
+chmod +x "$tmp/bin/qemu-system-x86_64"
+SEVEN_ROOT_FS=apfs bash "$here/test-boot.sh" live > "$tmp/output"
+[[ "$(cat "$tmp/order")" == live ]]
+: > "$tmp/order"
+if SEVEN_ROOT_FS=apfs FAILED_MODE=disk bash "$here/test-boot.sh" > "$tmp/output" 2>&1; then
+    echo "Failed disk boot was hidden by Live success" >&2
+    exit 1
+fi
+[[ "$(cat "$tmp/order")" == $'disk\nlive' ]]
+grep -q 'UEFI disk boot did not complete' "$tmp/output"
+grep -qx 'SEVEN_BOOT_OK live' "$tmp/logs/boot-live.log"
+echo 'Boot runner checks: PASS'
