@@ -10,9 +10,10 @@ qt_add_executable(seven-setup src/main.cpp src/Transport.cpp src/Setup.cpp src/S
 target_link_libraries(seven-setup PRIVATE Qt6::Core Qt6::DBus Qt6::Gui Qt6::Qml Qt6::Quick)
 file(GLOB pages CONFIGURE_DEPENDS "qml/*.qml")
 qt_add_resources(seven-setup "pages" PREFIX "/setup" BASE "qml" FILES ${pages})
-set(images "${art}/wallpapers/laguna.jpg" "${art}/wallpapers/horizonte.jpg" "${art}/wallpapers/aurora.svg")
-foreach(icon seven check check-dark drive-dark reload-dark info-dark back-dark user-dark globe-dark sun-dark moon-dark restart-dark)
-    list(APPEND images "${art}/icons/${icon}.svg")
+set(images "${art}/icons/seven.svg" "${art}/wallpapers/aura.jpg" "${art}/wallpapers/laguna.jpg"
+    "${art}/wallpapers/horizonte.jpg" "${art}/wallpapers/aurora.svg")
+foreach(icon check drive reload info back forward restart sun moon)
+    list(APPEND images "${art}/icons/${icon}.svg" "${art}/icons/${icon}-dark.svg")
 endforeach()
 qt_add_resources(seven-setup "art" PREFIX "/art" BASE "${art}" FILES ${images})
 install(TARGETS seven-setup RUNTIME DESTINATION bin)

@@ -1,0 +1,58 @@
+# Seven OS Live · UEFI. Keep the menu on the dark side of the artwork.
+title-text: ""
+desktop-color: "#060f2a"
+desktop-image: "aura.jpg"
+desktop-image-scale-method: "stretch"
+terminal-font: "DejaVu Sans Mono Regular 14"
+
++ label {
+    left = 7%
+    top = 7%
+    width = 80%
+    height = 48
+    text = "Seven OS"
+    font = "DejaVu Sans Regular 32"
+    color = "#f2f8ff"
+}
+
++ label {
+    left = 7%
+    top = 7%+52
+    width = 80%
+    height = 24
+    text = "A U R A    /    L I V E"
+    font = "DejaVu Sans Regular 14"
+    color = "#94f4fb"
+}
+
++ boot_menu {
+    left = 7%-16
+    top = 7%+102
+    width = 420
+    height = 196
+    item_height = 42
+    item_padding = 6
+    item_spacing = 5
+    icon_width = 0
+    icon_height = 0
+    item_icon_space = 10
+    item_font = "DejaVu Sans Regular 18"
+    item_color = "#e4efff"
+    selected_item_color = "#83ffec"
+    selected_item_font = "DejaVu Sans Regular 18"
+    selected_item_pixmap_style = "focus_*.png"
+}
+
++ progress_bar {
+    id = "__timeout__"
+    left = 7%
+    top = 100%-88
+    width = 330
+    height = 26
+    text = "Iniciando em %d s"
+    font = "DejaVu Sans Regular 14"
+    text_color = "#ffffff"
+    fg_color = "#17506a"
+    bg_color = "#101c36"
+    border_color = "#51678b"
+}

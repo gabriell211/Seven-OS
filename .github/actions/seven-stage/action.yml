@@ -29,7 +29,7 @@ runs:
         sudo apt-get update -qq
         sudo apt-get install -y --no-install-recommends \
           autoconf automake bc bison build-essential ca-certificates cmake cpio curl \
-          busybox-static device-tree-compiler dosfstools e2fsprogs fdisk file flex gawk git grub-common grub-efi-amd64-bin \
+          busybox-static device-tree-compiler dosfstools e2fsprogs fdisk file flex fonts-dejavu-core gawk git grub-common grub-efi-amd64-bin \
           gzip libelf-dev libssl-dev meson mtools ninja-build patch perl pkg-config \
           python3 qemu-system-x86 rsync tar unzip wget wixl xorriso xz-utils zstd
         df -h .

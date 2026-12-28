@@ -28,6 +28,30 @@ mkdir -p "$staging/root/boot/grub" "$staging/root/seven"
 ln "$IMAGES"/{seven-kernel,seven-initramfs.cpio.gz} "$staging/root/boot/"
 ln "$IMAGES"/seven-os.img{,.sha256} "$staging/root/seven/"
 cp "$SEVEN_DIR/board/seven/grub-live.cfg" "$staging/root/boot/grub/grub.cfg"
+# A missing host font should not make locally built media unbootable.
+font=/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf
+mono=/usr/share/fonts/truetype/dejavu/DejaVuSansMono.ttf
+if command -v grub-mkfont >/dev/null && [[ -s "$font" && -s "$mono" ]]; then
+    theme="$staging/root/boot/grub/aura"
+    mkdir -p "$theme"
+    for size in 14 18 32; do
+        grub-mkfont -s "$size" -r 0x20-0xff -o "$theme/$size.pf2" "$font"
+    done
+    grub-mkfont -s 14 -r 0x20-0xff,0x2500-0x257f -o "$theme/mono.pf2" "$mono"
+    cp "$SEVEN_DIR/board/seven/aura-grub.txt" "$theme/theme.txt"
+    cp "$SEVEN_DIR/package/seven-desktop/files/wallpapers/aura.jpg" "$theme/"
+    # GRUB requires at least the center tile for a selection background.
+    python3 - "$theme/focus_c.png" <<'PYTHON'
+import struct, sys, zlib
+def chunk(name, data):
+    return struct.pack(">I", len(data)) + name + data + struct.pack(">I", zlib.crc32(name + data))
+with open(sys.argv[1], "wb") as out:
+    out.write(bytes.fromhex("89504e470d0a1a0a"))
+    out.write(chunk(b"IHDR", struct.pack(">IIBBBBB", 1, 1, 8, 2, 0, 0, 0)))
+    out.write(chunk(b"IDAT", zlib.compress(bytes.fromhex("001a3855"))))
+    out.write(chunk(b"IEND", b""))
+PYTHON
+fi
 (cd "$staging/root/seven" && sha256sum -c seven-os.img.sha256)
 
 grub-mkrescue -d "$GRUB_DIR" --fonts="" --themes="" --locales="" \

@@ -177,7 +177,7 @@ bool Setup::saveProfile(const QString &name, const QString &locale, const QStrin
 {
     if (!m_welcome || !validName(name) || (locale != "pt_BR.UTF-8" && locale != "en_US.UTF-8")
         || (keyboard != "br" && keyboard != "us")
-        || !QStringList{"laguna", "horizonte", "aurora"}.contains(wallpaper)) return false;
+        || !QStringList{"aura", "laguna", "horizonte", "aurora"}.contains(wallpaper)) return false;
     const auto base = QStandardPaths::writableLocation(QStandardPaths::GenericConfigLocation);
     if (base.isEmpty()) return false;
     const auto dir = QDir(base).filePath("seven/");

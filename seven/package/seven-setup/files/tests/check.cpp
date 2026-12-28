@@ -111,6 +111,12 @@ private slots:
         QVERIFY(click(window, "disk-0"));
         QCOMPARE(setup.selection().value("path").toString(), "/dev/nvme0n1");
         QVERIFY(capture(window, "Seven-Instalacao"));
+        QVERIFY(click(window, "toggleAppearance"));
+        QVERIFY(window->property("lightMode").toBool());
+        QCOMPARE(setup.selection().value("path").toString(), "/dev/nvme0n1");
+        QVERIFY(capture(window, "Seven-Instalacao-Clara"));
+        QVERIFY(click(window, "toggleAppearance"));
+        QVERIFY(!window->property("lightMode").toBool());
         QVERIFY(click(window, "continue"));
         QCOMPARE(setup.stage(), "review");
         setup.start("APAGAR ", true);
@@ -175,6 +181,36 @@ private slots:
         QCOMPARE(attempts, 1);
     }
 
+    void compactProfile()
+    {
+        Setup setup(true, QDBusConnection("unused"));
+        QQmlApplicationEngine engine;
+        auto *window = show(engine, &setup);
+        QVERIFY(window);
+        window->resize(window->minimumSize());
+        QCOMPARE(window->property("wallpaper").toString(), "aura");
+        QVERIFY(!window->property("lightMode").toBool());
+        QVERIFY(QFile::exists(":/art/wallpapers/aura.jpg"));
+        QVERIFY(!setup.saveProfile("Gabriel", "pt_BR.UTF-8", "br", "../aura", false));
+        QVERIFY(click(window, "continue"));
+        QVERIFY(click(window, "continue"));
+        QVERIFY(click(window, "displayName"));
+        for (const auto key : QByteArray("Gabriel")) QTest::keyClick(window, key);
+        QVERIFY(click(window, "laguna"));
+        QCOMPARE(window->property("wallpaper").toString(), "laguna");
+        auto *aura = item(window->contentItem(), "aura");
+        QVERIFY(aura);
+        aura->forceActiveFocus(Qt::TabFocusReason);
+        QTest::keyClick(window, Qt::Key_Space);
+        QCOMPARE(window->property("wallpaper").toString(), "aura");
+        QVERIFY(capture(window, "Seven-Perfil-Compacto"));
+        QVERIFY(click(window, "continue"));
+        QCOMPARE(window->property("intro").toInt(), 3);
+        QSettings config(qEnvironmentVariable("XDG_CONFIG_HOME") + "/seven/desktop.ini", QSettings::IniFormat);
+        QCOMPARE(config.value("wallpaper").toString(), "aura");
+        QCOMPARE(config.value("lightTheme").toBool(), false);
+    }
+
     void welcome()
     {
         Setup setup(true, QDBusConnection("unused"));
@@ -198,6 +234,7 @@ private slots:
         QCOMPARE(window->property("intro").toInt(), 2);
         QVERIFY(click(window, "displayName"));
         for (const auto key : QByteArray("Gabriel")) QTest::keyClick(window, key);
+        QVERIFY(capture(window, "Seven-Perfil"));
         QVERIFY(click(window, "light"));
         QVERIFY(click(window, "horizonte"));
         QVERIFY(capture(window, "Seven-Primeiro-Acesso"));

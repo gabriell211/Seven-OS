@@ -6,24 +6,29 @@ Window {
     visible: true
     width: 1040; height: 666
     minimumWidth: 620; minimumHeight: 435
-    color: "#f6f8fc"
+    color: lightMode ? "#f4f7fc" : "#0d1323"
     title: welcome ? tr2("Boas-vindas ao Seven OS", "Welcome to Seven OS") : "Instalar Seven OS"
     onClosing: close => { if (Setup.active && Setup.stage !== "unknown") close.accepted = false }
 
     readonly property bool welcome: Setup.welcome
     readonly property bool compact: width < 840 || height < 570
     readonly property int pad: compact ? 22 : Math.min(56, width * .044)
-    readonly property color ink: "#102542"
-    readonly property color muted: "#526580"
-    readonly property color brand: "#165dcc"
-    readonly property color line: "#d5dfea"
+    readonly property color ink: lightMode ? "#12223f" : "#f2f6ff"
+    readonly property color muted: lightMode ? "#50617d" : "#b0bfd9"
+    readonly property color brand: lightMode ? "#2058c1" : "#78e5f5"
+    readonly property color brandText: lightMode ? "#ffffff" : "#092036"
+    readonly property color line: lightMode ? "#d4dfee" : "#33415b"
+    readonly property color surface: lightMode ? "#ffffff" : "#161f33"
+    readonly property color hover: lightMode ? "#e9eef9" : "#222f49"
+    readonly property color selectedFill: lightMode ? "#e7efff" : "#152c40"
+    readonly property color warningInk: lightMode ? "#941e32" : "#ffb8c1"
     readonly property var disk: Setup.selection
     readonly property var state: Setup.stage
     readonly property var running: ["verify", "write", "partition", "resize", "sync"]
     property string localeCode: "pt_BR.UTF-8"
     property string keymap: "br"
     property string displayName: ""
-    property string wallpaper: "laguna"
+    property string wallpaper: "aura"
     property bool lightMode: false
     property bool acknowledged: false
     property string word: ""
@@ -36,6 +41,7 @@ Window {
     function tr2(br, en) { return localeCode === "pt_BR.UTF-8" ? br : en }
     function nameOf(d) { return d.model || d.path || "Disco local" }
     function art(name) { return "qrc:/art/icons/" + name + ".svg" }
+    function icon(name, onAccent = false) { return art(lightMode !== onAccent ? name + "-dark" : name) }
     function scenery(key) { return "qrc:/art/wallpapers/" + key + (key === "aurora" ? ".svg" : ".jpg") }
     function next() {
         if (welcome) {
@@ -88,6 +94,7 @@ Window {
         id: control
         property string description
         readonly property bool over: pointer.containsMouse || activeFocus
+        property color focusRing: root.brand
         signal pressedByUser()
         activeFocusOnTab: true
         Behavior on color { ColorAnimation { duration: 110 } }
@@ -107,7 +114,8 @@ Window {
         }
         Rectangle {
             anchors.fill: parent; anchors.margins: 2; radius: Math.max(1, parent.radius - 2)
-            visible: control.activeFocus && !pointer.containsMouse; color: "transparent"; border.width: 2; border.color: "#487dcc"
+            z: 2; visible: control.activeFocus && !pointer.containsMouse
+            color: "transparent"; border.width: 2; border.color: control.focusRing
         }
     }
     component Action: Tap {
@@ -117,17 +125,23 @@ Window {
         property string text
         property string symbol: ""
         description: text
-        height: root.compact ? 38 : 44
+        focusRing: primary ? danger ? "white" : root.brandText : root.brand
+        height: root.compact ? 38 : 46
         width: Math.ceil(words.implicitWidth + (symbol ? 35 : 0) + (root.compact ? 26 : 40))
         radius: 10
-        color: primary ? (!enabled ? "#dce4ef" : danger ? (over ? "#a7192d" : "#bf2536")
-                      : (over ? "#114fac" : root.brand)) : over ? "#e7edf6" : "transparent"
+        color: !primary ? over ? root.hover : "transparent"
+            : !enabled ? root.line : danger ? (over ? "#9d1535" : "#bf253f")
+            : over ? (root.lightMode ? "#17489e" : "#a6f2ff") : root.brand
         Row {
             anchors.centerIn: parent; spacing: 9
-            Image { width: visible ? 18 : 0; height: 18; visible: action.symbol !== ""
-                source: visible ? root.art(action.symbol) : ""; anchors.verticalCenter: parent.verticalCenter }
+            layoutDirection: action.primary ? Qt.RightToLeft : Qt.LeftToRight
+            Image {
+                visible: !!action.symbol
+                width: 18; height: 18; anchors.verticalCenter: parent.verticalCenter
+                source: visible ? root.icon(action.symbol, action.primary && action.enabled) : ""
+            }
             Label { id: words; text: action.text; font.weight: Font.DemiBold
-                color: action.primary ? action.enabled ? "white" : "#657994" : root.ink }
+                color: !action.primary ? root.ink : !action.enabled ? root.muted : action.danger ? "white" : root.brandText }
         }
     }
     component Choice: Tap {
@@ -136,23 +150,36 @@ Window {
         property string detail: ""
         property string symbol: ""
         property string value: ""
+        property string monogram: ""
         property bool selected: false
         description: name + " " + detail + " " + value
         Accessible.role: Accessible.RadioButton
         Accessible.checked: selected
         width: parent.width; height: root.compact ? 56 : 72
         radius: 13
-        border.color: selected ? root.brand : over && enabled ? "#8daedc" : root.line
-        border.width: selected ? 2 : 1
-        color: !enabled ? "#edf1f6" : selected ? "#e9f2ff" : "white"
-        Image { id: symbolImage; visible: choice.symbol !== ""; source: visible ? root.art(choice.symbol) : ""
-            x: 17; anchors.verticalCenter: parent.verticalCenter; width: visible ? 24 : 0; height: width }
+        border.color: selected ? root.brand : over && enabled ? root.muted : root.line
+        color: selected ? root.selectedFill : over && enabled ? root.hover : root.surface
+        Rectangle {
+            id: emblem
+            x: 14; anchors.verticalCenter: parent.verticalCenter
+            width: choice.monogram ? (root.compact ? 34 : 40) : choice.symbol ? 28 : 0
+            height: width; radius: 9
+            color: !choice.monogram ? "transparent" : choice.selected ? root.brand : root.hover
+            Image {
+                anchors.centerIn: parent; width: 22; height: 22
+                visible: !!choice.symbol; source: visible ? root.icon(choice.symbol) : ""
+            }
+            Label {
+                anchors.centerIn: parent; text: choice.monogram; font.pixelSize: 14; font.bold: true
+                color: choice.selected ? root.brandText : root.ink
+            }
+        }
         Column {
-            x: choice.symbol ? 55 : 17
+            x: emblem.width ? emblem.x + emblem.width + 12 : 17
             width: Math.max(8, amount.x - x - 10)
             anchors.verticalCenter: parent.verticalCenter
             spacing: 3
-            Label { width: parent.width; text: choice.name; color: choice.enabled ? root.ink : root.muted
+            Label { width: parent.width; text: choice.name; color: choice.enabled || choice.selected ? root.ink : root.muted
                 font.weight: Font.DemiBold; maximumLineCount: 1; elide: Text.ElideRight }
             Note { width: parent.width; text: choice.detail; font.pixelSize: root.compact ? 12 : 13
                 visible: !!text; maximumLineCount: 1; elide: Text.ElideMiddle }
@@ -165,8 +192,9 @@ Window {
             id: mark; width: 20; height: 20; radius: 10; anchors.right: parent.right; anchors.rightMargin: 16
             anchors.verticalCenter: parent.verticalCenter
             color: choice.selected ? root.brand : "transparent"
-            border.color: choice.selected ? root.brand : root.line; border.width: 2
-            Image { anchors.centerIn: parent; width: 14; height: 14; visible: choice.selected; source: root.art("check") }
+            border.color: choice.selected ? root.brand : root.muted
+            visible: choice.selected || choice.enabled
+            Image { anchors.centerIn: parent; width: 15; height: 15; visible: choice.selected; source: root.icon("check", true) }
         }
     }
     component Field: Rectangle {
@@ -174,20 +202,20 @@ Window {
         property alias input: entry
         property string hint
         width: parent.width; height: root.compact ? 39 : 48; radius: 10
-        color: "white"; border.color: entry.activeFocus ? root.brand : root.line; border.width: entry.activeFocus ? 2 : 1
+        color: root.surface; border.color: entry.activeFocus ? root.brand : root.line; border.width: entry.activeFocus ? 2 : 1
         Note { x: 14; width: parent.width-28; anchors.verticalCenter: parent.verticalCenter
             visible: entry.text === "" && !entry.preeditText; text: field.hint; elide: Text.ElideRight; maximumLineCount: 1 }
         TextInput {
             id: entry; anchors.fill: parent; anchors.leftMargin: 14; anchors.rightMargin: 14
             verticalAlignment: TextInput.AlignVCenter; selectByMouse: true; activeFocusOnTab: true
-            color: root.ink; selectionColor: root.brand; font.pixelSize: root.compact ? 15 : 17
+            color: root.ink; selectionColor: root.brand; selectedTextColor: root.brandText; font.pixelSize: root.compact ? 15 : 17
             clip: true; maximumLength: 40; Accessible.name: field.hint
         }
     }
 
     Item {
         id: rail; height: parent.height
-        width: root.width < 740 ? 0 : Math.round(Math.min(root.width * 0.326, 415))
+        width: root.width < 740 ? 0 : Math.round(root.width * 0.36)
         visible: width > 0; clip: true
         Image {
             anchors.fill: parent; source: root.scenery(root.wallpaper)
@@ -196,42 +224,46 @@ Window {
         Rectangle {
             anchors.fill: parent
             gradient: Gradient {
-                GradientStop { position: 0; color: "#ed092044" }
-                GradientStop { position: 0.55; color: "#b7082245" }
-                GradientStop { position: 1; color: "#27081a35" }
+                GradientStop { position: 0; color: "#bd070e22" }
+                GradientStop { position: .32; color: "#00070e22" }
+                GradientStop { position: .62; color: "#bf070e22" }
+                GradientStop { position: 1; color: "#f5070e22" }
             }
         }
         Row {
             id: brandRow
-            x: root.pad * .78; y: root.compact ? 22 : 38; spacing: 11
+            x: root.pad; y: root.compact ? 22 : 38; spacing: 10
             Image { source: root.art("seven"); width: 42; height: width }
             Label { anchors.verticalCenter: parent.verticalCenter; text: "Seven OS"
-                color: "white"; font.pixelSize: 26; font.weight: Font.DemiBold }
+                color: "white"; font.pixelSize: 26; font.letterSpacing: -.5; font.weight: Font.DemiBold }
         }
         Column {
-            anchors.left: brandRow.left; anchors.leftMargin: 6
-            y: Math.max(brandRow.y + 77, parent.height * 0.245)
+            anchors.left: brandRow.left
+            anchors.bottom: parent.bottom; anchors.bottomMargin: root.pad
             Repeater {
                 model: root.steps
                 delegate: Item {
                     required property string modelData
                     required property int index
-                    width: rail.width - x; height: Math.min(76, root.height * 0.117)
+                    readonly property bool current: index === root.step
+                    readonly property bool done: index < root.step
+                    width: rail.width - 2 * root.pad
+                    height: index === 3 ? 30 : Math.round(Math.min(64, root.height * .093))
                     Rectangle {
-                        x: 15; y: 32; width: 2; height: parent.height - 32; visible: index < 3
-                        color: index < root.step ? "#7fe6dc" : "#55d3e6ff"
+                        x: 14; y: 34; width: 1; height: parent.height - 38; visible: index < 3
+                        color: parent.done ? "#72e5ea" : "#6ad3e6ff"
                     }
                     Rectangle {
-                        width: 32; height: 32; radius: 16
-                        color: index < root.step ? "#85eedf" : index === root.step ? "white" : "transparent"
-                        border.color: "#b3d1ee"; border.width: index > root.step ? 1 : 0
-                        Image { anchors.centerIn: parent; visible: index < root.step; source: root.art("check-dark"); width: 18; height: 18 }
+                        width: 30; height: 30; radius: 15
+                        color: parent.done ? "#78e5f5" : parent.current ? "white" : "#660b1327"
+                        border.color: "#88caddf8"; border.width: index > root.step ? 1 : 0
+                        Image { anchors.centerIn: parent; visible: parent.parent.done; source: root.art("check-dark"); width: 18; height: 18 }
                         Label { anchors.centerIn: parent; visible: index >= root.step; text: index + 1
-                            color: index === root.step ? "#0d3c75" : "white"; font.bold: true; font.pixelSize: 15 }
+                            color: parent.parent.current ? "#12203a" : "white"; font.weight: Font.DemiBold; font.pixelSize: 14 }
                     }
-                    Label { text: modelData; x: 46; height: 32; verticalAlignment: Text.AlignVCenter
-                        font.pixelSize: root.compact ? 16 : 18; font.weight: index === root.step ? Font.Bold : Font.Medium
-                        color: index <= root.step ? "white" : "#dae7fb" }
+                    Label { text: modelData; x: 46; height: 30; verticalAlignment: Text.AlignVCenter
+                        font.pixelSize: root.compact ? 16 : 18; font.weight: parent.current ? Font.DemiBold : Font.Normal
+                        color: parent.current ? "white" : "#d2def4" }
                 }
             }
         }
@@ -240,17 +272,34 @@ Window {
     Item {
         id: body; anchors.left: rail.right; anchors.right: parent.right; height: parent.height
         Item {
-            id: page; x: root.pad; width: parent.width - 2 * x
-            y: root.compact ? 21 : Math.min(52, root.height * 0.068)
+            id: page
+            width: Math.min(680, parent.width - 2 * root.pad)
+            anchors.horizontalCenter: parent.horizontalCenter
+            y: root.compact ? 21 : Math.max(34, (footer.y - 480) / 2)
             height: footer.y - y - 13
             Label {
-                id: eyebrow; font.pixelSize: root.compact ? 11 : 12; font.letterSpacing: 1.7
-                color: root.brand; font.bold: true
-                text: (welcome ? root.tr2("PRIMEIRO ACESSO", "FIRST SIGN-IN") : "INSTALAÇÃO") + "   /   0" + (root.step + 1) + tr2(" DE 04", " OF 04")
+                id: eyebrow; font.pixelSize: root.compact ? 11 : 12; font.letterSpacing: 1.5
+                color: root.brand; font.weight: Font.DemiBold
+                text: (welcome ? root.tr2("PRIMEIRO ACESSO", "FIRST SIGN-IN") : "INSTALAÇÃO") + "   /   " + (root.step + 1) + tr2(" DE 4", " OF 4")
+            }
+            Tap {
+                objectName: "toggleAppearance"
+                visible: !root.welcome || root.intro < 3
+                anchors.right: parent.right; anchors.verticalCenter: eyebrow.verticalCenter
+                width: root.compact ? 32 : 36; height: width; radius: width / 2
+                color: over ? root.hover : root.surface
+                border.color: root.line
+                description: root.lightMode ? root.tr2("Usar tema escuro", "Use dark theme")
+                                            : root.tr2("Usar tema claro", "Use light theme")
+                onPressedByUser: root.lightMode = !root.lightMode
+                Image {
+                    width: 18; height: 18; anchors.centerIn: parent
+                    source: root.icon(root.lightMode ? "moon" : "sun")
+                }
             }
             Label {
                 id: heading; y: eyebrow.height + (root.compact ? 8 : 13); width: parent.width
-                font.pixelSize: root.compact ? 26 : 34; font.letterSpacing: -.9; font.weight: Font.Bold
+                font.pixelSize: root.compact ? 26 : 35; font.letterSpacing: -.65; font.weight: Font.DemiBold
                 text: welcome ? [tr2("Escolha seu idioma", "Choose your language"), tr2("Como é seu teclado?", "Choose a keyboard layout"),
                     tr2("Deixe do seu jeito", "Make it yours"), tr2("Boas-vindas ao Seven OS", "Welcome to Seven OS")][intro]
                     : root.state === "review" ? "Revise antes de apagar" : root.state === "done" ? "Seven OS instalado"
@@ -271,13 +320,13 @@ Window {
             }
         }
         Item {
-            id: footer; x: root.pad; width: page.width; height: root.compact ? 64 : 86
-            anchors.bottom: parent.bottom
+            id: footer; x: page.x; width: page.width; height: root.compact ? 64 : 92
+            anchors.bottom: parent.bottom; anchors.bottomMargin: Math.max(0, (body.height - 760) / 2)
             Rectangle { width: parent.width; height: 1; color: root.line }
             Action {
                 objectName: "back"; x: -10; anchors.verticalCenter: parent.verticalCenter
                 visible: !Setup.active || root.state === "unknown"
-                symbol: root.step > 0 && root.step < 3 ? "back-dark" : ""
+                symbol: root.step > 0 && root.step < 3 ? "back" : ""
                 text: welcome ? (intro === 0 ? tr2("Depois", "Later") : tr2("Voltar", "Back"))
                       : root.state === "done" ? "Fechar" : root.state === "review" ? "Voltar" : "Sair"
                 onPressedByUser: root.previous()
@@ -287,6 +336,7 @@ Window {
             Action {
                 objectName: "continue"; anchors.right: parent.right; anchors.verticalCenter: parent.verticalCenter
                 primary: true; danger: !welcome && root.state === "review"
+                symbol: danger ? "" : root.state === "done" ? "restart" : "forward"
                 visible: !Setup.active && root.state !== "loading"
                 enabled: welcome ? (intro !== 2 || Setup.validName(displayName))
                     : !Setup.busy && (root.state === "select" ? !!disk.path : root.state === "review" ? acknowledged && word === "APAGAR" : true)
@@ -309,7 +359,7 @@ Window {
             spacing: root.compact ? 9 : 13
             Note {
                 width: parent.width
-                text: "Escolha um disco inteiro. O instalador cria as partições e usa o espaço disponível automaticamente."
+                text: "O instalador cria as partições e usa todo o espaço do disco escolhido."
             }
             Item {
                 width: parent.width; height: root.compact ? 32 : 40
@@ -320,7 +370,7 @@ Window {
                 Action {
                     objectName: "refresh"; anchors.right: parent.right; anchors.rightMargin: -10
                     anchors.verticalCenter: parent.verticalCenter
-                    height: parent.height; text: "Atualizar"; symbol: "reload-dark"
+                    height: parent.height; text: "Atualizar"; symbol: "reload"
                     enabled: !Setup.busy; onPressedByUser: Setup.connectInstaller()
                 }
             }
@@ -331,7 +381,7 @@ Window {
                     required property int index
                     objectName: "disk-" + index
                     name: root.nameOf(modelData)
-                    symbol: "drive-dark"
+                    symbol: "drive"
                     detail: modelData.path + "   ·   " + (modelData.reason || [modelData.transport, modelData.serial].filter(Boolean).join("   ·   ") || "Local")
                     value: Setup.capacity(modelData.size)
                     selected: root.disk.path === modelData.path
@@ -345,7 +395,7 @@ Window {
             }
             Row {
                 width: parent.width; spacing: 9; visible: !Setup.busy
-                Image { width: 18; height: 18; source: root.art("info-dark") }
+                Image { width: 18; height: 18; source: root.icon("info") }
                 Note {
                     width: parent.width - 30
                     text: "Imagem de " + Setup.capacity(Setup.size) + "   ·   " + (Setup.layout === "apfs" ? "Sistema APFS e dados ext4" : "Sistema ext4")
@@ -359,7 +409,7 @@ Window {
         Column {
             spacing: root.compact ? 10 : 17
             Choice {
-                enabled: false; selected: true; symbol: "drive-dark"
+                enabled: false; selected: true; symbol: "drive"
                 name: root.nameOf(root.disk); value: Setup.capacity(root.disk.size || 0)
                 detail: [root.disk.path, root.disk.transport, root.disk.serial].filter(Boolean).join("   ·   ")
             }
@@ -370,10 +420,10 @@ Window {
                     : "O disco receberá a inicialização UEFI e o Seven OS em ext4. O espaço restante será incorporado ao sistema."
             }
             Rectangle {
-                width: parent.width; height: warning.height + 26; radius: 12; color: "#ffebeb"
+                width: parent.width; height: warning.height + 26; radius: 12; color: root.lightMode ? "#ffebeb" : "#402032"
                 Label {
                     id: warning; width: parent.width - 30; anchors.centerIn: parent
-                    color: "#941e32"; font.weight: Font.DemiBold
+                    color: root.warningInk; font.weight: Font.DemiBold
                     text: "Todos os arquivos, sistemas e partições de " + (root.disk.path || "") + " serão apagados. Essa ação é irreversível."
                 }
             }
@@ -384,8 +434,8 @@ Window {
                 onPressedByUser: root.acknowledged = !root.acknowledged
                 Rectangle {
                     width: 21; height: 21; radius: 6; anchors.verticalCenter: parent.verticalCenter
-                    color: root.acknowledged ? root.brand : "white"; border.color: root.acknowledged ? root.brand : "#8599b6"
-                    Image { anchors.centerIn: parent; width: 15; height: width; source: root.art("check"); visible: root.acknowledged }
+                    color: root.acknowledged ? root.brand : root.surface; border.color: root.acknowledged ? root.brand : "#8599b6"
+                    Image { anchors.centerIn: parent; width: 15; height: width; source: root.icon("check", true); visible: root.acknowledged }
                 }
                 Label { id: consent; x: 32; width: parent.width - x; anchors.verticalCenter: parent.verticalCenter
                     text: "Conferi o disco e autorizo a exclusão de todos os dados." }
@@ -399,7 +449,7 @@ Window {
             Note {
                 visible: root.word.length > 0 && root.word !== "APAGAR"
                 text: "Use APAGAR em letras maiúsculas, sem espaços."
-                color: "#941e32"
+                color: root.warningInk
             }
         }
     }
@@ -418,7 +468,7 @@ Window {
             }
             Rectangle {
                 width: parent.width; height: root.compact ? 85 : 110; radius: 15
-                color: "#e7effe"
+                color: root.surface
                 Label {
                     x: 19; y: root.compact ? 11 : 19; font.weight: Font.DemiBold
                     text: transfer.current < 1 ? "Preparando a instalação" : "Cópia do sistema"
@@ -431,7 +481,7 @@ Window {
                 Rectangle {
                     id: track
                     x: 19; width: parent.width - x * 2; y: parent.height * .48
-                    height: 8; radius: 4; color: "#c6d8f6"; clip: true
+                    height: 8; radius: 4; color: root.line; clip: true
                     Rectangle {
                         height: parent.height; radius: 4; color: root.brand
                         width: parent.width * (transfer.current < 1 ? .22 : transfer.current > 1 ? 1 : transfer.ratio)
@@ -463,7 +513,7 @@ Window {
                         width: parent.width; height: root.compact ? 32 : 43
                         Rectangle {
                             width: 22; height: width; radius: 11; anchors.verticalCenter: parent.verticalCenter
-                            color: parent.past ? "#99e9d2" : parent.now ? "#c4dafc" : "transparent"
+                            color: parent.past ? "#99e9d2" : parent.now ? root.line : "transparent"
                             border.width: parent.now || parent.past ? 0 : 1; border.color: "#b6c5da"
                             Image { visible: parent.parent.past; source: root.art("check-dark"); anchors.centerIn: parent; width: 15; height: 15 }
                             Rectangle { visible: parent.parent.now; anchors.centerIn: parent; width: 10; height: 10; radius: 5; color: root.brand }
@@ -483,7 +533,7 @@ Window {
         id: failure
         Column {
             spacing: 20
-            Label { width: parent.width; color: "#991b32"; text: Setup.error }
+            Label { width: parent.width; color: root.warningInk; text: Setup.error }
             Note { width: parent.width; text: "Confira a mídia de instalação e o disco de destino. Se a gravação já começou, o conteúdo do disco pode estar incompleto. Tentar novamente volta à seleção do disco." }
         }
     }
@@ -492,40 +542,44 @@ Window {
         Column {
             spacing: 20
             Choice {
-                selected: true; enabled: false; name: "Instalação concluída"; symbol: "drive-dark"
-                detail: root.disk.path || ""; value: Setup.capacity(Setup.size)
+                selected: true; enabled: false; name: root.nameOf(root.disk); symbol: "drive"
+                detail: root.disk.model ? root.disk.path : ""; value: Setup.capacity(Setup.size) + " copiados"
             }
-            Note { width: parent.width; text: "Reinicie o computador. Quando a tela apagar, retire o pendrive de instalação e inicie pelo disco instalado." }
+            Note { width: parent.width; text: "Reinicie o computador. Quando a tela apagar, retire o pendrive de instalação para iniciar pelo disco escolhido." }
             Note { width: parent.width; text: "No primeiro acesso, escolha seu idioma e teclado e personalize seu perfil." }
-            Label { width: parent.width; color: "#991b32"; text: Setup.error }
+            Label { width: parent.width; color: root.warningInk; text: Setup.error }
         }
     }
     Component {
         id: language
         Column {
-            spacing: root.compact ? 11 : 18
+            spacing: root.compact ? 11 : 22
             Note {
                 width: parent.width
-                text: root.tr2("Escolha o idioma deste assistente e o formato regional de datas e números.",
-                               "Choose a language for setup and a regional format for dates and numbers.")
+                text: root.tr2("O idioma do assistente também define o formato das datas e dos números.",
+                               "The setup language also sets the format for dates and numbers.")
             }
             Choice {
-                objectName: "pt"; name: "Português (Brasil)"; detail: "31/12/2026   ·   1.234,56"; symbol: "globe-dark"
+                objectName: "pt"; name: "Português (Brasil)"; detail: "31/12/2026   ·   1.234,56"; monogram: "PT"
                 selected: root.localeCode === "pt_BR.UTF-8"
                 onPressedByUser: root.localeCode = "pt_BR.UTF-8"
             }
             Choice {
-                objectName: "en"; name: "English (United States)"; detail: "12/31/2026   ·   1,234.56"; symbol: "globe-dark"
+                objectName: "en"; name: "English (United States)"; detail: "12/31/2026   ·   1,234.56"; monogram: "EN"
                 selected: root.localeCode === "en_US.UTF-8"
                 onPressedByUser: root.localeCode = "en_US.UTF-8"
             }
-            Note { width: parent.width; text: root.tr2("Alguns aplicativos usam apenas português.", "Some apps are available only in Portuguese.") }
+            Row {
+                width: parent.width; spacing: 9
+                Image { width: 18; height: 18; source: root.icon("info") }
+                Note { width: parent.width - 27; text: root.tr2("Alguns aplicativos usam apenas português.", "Some apps are available only in Portuguese.") }
+            }
         }
     }
     Component {
         id: keyboard
         Column {
-            spacing: root.compact ? 11 : 18
+            spacing: root.compact ? 11 : 22
             Note { width: parent.width; text: root.tr2("Procure a tecla Ç à direita da letra L. Se ela estiver lá, escolha ABNT2.",
                                                          "Look for a Ç key to the right of L. If you see one, choose ABNT2.") }
             Choice {
@@ -551,7 +605,7 @@ Window {
             }
             Note {
                 width: parent.width
-                color: root.savingError || (root.displayName && !Setup.validName(root.displayName)) ? "#991b32" : root.muted
+                color: root.savingError || (root.displayName && !Setup.validName(root.displayName)) ? root.warningInk : root.muted
                 text: root.savingError || (root.displayName && !Setup.validName(root.displayName)
                     ? root.tr2("Use letras ou números. Evite símbolos especiais.", "Use letters or numbers. Avoid special symbols.")
                     : root.tr2("Esse nome aparece no menu Iniciar da conta local.", "This name appears in the Start menu of your local account."))
@@ -560,12 +614,13 @@ Window {
             Row {
                 width: parent.width; spacing: 12
                 Repeater {
-                    model: ["laguna", "horizonte", "aurora"]
+                    model: ["aura", "laguna", "horizonte", "aurora"]
                     delegate: Tap {
                         required property string modelData
-                        objectName: modelData; width: (parent.width - 24) / 3
-                        height: root.compact ? 72 : Math.min(118, width * .58); radius: 12
+                        objectName: modelData; width: (parent.width - 36) / 4
+                        height: root.compact ? 72 : Math.min(118, width * .58); radius: 7
                         description: modelData
+                        focusRing: root.wallpaper === modelData ? root.brandText : root.brand
                         color: root.wallpaper === modelData ? root.brand : over ? "#92baf1" : root.line
                         Accessible.role: Accessible.RadioButton; Accessible.checked: root.wallpaper === modelData
                         onPressedByUser: root.wallpaper = modelData
@@ -576,7 +631,7 @@ Window {
                         Rectangle {
                             visible: root.wallpaper === modelData; x: parent.width - 37; y: 10
                             width: 26; height: 26; radius: 13; color: root.brand
-                            Image { width: 18; height: 18; source: root.art("check"); anchors.centerIn: parent }
+                            Image { width: 18; height: 18; source: root.icon("check", true); anchors.centerIn: parent }
                         }
                     }
                 }
@@ -586,12 +641,12 @@ Window {
                 width: parent.width; spacing: 12
                 Choice {
                     objectName: "dark"; width: (parent.width - 12) / 2; height: root.compact ? 43 : 54
-                    name: root.tr2("Escura", "Dark"); symbol: "moon-dark"
+                    name: root.tr2("Escura", "Dark"); symbol: "moon"
                     selected: !root.lightMode; onPressedByUser: root.lightMode = false
                 }
                 Choice {
                     objectName: "light"; width: (parent.width - 12) / 2; height: root.compact ? 43 : 54
-                    name: root.tr2("Clara", "Light"); symbol: "sun-dark"
+                    name: root.tr2("Clara", "Light"); symbol: "sun"
                     selected: root.lightMode; onPressedByUser: root.lightMode = true
                 }
             }
