@@ -1,0 +1,36 @@
+From: Seven OS contributors
+Subject: [PATCH] winewayland: Negotiate the data device protocol with v1 compositors
+
+Qt Wayland Compositor can advertise wl_data_device_manager v1. Binding v2
+unconditionally disconnects Wine. Keep the existing v2 ceiling, and only
+send the release request when the device version supports it.
+
+Upstream: Pending
+--- a/dlls/winewayland.drv/wayland.c
++++ b/dlls/winewayland.drv/wayland.c
+@@ -187,7 +187,8 @@
+     else if (strcmp(interface, "wl_data_device_manager") == 0)
+     {
+         process_wayland.wl_data_device_manager =
+-            wl_registry_bind(registry, id, &wl_data_device_manager_interface, 2);
++            wl_registry_bind(registry, id, &wl_data_device_manager_interface,
++                             version < 2 ? version : 2);
+     }
+     else if (strcmp(interface, "xdg_toplevel_icon_manager_v1") == 0)
+     {
+--- a/dlls/winewayland.drv/wayland_data_device.c
++++ b/dlls/winewayland.drv/wayland_data_device.c
+@@ -722,7 +722,12 @@
+     else if (process_wayland.wl_data_device_manager)
+     {
+         if (data_device->wl_data_device)
+-            wl_data_device_release(data_device->wl_data_device);
++        {
++            if (wl_data_device_get_version(data_device->wl_data_device) >= WL_DATA_DEVICE_RELEASE_SINCE_VERSION)
++                wl_data_device_release(data_device->wl_data_device);
++            else
++                wl_data_device_destroy(data_device->wl_data_device);
++        }
+         data_device->wl_data_device =
+             wl_data_device_manager_get_data_device(
+                 process_wayland.wl_data_device_manager,

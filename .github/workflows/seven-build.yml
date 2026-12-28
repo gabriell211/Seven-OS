@@ -184,38 +184,58 @@ jobs:
           stage: image
           previous: wine
 
+  # When the host harness changes, retest the previous ISO immediately.
+  # This diagnostic never replaces the full build or checks on the new image.
+  recheck-live:
+    if: github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    permissions:
+      contents: read
+      actions: read
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          fetch-depth: 2
+          persist-credentials: false
+          sparse-checkout: |
+            .github
+            seven/tests
+      - name: Find the parent commit's ISO on this branch
+        id: previous
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BRANCH: ${{ github.head_ref }}
+        run: |
+          set -euo pipefail
+          parent="$(git rev-parse HEAD^1)"
+          if git diff --quiet "$parent" HEAD -- seven/tests/test-boot.sh; then exit 0; fi
+          repo="repos/$GITHUB_REPOSITORY/actions"
+          runs="$(gh api "$repo/workflows/seven-build.yml/runs?event=pull_request&head_sha=$parent&per_page=10")"
+          run="$(jq -r --arg branch "$BRANCH" --arg repo "$GITHUB_REPOSITORY" --arg sha "$parent" '
+            [.workflow_runs[] | select(.head_repository.full_name == $repo and .head_branch == $branch
+              and .head_sha == $sha and .conclusion == "failure")][0].id // empty' <<< "$runs")"
+          if [[ ! "$run" =~ ^[0-9]+$ ]]; then exit 0; fi
+          artifacts="$(gh api "$repo/runs/$run/artifacts?per_page=100")"
+          if jq -e 'any(.artifacts[]; .name == "seven-stage-image" and (.expired | not))' <<< "$artifacts"; then
+            echo "run=$run" >> "$GITHUB_OUTPUT"
+            echo "Retesting Live ISO from $parent, run $run"
+          fi
+      - if: steps.previous.outputs.run != ''
+        uses: ./.github/actions/seven-boot
+        with:
+          previous: ${{ steps.previous.outputs.run }}
+
   boot:
     needs: image
-    env:
-      SEVEN_BUILD_DIR: ${{ github.workspace }}/seven-boot
     runs-on: ubuntu-24.04
     timeout-minutes: 75
     steps:
       - uses: actions/checkout@v7
         with:
           persist-credentials: false
-          sparse-checkout: seven
-      - name: Install UEFI emulator
-        run: |
-          sudo apt-get update -qq
-          sudo apt-get install -y --no-install-recommends acl ovmf qemu-system-x86 zstd
-          if [[ -e /dev/kvm ]]; then sudo setfacl -m u:"$USER":rw /dev/kvm; fi
-      - uses: actions/download-artifact@v8
-        with:
-          name: seven-stage-image
-      - name: Boot the NVMe disk and Live ISO through OVMF
-        run: |
-          mkdir -p "$SEVEN_BUILD_DIR/images"
-          tar --zstd -xf image.tar.zst -C "$SEVEN_BUILD_DIR/images"
-          (cd "$SEVEN_BUILD_DIR/images" && sha256sum -c SHA256SUMS)
-          bash seven/tests/test-boot.sh
-      - name: Save QEMU logs and checksums
-        if: always()
-        uses: actions/upload-artifact@v7
-        with:
-          name: seven-boot-results
-          overwrite: true
-          path: |
-            seven-boot/logs/*.log
-            seven-boot/images/SHA256SUMS
-          retention-days: 7
+          sparse-checkout: |
+            .github
+            seven/tests
+      - uses: ./.github/actions/seven-boot

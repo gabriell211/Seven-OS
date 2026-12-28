@@ -29,12 +29,23 @@ template="${OVMF_VARS:-${firmware/OVMF_CODE/OVMF_VARS}}"
 [[ "$template" != "$firmware" && -s "$firmware" && -s "$template" ]]
 tmp="$(mktemp -d)"
 trap 'rm -rf "$tmp"' EXIT
-# The Qt raster backend can crash on masked AVX2 reads under TCG's max CPU.
-# Use the tested baseline for emulation and the native CPU for KVM.
-accel=(-accel "tcg,thread=multi" -cpu Nehalem)
-if [[ -w /dev/kvm && -r /dev/kvm ]]; then accel=(-enable-kvm -cpu host); fi
+# KVM access can change between the disk and ISO runs. Let QEMU try TCG
+# if opening KVM fails, before firmware or guest code starts. Nehalem works
+# with both accelerators and avoids masked AVX2 reads in Qt under TCG.
+modes=(disk live)
+if (( $# )); then
+    case "$1" in
+        disk|live) modes=("$1") ;;
+        *) echo "Expected disk or live" >&2; exit 2 ;;
+    esac
+fi
 result=0
-for mode in disk live; do
+for mode in "${modes[@]}"; do
+    accel=(-accel "tcg,thread=multi" -cpu Nehalem)
+    if [[ -r /dev/kvm && -w /dev/kvm ]]; then
+        accel=(-accel kvm "${accel[@]}")
+    fi
+    echo "[Seven] Boot $mode: ${accel[*]}"
     log="$logs/boot-$mode.log"
     : > "$log"
     cp "$template" "$tmp/vars.fd"

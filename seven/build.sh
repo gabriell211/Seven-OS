@@ -193,13 +193,16 @@ case "$stage" in
 esac
 
 prepare_llvm_mingw
-# An old local checkpoint may predate Wine's NLS data. A defconfig change
-# alone does not invalidate Buildroot's package configuration stamp.
-for stamp in "$BUILDROOT_OUT"/build/wine-[0-9]*/.stamp_configured; do
-    if [[ -f "$stamp" && ! -s "$BUILDROOT_OUT/target/usr/share/wine/nls/l_intl.nls" ]]; then
+# Buildroot preserves package stamps across local upgrades. Re-extract an
+# old Wine tree if it predates the Wayland protocol fix.
+for stamp in "$BUILDROOT_OUT"/build/wine-[0-9]*/.stamp_patched; do
+    [[ -f "$stamp" ]] || continue
+    if ! grep -Fq '/0001-wayland-data-device-v1.patch' "${stamp%/*}/.applied_patches_list"; then
+        br wine-dirclean
+    elif [[ ! -s "$BUILDROOT_OUT/target/usr/share/wine/nls/l_intl.nls" ]]; then
         br wine-reconfigure
-        break
     fi
+    break
 done
 if [[ "$stage" == wine ]]; then
     br wine seven-win

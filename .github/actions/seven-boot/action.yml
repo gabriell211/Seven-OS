@@ -1,0 +1,55 @@
+name: Seven UEFI boot
+description: Check the current disk and ISO or repeat the Live test on a previous build.
+inputs:
+  previous:
+    description: Earlier run ID for a Live-only diagnostic
+    default: ''
+runs:
+  using: composite
+  steps:
+    - name: Install UEFI emulator
+      shell: bash
+      run: |
+        sudo apt-get update -qq
+        sudo apt-get install -y --no-install-recommends acl ovmf qemu-system-x86 zstd
+    - if: inputs.previous == ''
+      uses: actions/download-artifact@v8
+      with:
+        name: seven-stage-image
+    - if: inputs.previous != ''
+      uses: actions/download-artifact@v8
+      with:
+        name: seven-stage-image
+        github-token: ${{ github.token }}
+        run-id: ${{ inputs.previous }}
+    - name: Boot through OVMF
+      shell: bash
+      env:
+        SEVEN_BUILD_DIR: ${{ github.workspace }}/seven-boot
+        PREVIOUS: ${{ inputs.previous }}
+      run: |
+        set -euo pipefail
+        mkdir -p "$SEVEN_BUILD_DIR/images"
+        tar --zstd -xf image.tar.zst -C "$SEVEN_BUILD_DIR/images"
+        rm -f image.tar.zst
+        (cd "$SEVEN_BUILD_DIR/images" && sha256sum -c SHA256SUMS)
+        modes=(disk live)
+        if [[ -n "$PREVIOUS" ]]; then modes=(live); fi
+        result=0
+        for mode in "${modes[@]}"; do
+          if [[ -c /dev/kvm ]]; then
+            sudo setfacl -m "u:$USER:rw" /dev/kvm || echo "KVM unavailable, allowing TCG"
+          fi
+          bash seven/tests/test-boot.sh "$mode" || result=1
+        done
+        exit "$result"
+    - name: Save QEMU logs and checksums
+      if: always()
+      uses: actions/upload-artifact@v7
+      with:
+        name: ${{ inputs.previous != '' && 'seven-previous-live-results' || 'seven-boot-results' }}
+        overwrite: true
+        path: |
+          seven-boot/logs/*.log
+          seven-boot/images/SHA256SUMS
+        retention-days: 7
