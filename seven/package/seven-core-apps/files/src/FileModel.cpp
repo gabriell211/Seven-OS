@@ -181,33 +181,6 @@ void FileModel::refresh()
     load();
 }
 
-bool FileModel::openCompatible(int row)
-{
-    if (row < 0 || row >= m_entries.size()) {
-        return false;
-    }
-    const QFileInfo entry(m_entries.at(row).absoluteFilePath());
-    const QString extension = entry.suffix().toLower();
-    const QString resolved = entry.canonicalFilePath();
-    const QFileInfo target(resolved);
-    if ((extension != "exe" && extension != "msi") || resolved.isEmpty()
-        || target.suffix().toLower() != extension || !target.isFile() || !target.isReadable()) {
-        emit error(tr("Escolha um arquivo .exe ou .msi local e legível."));
-        return false;
-    }
-    if (!QFileInfo(QStringLiteral("/usr/bin/wine")).isExecutable()
-        || !QFileInfo(QStringLiteral("/usr/libexec/seven-win-x11")).isExecutable()) {
-        emit error(tr("O modo de compatibilidade do Wine com X11 não está disponível nesta imagem."));
-        return false;
-    }
-    if (!SystemBridge::startClient(QStringLiteral("/usr/bin/seven-winexec"),
-                                   {QStringLiteral("--x11"), QStringLiteral("--software"), resolved})) {
-        emit error(tr("Não foi possível abrir o programa em modo de compatibilidade."));
-        return false;
-    }
-    return true;
-}
-
 bool FileModel::activate(int row)
 {
     if (row < 0 || row >= m_entries.size()) {
@@ -220,7 +193,6 @@ bool FileModel::activate(int row)
         return navigate(entry.absoluteFilePath());
     }
 
-    QString program;
     const QString extension = entry.suffix().toLower();
 
     // An APK is data, including when a link hides its suffix or it has the execute bit.
@@ -270,6 +242,14 @@ bool FileModel::activate(int row)
         return true;
     }
 
+    if (extension == "exe" || extension == "msi"
+        || targetExtension == "exe" || targetExtension == "msi") {
+        if (SystemBridge::openWindowsFile(entry.absoluteFilePath()))
+            return true;
+        emit error(tr("Escolha um programa .exe ou .msi local, legível e com a extensão correta."));
+        return false;
+    }
+
     // A web shortcut is data even when it carries an executable permission bit.
     if (extension == QStringLiteral("url")) {
         if (!SystemBridge::openWebLink(readInternetShortcut(entry))) {
@@ -279,26 +259,11 @@ bool FileModel::activate(int row)
         return true;
     }
 
-    if (extension == QStringLiteral("exe")) {
-        program = QStringLiteral("/usr/bin/seven-winexec");
-    } else if (extension == QStringLiteral("msi")) {
-        program = QStringLiteral("/usr/bin/seven-wininstall");
-    } else if (entry.isExecutable()) {
-        program = entry.absoluteFilePath();
-    } else {
+    if (!entry.isExecutable()) {
         emit error(QStringLiteral("Ainda não há aplicativo associado a %1").arg(entry.fileName()));
         return false;
     }
-
-    QStringList arguments;
-    if (extension == QStringLiteral("exe") || extension == QStringLiteral("msi")) {
-        if (!QFileInfo(QStringLiteral("/usr/bin/wine")).isExecutable()) {
-            emit error(tr("Wine não está instalado nesta imagem."));
-            return false;
-        }
-        arguments << entry.absoluteFilePath();
-    }
-    const bool started = SystemBridge::startClient(program, arguments);
+    const bool started = SystemBridge::startClient(entry.absoluteFilePath());
 
     if (!started) {
         emit error(QStringLiteral("Não foi possível abrir %1").arg(entry.fileName()));

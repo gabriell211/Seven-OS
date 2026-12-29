@@ -952,7 +952,7 @@ Window {
         id: installer
         title: "Escolha o instalador"
         fileMode: Dialogs.FileDialog.OpenFile
-        nameFilters: ["Instaladores Windows (*.exe *.msi *.EXE *.MSI)"]
+        nameFilters: ["Programas (*.exe *.msi *.EXE *.MSI)"]
         onAccepted: confirm.open()
     }
 

@@ -72,7 +72,7 @@ for mode in "${modes[@]}"; do
     fi
     status=0
     timeout --kill-after=15s "${SEVEN_QEMU_TIMEOUT:-1500}s" qemu-system-x86_64 \
-        "${accel[@]}" -machine q35 -m 6144 -smp 2 -display none -vga none \
+        "${accel[@]}" -machine q35 -m "${SEVEN_QA_RAM_MIB:-6144}" -smp 2 -display none -vga none \
         -device virtio-vga -device virtio-keyboard-pci -device virtio-tablet-pci \
         -smbios "type=1,product=SevenOS-Validation,serial=$mode" \
         -drive "if=pflash,format=raw,readonly=on,file=$firmware" \

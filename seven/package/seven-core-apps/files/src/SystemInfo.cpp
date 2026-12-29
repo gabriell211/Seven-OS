@@ -191,7 +191,7 @@ bool SystemInfo::installWindows(const QUrl &url)
         emit operationFailed(tr("Selecione um arquivo .exe ou .msi acessível."));
         return false;
     }
-    if (!startClient(QStringLiteral("/usr/bin/seven-wininstall"), {path})) {
+    if (!openWindowsFile(file.absoluteFilePath())) {
         emit operationFailed(tr("Não foi possível iniciar o instalador."));
         return false;
     }

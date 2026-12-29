@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=Aplicativos Windows
+Comment=Verificar e abrir programas do Windows no Seven
+Exec=/usr/bin/seven-winexec %f
+TryExec=/usr/bin/seven-winexec
+NoDisplay=true
+Terminal=false
+Icon=application-x-executable
+MimeType=application/vnd.microsoft.portable-executable;application/x-ms-dos-executable;application/x-msi;application/x-msdownload;application/x-dosexec;application/x-ms-ne-executable;
+Categories=System;

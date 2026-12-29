@@ -421,8 +421,7 @@ static bool executableFile(const QString &path)
 bool SystemBridge::wineInstalled() const
 {
     return executableFile(QStringLiteral("/usr/bin/wine"))
-        && executableFile(QStringLiteral("/usr/bin/seven-winexec"))
-        && executableFile(QStringLiteral("/usr/bin/seven-wininstall"));
+        && executableFile(QStringLiteral("/usr/bin/seven-winexec"));
 }
 
 bool SystemBridge::isInstalled(const QString &program) const
@@ -1013,6 +1012,18 @@ bool SystemBridge::desktopResult(bool ok, const QString &error)
     return ok;
 }
 
+bool SystemBridge::openWindowsFile(const QString &path)
+{
+    const QFileInfo source(path);
+    const auto suffix = source.suffix().toLower();
+    const QFileInfo target(source.canonicalFilePath());
+    if ((suffix != "exe" && suffix != "msi") || target.suffix().toLower() != suffix
+        || !target.isFile() || !target.isReadable() || !executableFile("/usr/bin/wine"))
+        return false;
+    // One launcher owns scanning, per-program prefixes and WoW64 for both formats.
+    return startClient(QStringLiteral("/usr/bin/seven-winexec"), {target.absoluteFilePath()});
+}
+
 bool SystemBridge::openDesktopItem(const QString &path)
 {
     const QFileInfo file(path);
@@ -1022,6 +1033,8 @@ bool SystemBridge::openDesktopItem(const QString &path)
     if (file.isDir()) return desktopResult(startClient("/usr/bin/seven-files", {"--folder", path}),
                                            "Não foi possível abrir a pasta.");
     const auto suffix = file.suffix().toLower();
+    if (suffix == "exe" || suffix == "msi")
+        return desktopResult(openWindowsFile(path), "Não foi possível iniciar o aplicativo Windows.");
     if (suffix == "apk")
         return desktopResult(startClient(androidLauncher, {path}), "Não foi possível verificar o APK.");
     if (suffix == "txt" && !file.isExecutable())

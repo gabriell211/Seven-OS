@@ -96,6 +96,7 @@ public:
 
     static bool startClient(const QString &program, const QStringList &arguments = {});
 
+    static bool openWindowsFile(const QString &path);
     static bool openWebLink(const QUrl &url);
 
     Q_INVOKABLE bool openBrowser(const QString &address, bool newWindow);
