@@ -29,4 +29,4 @@ export XDG_SESSION_TYPE=x11 GDK_BACKEND=x11
 if [ ! -d /dev/dri ]; then export GSK_RENDERER=cairo; fi
 openbox --sm-disable &
 wm=$!
-/usr/games/steam
+/usr/bin/steam -language brazilian

@@ -22,8 +22,8 @@ def main():
 set -eu
 test "$(id -u)" = 1000
 test -S "$XDG_RUNTIME_DIR/wayland-0"
-test -x /usr/games/steam
-test ! -w /usr/games/steam
+test -x /usr/bin/steam
+test ! -w /usr/bin/steam
 test ! -w /usr/lib
 test -w "$HOME"
 test -s /etc/resolv.conf

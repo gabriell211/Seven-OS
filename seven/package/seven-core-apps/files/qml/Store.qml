@@ -22,7 +22,17 @@ Window {
     readonly property color warning: light ? "#8a4512" : "#ffcb89"
     readonly property bool compact: width < 850 || height < 540
     readonly property int gap: compact ? 12 : 20
-    readonly property bool busy: Catalog.operation !== ""
+    readonly property bool preparingSteam: Steam.state === "prepare"
+    readonly property bool busy: Catalog.operation !== "" || preparingSteam
+    property bool steamFeedback: false
+    readonly property var steamApp: ({
+        id: "steam", title: "Steam", category: "Jogos",
+        description: "Cliente oficial da Valve para jogar e acessar sua biblioteca.",
+        steam: true
+    })
+    // Steam has its own installer and must never be dispatched to the package catalog.
+    readonly property var storeApps: Catalog.available
+        ? [steamApp].concat(Catalog.apps.filter(app => app.id !== "steam")) : []
     readonly property bool installing: Catalog.operation === "install"
     readonly property bool dialogOpen: confirm.visible || installer.visible || download.visible
     readonly property var categories: [
@@ -46,7 +56,7 @@ Window {
     property bool failed: false
     readonly property string query: normalize(search.text)
     readonly property var items: {
-        const store = Catalog.apps
+        const store = storeApps
         let list
         if (page === "Descobrir") list = query ? store.concat(nativeApps) : store
         else if (page === "Seven OS") list = nativeApps
@@ -55,8 +65,8 @@ Window {
         return !query ? list : list.filter(app => normalize([app.title, app.description, app.id || "",
                                                                app.category || "Seven OS"].join(" ")).includes(query))
     }
-    readonly property var highlights: ["vlc", "inkscape", "libreoffice-writer"].map(
-        id => Catalog.apps.find(app => app.id === id)).filter(app => !!app)
+    readonly property var highlights: ["steam", "vlc", "inkscape", "libreoffice-writer"].map(
+        id => storeApps.find(app => app.id === id)).filter(app => !!app)
     readonly property var featured: highlights[featuredIndex] || null
     readonly property bool showFeature: page === "Descobrir" && !query && !!featured && width >= 720 && height >= 510
 
@@ -70,11 +80,24 @@ Window {
         return app.command ? "qrc:/seven/icons/" + app.command + ".svg" : "qrc:/seven/store/" + app.id + ".svg"
     }
     function installed(app) {
+        if (app.steam) return Steam.state === "ready" || Steam.state === "launch"
         if (app.command === "seven-guard") return Catalog.guardAvailable
         return app.command ? SevenSystem.isInstalled(app.command) : app.installed
     }
-    function actionable(app) { return app.command ? installed(app) : !busy }
+    function actionable(app) {
+        if (app.steam) return !busy && !["idle", "status", "launch"].includes(Steam.state)
+        return app.command ? installed(app) : !busy
+    }
     function actionText(app) {
+        if (app.steam) {
+            if (Catalog.live) return "Requisitos"
+            if (preparingSteam) return "Instalando…"
+            if (Steam.state === "ready") return "Abrir"
+            if (Steam.state === "install") return "Instalar"
+            if (Steam.state === "launch") return "Em uso"
+            if (Steam.state === "error") return "Verificar"
+            return "Verificando…"
+        }
         if (app.command) return installed(app) ? "Abrir" : "Ausente"
         if (app.id === Catalog.currentId) return installing ? "Instalando…" : "Abrindo…"
         return app.installed ? "Abrir" : "Instalar"
@@ -87,7 +110,16 @@ Window {
     }
     function choose(app) {
         if (!app || !actionable(app)) return
-        if (app.command) {
+        if (app.steam && Catalog.live) {
+            notify("A Steam exige o Seven OS instalado em disco. A sessão Live não oferece suporte ao cliente da Valve.", true)
+        } else if (app.steam && Steam.state === "error") {
+            steamFeedback = true
+            Steam.refresh()
+        } else if (app.steam && installed(app)) {
+            steamFeedback = true
+            notify("Abrindo a Steam… Para encerrar, saia pelo cliente da Valve.")
+            Steam.launch()
+        } else if (app.command) {
             if (SevenSystem.launch(app.command)) notify("Abrindo " + app.title + "…")
         } else if (app.installed) {
             Catalog.launch(app.id)
@@ -111,20 +143,34 @@ Window {
         search.selectAll()
     }
 
-    Component.onCompleted: if (Catalog.available) Catalog.refresh()
+    function refreshStore() {
+        Catalog.refresh()
+        if (Steam.state !== "launch") Steam.refresh()
+    }
+
+    Component.onCompleted: if (Catalog.available) refreshStore()
     onClosing: close => {
-        if (installing) {
+        if (installing || preparingSteam || Steam.state === "launch") {
             close.accepted = false
             showMinimized()
         }
     }
     Shortcut { sequence: "Ctrl+F"; enabled: !root.dialogOpen; onActivated: root.focusSearch() }
     Shortcut { sequence: "Ctrl+O"; enabled: !root.dialogOpen; onActivated: root.selectInstaller() }
-    Shortcut { sequence: "F5"; enabled: Catalog.available && !root.busy && !root.dialogOpen; onActivated: Catalog.refresh() }
+    Shortcut { sequence: "F5"; enabled: Catalog.available && !root.busy && !root.dialogOpen; onActivated: root.refreshStore() }
     Timer { id: dismiss; interval: 4800; onTriggered: root.notice = "" }
     Connections {
         target: SevenSystem
         function onOperationFailed(message) { root.notify(message, true) }
+    }
+    Connections {
+        target: Steam
+        function onChanged() {
+            if (root.steamFeedback && ["ready", "install", "error"].includes(Steam.state)) {
+                root.steamFeedback = false
+                root.notify(Steam.message, Steam.state === "error")
+            }
+        }
     }
     Connections {
         target: Catalog
@@ -336,7 +382,7 @@ Window {
         gradient: Gradient {
             orientation: Gradient.Horizontal
             GradientStop { position: 0; color: "#153160" }
-            GradientStop { position: 1; color: ["#0f727b", "#5842a1", "#1d64a3"][root.featuredIndex] || "#126183" }
+            GradientStop { position: 1; color: ["#166fa2", "#0f727b", "#5842a1", "#1d64a3"][root.featuredIndex] || "#126183" }
         }
         border.color: "#35658c"
         Item {
@@ -353,7 +399,7 @@ Window {
                 anchors.centerIn: parent
                 anchors.horizontalCenterOffset: parent.width * .04
                 width: parent.width * .32; height: width
-                rotation: 10
+                rotation: root.featured && root.featured.steam ? 0 : 10
                 source: root.featured ? root.icon(root.featured) : ""
                 sourceSize: Qt.size(232, 232)
             }
@@ -364,7 +410,7 @@ Window {
             anchors.verticalCenter: parent.verticalCenter
             spacing: 4
             Caption {
-                text: "EM DESTAQUE"
+                text: root.featured && root.featured.steam ? "EM DESTAQUE  ·  VALVE" : "EM DESTAQUE"
                 font.pixelSize: 11; font.weight: Font.Bold; font.letterSpacing: 1.5
                 color: "#99f7ed"
             }
@@ -468,7 +514,7 @@ Window {
                 visible: Catalog.available
                 text: "Atualizar catálogo  ·  F5"; symbol: "reload"
                 enabled: !root.busy
-                onClicked: Catalog.refresh()
+                onClicked: root.refreshStore()
             }
         }
 
@@ -489,6 +535,7 @@ Window {
                 color: root.failed && !root.busy ? root.warning : root.ink
                 text: {
                     if (!root.busy) return root.notice
+                    if (root.preparingSteam) return Steam.message
                     if (Catalog.operation === "list") return "Consultando o catálogo local…"
                     const app = Catalog.apps.find(item => item.id === Catalog.currentId)
                     const name = app ? app.title : "o aplicativo"
@@ -658,6 +705,7 @@ Window {
     Dialog {
         id: download
         property var app: null
+        readonly property bool steam: !!app && !!app.steam
         modal: true; focus: true
         closePolicy: Popup.CloseOnEscape
         anchors.centerIn: parent
@@ -682,7 +730,7 @@ Window {
                         Layout.fillWidth: true
                     }
                     Caption {
-                        text: download.app ? download.app.category + "  ·  " + download.app.id : ""
+                        text: download.steam ? "Jogos  ·  Valve" : download.app ? download.app.category + "  ·  " + download.app.id : ""
                         color: root.muted; font.pixelSize: 13
                         Layout.fillWidth: true
                     }
@@ -694,7 +742,9 @@ Window {
             }
             Caption {
                 Layout.fillWidth: true; color: root.muted
-                text: "A Seven Store vai baixar o aplicativo e suas dependências de um repositório assinado. É necessário acesso à internet."
+                text: download.steam
+                    ? "A Seven Store vai baixar o instalador oficial da Valve e as bibliotecas de 32 e 64 bits. Reserve 8 GiB livres, além do espaço dos jogos. Na primeira abertura, a Steam concluirá o download pela internet."
+                    : "A Seven Store vai baixar o aplicativo e suas dependências de um repositório assinado. É necessário acesso à internet."
                 wrapMode: Text.WordWrap
             }
             Caption {
@@ -710,7 +760,15 @@ Window {
             }
         }
         onOpened: cancelDownload.forceActiveFocus(Qt.TabFocusReason)
-        onAccepted: if (app) Catalog.install(app.id)
+        onAccepted: {
+            if (!app || root.busy) return
+            if (steam) {
+                if (Catalog.live || Steam.state !== "install") return
+                root.steamFeedback = true
+                root.notify("")
+                Steam.prepare()
+            } else Catalog.install(app.id)
+        }
     }
     Dialogs.FileDialog {
         acceptLabel: "Abrir"

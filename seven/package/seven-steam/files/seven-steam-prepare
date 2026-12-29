@@ -13,7 +13,7 @@ import urllib.request
 
 
 STATE = Path("/var/lib/seven-steam")
-ROOT = STATE / "trixie-v1"
+ROOT = STATE / "valve-v2"
 PROGRESS = Path("/run/seven-steam/progress")
 REVISION = "487d9833dca11a746bb161bf9c7d7277a17c41b3"
 URL = (f"https://raw.githubusercontent.com/debuerreotype/docker-debian-artifacts/"
@@ -26,7 +26,7 @@ BOTH = ("libgl1-mesa-dri", "libegl1", "libegl-mesa0", "libvulkan1",
         "libasound2-plugins", "libxrandr2", "libxss1", "libxkbcommon-x11-0",
         "libxdamage1", "libxcb-dri2-0")
 PACKAGES = [
-    "steam-installer", "steam-libs:i386", "bubblewrap", "ca-certificates",
+    "locales", "xterm", "bubblewrap", "ca-certificates",
     "curl", "dbus-daemon", "dbus-x11", "openbox", "xwayland", "xauth",
     "x11-utils", "fonts-dejavu-core", "fonts-liberation", "xz-utils", "zenity",
     "xdg-utils",
@@ -40,17 +40,31 @@ def progress(message):
     temp.replace(PROGRESS)
 
 
+# Valve's signed stable index. Only these three immutable package digests
+# are accepted, even if the upstream repository later changes.
+VALVE_POOL = "https://repo.steampowered.com/steam/pool/steam/s/steam/"
+VALVE = (
+    ("steam-launcher_1.0.0.87_amd64.deb", 20379390, "765aba9a0ed339a50226ceb614fcc9879a991ba184098bc8de920efb12c714a4"),
+    ("steam-libs-amd64_1.0.0.87_amd64.deb", 18138, "89a19f70808757c236376ec4bac7748b90a11efbe26def951c81d2b37079c56d"),
+    ("steam-libs-i386_1.0.0.87_i386.deb", 18138, "05cf84ce342c32a8bcc2fc6c146fa803ecfb339ebe0997584b324700e4a9514a"),
+)
+
+
 def download(path):
+    fetch_verified(path, URL, SIZE, SHA256)
+
+
+def fetch_verified(path, url, size, expected):
     digest = hashlib.sha256()
-    with urllib.request.urlopen(URL, timeout=90) as response, path.open("xb") as out:
-        if response.geturl() != URL:
+    with urllib.request.urlopen(url, timeout=90) as response, path.open("xb") as out:
+        if response.geturl() != url:
             raise ValueError("Unexpected runtime image redirect")
         while block := response.read(1024 * 1024):
-            if out.tell() + len(block) > SIZE:
+            if out.tell() + len(block) > size:
                 raise ValueError("runtime image too large")
             digest.update(block)
             out.write(block)
-        if out.tell() != SIZE or digest.hexdigest() != SHA256:
+        if out.tell() != size or digest.hexdigest() != expected:
             raise ValueError("runtime image checksum mismatch")
 
 
@@ -59,6 +73,11 @@ def unpack(path, root):
     # absolute symlinks. tar_filter also checks the resolved extraction path.
     with tarfile.open(path, "r:gz") as archive:
         archive.extractall(root, numeric_owner=True, filter="tar")
+    # Slim images discard translations on install. Keep the selected locale.
+    config = root / "etc/dpkg/dpkg.cfg.d/docker"
+    if config.exists():
+        with config.open("a", encoding="ascii") as options:
+            options.write("\npath-include /usr/share/locale/pt_BR/*\npath-include /usr/share/locale/pt/*\n")
     sources = root / "etc/apt/sources.list.d/debian.sources"
     sources.write_text(
         "Types: deb\nURIs: https://deb.debian.org/debian\n"
@@ -105,8 +124,21 @@ def install(root):
            "-o", "Acquire::Retries=3", "-o", "Acquire::Languages=none"]
     progress("Verificando os repositórios assinados…")
     run(*apt, "update", "--error-on=any")
-    progress("Instalando bibliotecas de 32 e 64 bits, vídeo e áudio…")
-    run(*apt, "-y", "--no-install-recommends", "install", *PACKAGES)
+    progress("Baixando e verificando a Steam oficial da Valve…")
+    installers = root / "opt/seven-valve"
+    installers.mkdir(mode=0o755, parents=True)
+    local = []
+    for name, size, expected in VALVE:
+        package = installers / name
+        fetch_verified(package, VALVE_POOL + name, size, expected)
+        package.chmod(0o644)
+        local.append("/opt/seven-valve/" + name)
+    progress("Instalando a Steam e as bibliotecas de jogos…")
+    run(*apt, "-y", "--no-install-recommends", "install", *PACKAGES, *local)
+    shutil.rmtree(installers)
+    (root / "etc/locale.gen").write_text("pt_BR.UTF-8 UTF-8\n", encoding="ascii")
+    run("/usr/sbin/locale-gen")
+
     run(*apt, "check")
     run(*apt, "clean")
     progress("Verificando o suporte a aplicativos de 32 bits…")
@@ -116,7 +148,7 @@ def install(root):
     (root / "home/seven").mkdir(exist_ok=True)
     shutil.copyfile("/usr/libexec/seven-steam-session", root / "usr/local/bin/seven-steam-session")
     (root / "usr/local/bin/seven-steam-session").chmod(0o755)
-    for command in ("games/steam", "bin/Xwayland", "bin/openbox", "bin/dbus-run-session"):
+    for command in ("bin/steam", "bin/steamdeps", "bin/Xwayland", "bin/openbox", "bin/dbus-run-session"):
         if not os.access(root / "usr" / command, os.X_OK):
             raise FileNotFoundError(command)
 
@@ -140,7 +172,7 @@ def main():
         install(root)
         # Never modify an existing installation or expose a partial one.
         root.rename(ROOT)
-    progress("Ambiente pronto para o instalador da Steam.")
+    progress("Steam pronta. Abra para atualizar o cliente da Valve.")
     return 0
 
 

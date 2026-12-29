@@ -52,7 +52,7 @@ class SteamTests(unittest.TestCase):
             usage.assert_called_once_with(Path(tmp).parent)
             usage.return_value.free = 8 * 1024**3
             self.assertEqual(status()[0], 1)
-            steam = Path(tmp) / "usr/games/steam"
+            steam = Path(tmp) / "usr/bin/steam"
             steam.parent.mkdir(parents=True)
             steam.touch()
             self.assertEqual(status()[0], 0)
@@ -96,7 +96,13 @@ class SteamTests(unittest.TestCase):
                     "libegl1", "libegl-mesa0"):
             for arch in ("amd64", "i386"):
                 self.assertIn(f"{lib}:{arch}", prepare["PACKAGES"])
-        self.assertIn("steam-installer", prepare["PACKAGES"])
+        self.assertNotIn("steam-installer", prepare["PACKAGES"])
+        self.assertEqual(prepare["VALVE_POOL"], "https://repo.steampowered.com/steam/pool/steam/s/steam/")
+        self.assertEqual(len(prepare["VALVE"]), 3)
+        for name, size, expected in prepare["VALVE"]:
+            self.assertRegex(name, r"^steam-(launcher|libs-(amd64|i386))_[0-9.]+_(amd64|i386)\.deb$")
+            self.assertRegex(expected, "^[a-f0-9]{64}$")
+            self.assertGreater(size, 10000)
         policy = (FILES / "49-seven-steam.rules").read_text()
         self.assertIn('subject.user === "seven"', policy)
         self.assertIn('action.lookup("verb") === "start"', policy)

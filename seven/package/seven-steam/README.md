@@ -4,12 +4,15 @@ Use a sessão **seven** no sistema instalado em disco. Reserve 8 GiB livres
 antes da primeira abertura e espaço adicional para jogos e versões do
 Proton. A sessão Live e o modo de recuperação recusam a preparação.
 
-Abra **Iniciar → Jogos → Preparar Steam** e confirme em **Baixar e preparar**.
-Quando terminar, selecione **Abrir Steam**. Na primeira abertura, o
-instalador do Debian pergunta se você deseja baixar o cliente
-proprietário. Confira os termos da Valve e só então confirme. O Seven
-não inclui o cliente, jogos ou credenciais. Para usar o Proton, selecione
-uma ferramenta de compatibilidade nas propriedades do jogo na Steam.
+Na Seven Store, procure **Steam** e confirme a instalação. Também é possível
+usar **Iniciar → Jogos → Preparar Steam**. A preparação baixa o lançador
+oficial da Valve e as bibliotecas steam-libs-amd64 e steam-libs-i386 do
+repositório estável da Valve, com tamanho e SHA-256 fixados no preparador.
+A versão verificada é 1.0.0.87. O cliente atualiza seus componentes na
+primeira abertura. Confira os termos da Valve antes de usar a conta.
+O Seven não inclui o cliente, jogos ou credenciais. Para usar o Proton,
+selecione a ferramenta de compatibilidade nas propriedades do jogo.
+O nome e o ícone da Steam pertencem à Valve.
 
 ## Diagnóstico
 

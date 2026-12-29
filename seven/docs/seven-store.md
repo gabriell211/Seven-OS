@@ -1,10 +1,10 @@
 # Seven Store
 
-A página Descobrir apresenta 18 aplicativos em seis categorias. O catálogo e os ícones fazem parte da imagem, por isso a pesquisa funciona sem conexão. A lista é curada. A loja não permite inserir um pacote, URL ou comando personalizado.
+A página Descobrir apresenta 19 aplicativos em seis categorias. O catálogo e os ícones fazem parte da imagem, por isso a pesquisa funciona sem conexão. A lista é curada. A loja não permite inserir um pacote, URL ou comando personalizado.
 
 Para baixar um aplicativo, selecione **Instalar** e confira o nome e a origem no diálogo. A Seven Store consulta os índices assinados e calcula as dependências e o espaço disponível. Aguarde o fim da instalação. Em **Instalados**, selecione **Abrir** para iniciar o aplicativo como usuário comum. No modo Live, o conteúdo baixado é temporário.
 
-A área **Seven OS** contém os programas que vêm com o sistema. Em **Apps Windows**, o Seven usa o Wine para instaladores locais, com verificação pelo Seven Guard. A Steam continua opcional em Jogos. O Seven Android recebe APKs do usuário.
+A área **Seven OS** contém os programas que vêm com o sistema. Em **Apps Windows**, o Seven usa o Wine para instaladores locais, com verificação pelo Seven Guard. A Steam oficial da Valve aparece no destaque, na busca e na categoria Jogos. Para instalá-la, use o sistema em disco com 8 GiB livres e conexão à internet. O download das bibliotecas e do instalador da Valve é separado das outras 18 opções. Ao abrir pela primeira vez, o próprio cliente baixa atualizações e apresenta os termos da Valve. O Seven Android recebe APKs do usuário.
 
 ## Integração técnica
 

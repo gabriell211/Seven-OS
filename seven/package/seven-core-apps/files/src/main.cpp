@@ -1,7 +1,7 @@
 #include <QLibraryInfo>
 #include <QLocale>
 #include <QTranslator>
-#ifdef SEVEN_GAMES
+#ifdef SEVEN_STEAM
 #include "Steam.hpp"
 #endif
 #ifdef SEVEN_STORE
@@ -74,7 +74,7 @@ int main(int argc, char *argv[])
     SystemInfo system;
     FileModel files;
 
-#ifdef SEVEN_GAMES
+#ifdef SEVEN_STEAM
     Steam steam;
 #endif
 #ifdef SEVEN_STORE
@@ -84,7 +84,7 @@ int main(int argc, char *argv[])
 #ifdef SEVEN_STORE
     engine.rootContext()->setContextProperty(QStringLiteral("Catalog"), &catalog);
 #endif
-#ifdef SEVEN_GAMES
+#ifdef SEVEN_STEAM
     engine.rootContext()->setContextProperty(QStringLiteral("Steam"), &steam);
 #endif
     engine.rootContext()->setContextProperty(QStringLiteral("SevenSystem"), &system);

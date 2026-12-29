@@ -10,7 +10,7 @@ import sys
 import time
 
 
-ROOT = Path("/var/lib/seven-steam/trixie-v1")
+ROOT = Path("/var/lib/seven-steam/valve-v2")
 PROGRESS = Path("/run/seven-steam/progress")
 UNIT = "seven-steam-prepare.service"
 HOME = Path("/home/seven/.local/share/seven/steam")
@@ -25,8 +25,8 @@ def status():
         return 2, "Inicie o Seven OS instalado em disco para usar a Steam."
     if not os.access(BWRAP, os.X_OK) or not Path("/usr/libexec/seven-steam-prepare").exists():
         return 2, "A imagem não inclui os componentes necessários para a Steam."
-    if (ROOT / "usr/games/steam").is_file():
-        return 0, "Ambiente pronto. Ao abrir pela primeira vez, confirme a instalação da Steam."
+    if (ROOT / "usr/bin/steam").is_file():
+        return 0, "Steam instalada. Abra para atualizar o cliente da Valve."
     storage = ROOT.parent if ROOT.parent.is_dir() else ROOT.parent.parent
     if shutil.disk_usage(storage).free < 8 * 1024**3:
         return 2, "Libere 8 GiB no sistema para instalar a Steam, além do espaço dos jogos."
@@ -71,7 +71,7 @@ def command():
         "--bind", str(HOME), "/home/seven", "--chdir", "/home/seven",
         "--clearenv", "--setenv", "PATH", "/usr/local/bin:/usr/bin:/bin:/usr/games",
         "--setenv", "HOME", "/home/seven", "--setenv", "USER", "seven",
-        "--setenv", "LANG", "C.UTF-8", "--setenv", "XDG_RUNTIME_DIR", runtime,
+        "--setenv", "LANG", "pt_BR.UTF-8", "--setenv", "LANGUAGE", "pt_BR:pt", "--setenv", "XDG_RUNTIME_DIR", runtime,
         "--setenv", "WAYLAND_DISPLAY", "wayland-0",
         "--setenv", "PULSE_SERVER", "unix:" + runtime + "/pulse/native",
         "--", "/usr/bin/dbus-run-session", "--", "/usr/local/bin/seven-steam-session",
