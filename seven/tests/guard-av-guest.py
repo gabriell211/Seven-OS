@@ -69,7 +69,7 @@ cli('scan', f'{home}/../', expected=2)
 cli('delete', '../../invalido', expected=2)
 oversized = work/'limite'
 with oversized.open('wb') as f:
-    f.truncate(129*1024**2)
+    f.truncate(257*1024**2)
 cli('--check', oversized, expected=2)
 oversized.unlink()
 passed('POLICY')

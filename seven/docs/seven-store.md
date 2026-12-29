@@ -1,6 +1,6 @@
 # Seven Store
 
-A página Descobrir apresenta 26 aplicativos em seis categorias. O catálogo e os ícones fazem parte da imagem, por isso a pesquisa funciona sem conexão. A lista é curada. A loja não permite inserir um pacote, URL ou comando personalizado.
+A página Descobrir apresenta 78 aplicativos em sete categorias. O catálogo e os ícones fazem parte da imagem, por isso a pesquisa funciona sem conexão. A lista é curada. A loja não permite inserir um pacote, URL ou comando personalizado.
 
 Para baixar um aplicativo, clique uma vez em **Instalar**. A instalação começa sem uma segunda confirmação. A Seven Store consulta os índices assinados e calcula as dependências e o espaço disponível. A consulta automática mantém o último catálogo disponível quando o espaço é insuficiente. O aviso de memória ou espaço aparece somente se você tentar instalar ou atualizar um aplicativo que não cabe. Aguarde o fim da instalação. Em **Instalados**, selecione **Abrir** para iniciar o aplicativo como usuário comum. No modo Live, o conteúdo baixado é temporário.
 
@@ -17,6 +17,34 @@ O **Discord** aparece em Internet. A loja instala o lançador oficial para Linux
 O **Visual Studio Code** vem do canal estável da Microsoft. Para navegar, você pode escolher **Brave** ou **Google Chrome** na categoria Internet. A integração do escudo no Seven Browser é específica desse navegador. O firewall de rede continua ativo para os demais.
 
 **AnyDesk** e **TeamViewer** incluem serviços do fabricante que podem iniciar no momento da instalação. Escolha Instalar apenas se quiser esse recurso. O **Seven Desk** usa a edição comum de pré-lançamento para Linux publicada no [site oficial](https://seven-desk.com/). A loja valida os manifestos, a versão, o tamanho e o SHA-256 antes de instalar o AppImage na conta atual. O Seven Guard precisa liberar esse arquivo. A aplicação é executada sem acesso administrativo. Os três clientes usam uma janela X11 separada. Compartilhamento e controle da área de trabalho Wayland inteira podem estar indisponíveis. A loja não configura senhas de acesso permanente nem inicia conexões de suporte.
+
+## Desenvolvimento
+
+Escolha **Desenvolvimento** na barra lateral e use o filtro de tipo ou a pesquisa com **Ctrl+F**. A categoria reúne 54 ferramentas. Cada cartão instala o programa selecionado e suas dependências. Os editores gráficos abrem na própria janela. As ferramentas de linha de comando abrem no Seven Terminal com o interpretador ou exemplos de uso.
+
+| Pesquise por | O que o cartão oferece |
+| --- | --- |
+| Node.js, npm ou npx | A distribuição oficial Node.js LTS para Linux x64, com npm e npx, em um só cartão |
+| GCC ou G++ | O kit C e C++ com os dois compiladores, Make e bibliotecas de desenvolvimento |
+| Rust | O compilador rustc e o Cargo. O formatador rustfmt também está disponível |
+| Python | O interpretador do sistema com suporte a ambientes virtuais. Para criar um, use `python3 -m venv .venv` |
+| Git | Cliente de terminal. O gitg oferece o histórico em uma janela |
+| PostgreSQL | Servidor local e console psql |
+| Docker | Docker Engine, cliente, Buildx e Compose |
+
+O Visual Studio Code é o editor oficial da Microsoft. O [Visual Studio 2022 e o Build Tools 2022](https://learn.microsoft.com/pt-br/visualstudio/releases/2022/system-requirements) exigem Windows. Os compiladores oferecidos para o Seven produzem programas nativos para Linux por padrão.
+
+### Node.js
+
+A loja consulta o canal LTS 26 em nodejs.org e exige um manifesto com assinatura de lançamento válida e o SHA-256 correspondente ao pacote. O Seven Guard verifica o arquivo antes da extração. A instalação fica na conta do usuário, em `~/.local/share/seven/nodejs`. Os comandos `node`, `npm` e `npx` usam a mesma versão. Para conferir, abra um terminal novo e execute `node --version` e `npm --version`. Outros aplicativos podem exigir pacotes do sistema em /usr/bin. O cartão oficial não substitui esses arquivos.
+
+Node.js® é uma marca registrada da OpenJS Foundation. O [ícone oficial](https://nodejs.org/en/about/branding) identifica o software disponível e não indica patrocínio ou endosso da fundação.
+
+### Serviços locais
+
+O PostgreSQL prepara um banco privado no primeiro clique em **Abrir**, em `~/.local/share/seven/postgresql/17`. A conexão padrão usa um socket local, sem porta TCP. Para acessar pelo terminal, use `psql -h "$HOME/.local/share/seven/postgresql" -d postgres`. Para encerrar o servidor local, use `/usr/lib/postgresql/17/bin/pg_ctl -D "$HOME/.local/share/seven/postgresql/17" -w stop`. No modo Live, os dados são temporários.
+
+A configuração inicial do Docker Engine usa armazenamento VFS e não cria uma ponte de rede, não abre portas e não altera as regras do Seven Guard. Os contêineres ficam sem acesso externo por padrão. O armazenamento VFS faz cópias das camadas e pode ocupar mais espaço. Use `docker --version` para conferir o cliente. O acesso ao serviço, como em `sudo docker info`, pode pedir a senha administrativa. A loja não concede acesso irrestrito ao serviço. Configurações existentes são preservadas.
 
 ## Integração técnica
 

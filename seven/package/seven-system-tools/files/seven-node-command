@@ -1,0 +1,15 @@
+#!/bin/sh
+# Do not run a user's Node.js from system services or administrator processes.
+set -eu
+tool=${0##*/}
+case "$tool" in node|npm|npx) ;; *) exit 64 ;; esac
+if [ "$(/usr/bin/id -u)" = 1000 ] && [ -n "${HOME:-}" ]; then
+    dir="$HOME/.local/share/seven/nodejs/current/bin"
+    if [ -x "$dir/$tool" ]; then
+        export PATH="$dir:$PATH"
+        exec "$dir/$tool" "$@"
+    fi
+fi
+if [ -x "/usr/bin/$tool" ]; then exec "/usr/bin/$tool" "$@"; fi
+echo 'Instale o Node.js pela Seven Store.' >&2
+exit 127

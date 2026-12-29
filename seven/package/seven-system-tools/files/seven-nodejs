@@ -1,0 +1,269 @@
+#!/usr/bin/python3 -I
+# SPDX-License-Identifier: MIT
+"""Install official Linux x64 Node.js LTS and its bundled npm in a single transaction."""
+import errno
+import fcntl
+import hashlib
+import http.client
+import json
+import os
+from pathlib import Path
+import re
+import shutil
+import subprocess
+import sys
+import tarfile
+import tempfile
+import time
+import urllib.request as web
+
+BASE = Path.home() / ".local/share/seven/nodejs"
+DIST = "https://nodejs.org/dist/"
+NUMBER = r"26\.[0-9]{1,5}\.[0-9]{1,5}"
+BASELINE = "26.15.1"
+PIN = "382e7f8a496c242fcfa2063d23d7904cb5b0629a6cb059e26548f047511e41ae"
+KEYS = "/usr/share/seven-store/keyrings/node-release.gpg"
+SCAN = "/usr/bin/seven-scan"
+MAX = 100 * 1024**2
+
+
+class Failure(Exception):
+    pass
+
+
+class Official(web.HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        raise Failure("O servidor redirecionou a solicitação do Node.js.")
+
+
+def fetch(url):
+    response = web.build_opener(Official()).open(web.Request(url, headers={
+        "User-Agent": "SevenStore/1 (Linux x86_64)"}), timeout=25)
+    if response.url != url or response.status != 200:
+        response.close()
+        raise Failure("Resposta inválida do servidor do Node.js.")
+    return response
+
+
+def small(url, limit):
+    with fetch(url) as response:
+        data = response.read(limit + 1)
+    if not 0 < len(data) <= limit:
+        raise Failure("O catálogo do Node.js está incompleto.")
+    return data
+
+
+def version(name):
+    if not re.fullmatch(NUMBER, name):
+        raise ValueError("Versão inválida")
+    return tuple(map(int, name.split(".")))
+
+
+def latest(temp):
+    rows = json.loads(small(DIST + "index.json", 4*1024**2))
+    if not isinstance(rows, list):
+        raise ValueError()
+    names = [row["version"][1:] for row in rows if isinstance(row, dict)
+             and re.fullmatch("v" + NUMBER, str(row.get("version", ""))) and row.get("lts")
+             and row.get("npm") and "linux-x64" in row.get("files", [])]
+    if not names or version(max(names, key=version)) < version(BASELINE):
+        raise Failure("Não foi possível confirmar a versão de suporte prolongado do Node.js.")
+    name = max(names, key=version)
+    prefix = DIST + "v" + name + "/"
+    file = "node-v" + name + "-linux-x64.tar.xz"
+    manifest, signature = temp / "SHASUMS256.txt", temp / "SHASUMS256.txt.sig"
+    for path in (manifest, signature):
+        path.write_bytes(small(prefix + path.name, 128 * 1024))
+    result = subprocess.run(["/usr/bin/sqv", "--keyring", KEYS, "--signature-file",
+                             str(signature), str(manifest)], stdin=subprocess.DEVNULL,
+                            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=20)
+    if result.returncode:
+        raise Failure("Não foi possível confirmar a assinatura do Node.js.")
+    hashes = re.findall(r"^([0-9a-f]{64})  " + re.escape(file) + "$",
+                        manifest.read_text("ascii"), re.MULTILINE)
+    if len(hashes) != 1 or (name == BASELINE and hashes[0] != PIN):
+        raise Failure("A lista de arquivos do Node.js não corresponde à versão escolhida.")
+    marker = temp / "latest"
+    marker.write_text(name)
+    marker.replace(BASE / "latest")
+    return name, prefix + file, hashes[0]
+
+
+def valid(directory):
+    if directory.is_symlink() or not directory.is_dir():
+        return False
+    for key in ("node", "npm", "npx"):
+        program = directory / "bin" / key
+        if not (program.is_file() and os.access(program, os.X_OK)
+                and program.resolve().is_relative_to(directory.resolve())):
+            return False
+    return True
+
+
+def current():
+    try:
+        name = os.readlink(BASE / "current")
+        version(name)
+        if valid(BASE / name):
+            return name
+    except (OSError, RuntimeError, ValueError):
+        pass
+    return ""
+
+
+def status():
+    installed = current()
+    newer = False
+    if installed:
+        try:
+            file = BASE / "latest"
+            if 0 <= time.time() - file.lstat().st_mtime < 21600 and not file.is_symlink():
+                newer = version(file.read_text()) > version(installed)
+        except (OSError, ValueError):
+            pass
+    return dict(ok=True, installed=bool(installed), updateAvailable=newer)
+
+
+def progress(action, received=0, total=0):
+    # The short mutex serializes the final cancellation check and commit.
+    idle = dict(ok=True, id="nodejs", phase="idle", received=0, total=0, cancellable=False)
+    if not BASE.is_dir():
+        if action == "cancel":
+            raise Failure("Não há um download do Node.js em andamento.")
+        return idle
+    with (BASE / "display.lock").open("a") as mutex:
+        fcntl.flock(mutex, fcntl.LOCK_EX)
+        path = BASE / "transfer"
+        if action == "done":
+            path.unlink(missing_ok=True)
+            return idle
+        if action in ("progress", "cancel"):
+            state = idle
+            with (BASE / "lock").open("a") as lock:
+                try:
+                    fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                except BlockingIOError:
+                    if path.is_file() and not path.is_symlink():
+                        state = json.loads(path.read_text())
+            if action == "progress":
+                return state
+            if not state.get("cancellable"):
+                raise Failure("O download do Node.js já terminou.")
+            state.update(cancellable=False, cancelled=True)
+        else:
+            if action != "preparing" and path.exists() and json.loads(path.read_text()).get("cancelled"):
+                raise Failure("Download do Node.js cancelado.")
+            state = dict(ok=True, id="nodejs", phase=action, received=received, total=total,
+                         cancellable=action in ("preparing", "download"))
+        with tempfile.NamedTemporaryFile(dir=BASE, mode="w", delete=False) as f:
+            json.dump(state, f)
+        os.replace(f.name, path)
+        return dict(ok=True, message="Cancelamento solicitado.")
+
+
+def download(temp, name, url, expected):
+    archive = temp / "node.tar.xz"
+    if shutil.disk_usage(BASE).free < 400 * 1024**2:
+        raise Failure("Espaço insuficiente para instalar o Node.js.")
+    digest = hashlib.sha256()
+    size = 0
+    with fetch(url) as response, archive.open("xb") as output:
+        total = int(response.headers.get("Content-Length", 0))
+        if not 0 <= total <= MAX:
+            raise Failure("Tamanho inválido para o pacote Node.js.")
+        while data := response.read(512 * 1024):
+            size += len(data)
+            if size > MAX or (total and size > total):
+                raise Failure("O pacote Node.js ultrapassou o tamanho previsto.")
+            output.write(data)
+            digest.update(data)
+            progress("download", size, total)
+    if (total and size != total) or digest.hexdigest() != expected:
+        raise Failure("O arquivo do Node.js não corresponde ao manifesto assinado.")
+    if subprocess.run([SCAN, "--check", archive], timeout=235, stdin=subprocess.DEVNULL,
+                      stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL).returncode:
+        raise Failure("O Seven Guard não liberou o pacote do Node.js.")
+    progress("installing", size, size)
+    folder = "node-v" + name + "-linux-x64"
+    unpacked = temp / "unpacked"
+    unpacked.mkdir(mode=0o700)
+    with tarfile.open(archive, "r:xz") as package:
+        count = 0
+        for n, entry in enumerate(package):
+            count += entry.size
+            if (n >= 48000 or count > 280 * 1024**2 or
+                    entry.name.split("/")[0] != folder or ".." in Path(entry.name).parts):
+                raise Failure("Conteúdo inesperado no pacote do Node.js.")
+            package.extract(entry, unpacked, filter="data")
+    source = unpacked / folder
+    if not valid(source):
+        raise Failure("O Node.js, o npm ou o npx está ausente.")
+    # A prior interrupted transaction may have left this version unlinked.
+    if (BASE / name).exists() or (BASE / name).is_symlink():
+        (BASE / name).rename(temp / "incomplete")
+    source.rename(BASE / name)
+    link = temp / "current"
+    link.symlink_to(name)
+    link.replace(BASE / "current")
+
+
+def run(action):
+    if os.getresuid() != (1000, 1000, 1000):
+        raise Failure("Abra a loja na conta do Seven OS.")
+    if action == "status":
+        return status()
+    if action in ("progress", "cancel"):
+        return progress(action)
+    old = current()
+    if action == "launch" and old:
+        proc = subprocess.Popen(["/usr/libexec/seven-terminal-vte", "--ferramenta", "nodejs"],
+                                start_new_session=True, stdin=subprocess.DEVNULL,
+                                stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        try:
+            if proc.wait(timeout=1):
+                raise Failure("Não foi possível iniciar o terminal.")
+        except subprocess.TimeoutExpired:
+            pass
+        return dict(ok=True, message="Abrindo o Node.js…")
+    if action not in ("install", "update", "refresh") or (action != "install" and not old):
+        raise Failure("Instale o Node.js pela Seven Store.")
+    BASE.mkdir(mode=0o700, parents=True, exist_ok=True)
+    if action == "refresh":
+        with tempfile.TemporaryDirectory(dir=BASE) as stage:
+            latest(Path(stage))
+        return dict(ok=True, message="Versão do Node.js consultada.")
+    with (BASE / "lock").open("a") as lock:
+        try:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            raise Failure("Já há uma operação do Node.js em andamento.") from None
+        old = current()
+        if action == "install" and old:
+            return dict(ok=True, message="O Node.js já está instalado.")
+        progress("preparing")
+        try:
+            with tempfile.TemporaryDirectory(dir=BASE) as stage:
+                temp = Path(stage)
+                name, url, expected = latest(temp)
+                if old and version(old) >= version(name):
+                    return dict(ok=True, message="O Node.js está atualizado.")
+                download(temp, name, url, expected)
+        finally:
+            progress("done")
+    return dict(ok=True, message="Node.js atualizado." if old else "Node.js instalado com npm e npx.")
+
+
+if __name__ == "__main__":
+    os.umask(0o077)
+    try:
+        result = run(sys.argv[1] if len(sys.argv) == 2 else "")
+    except Failure as error:
+        result = dict(ok=False, message=str(error))
+    except (OSError, ValueError, EOFError, TypeError, RuntimeError, tarfile.TarError,
+            http.client.HTTPException, subprocess.SubprocessError) as error:
+        message = "Não foi possível concluir a operação do Node.js. Confira a conexão."
+        if getattr(error, "errno", None) in (errno.ENOSPC, errno.EDQUOT):
+            message = "Espaço insuficiente para instalar o Node.js."
+        result = dict(ok=False, message=message)
+    print(json.dumps(result, ensure_ascii=False))
+    sys.exit(0 if result["ok"] else 1)

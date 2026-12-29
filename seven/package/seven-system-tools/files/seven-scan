@@ -29,7 +29,7 @@ def main(args):
         if action == 'scan' and arg:
             arg = os.path.abspath(arg)
         with socket.socket(socket.AF_UNIX, socket.SOCK_SEQPACKET) as sock:
-            sock.settimeout(85 if action in ('check', 'restore', 'recover') else 24)
+            sock.settimeout(225 if action in ('check', 'restore', 'recover') else 24)
             sock.connect('/run/seven-antivirus/control.sock')
             sock.sendmsg([json.dumps({'action': action, 'arg': arg}).encode()], fds)
             data, _, flags, _ = sock.recvmsg(196608)

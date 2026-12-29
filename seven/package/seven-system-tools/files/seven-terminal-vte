@@ -126,6 +126,12 @@ if len(sys.argv) == 3 and sys.argv[1] == "--folder":
     candidate = os.path.realpath(sys.argv[2])
     if os.path.dirname(candidate) == folder and os.path.isdir(candidate):
         folder = candidate
-terminal.spawn_async(Vte.PtyFlags.DEFAULT, folder, ["/bin/bash", "-l"],
+argv = ["/bin/bash", "-l"]
+if len(sys.argv) == 3 and sys.argv[1] == "--ferramenta":
+    if sys.argv[2] == "nodejs":
+        argv = ["/usr/local/bin/node", "-i"]
+    else:
+        argv = ["/usr/bin/seven-catalog", "--console", sys.argv[2]]
+terminal.spawn_async(Vte.PtyFlags.DEFAULT, folder, argv,
                      None, GLib.SpawnFlags.DEFAULT, None, None, -1, None, started)
 Gtk.main()

@@ -2,6 +2,7 @@ import QtQuick
 import QtQuick.Window
 import QtQuick.Controls
 import QtQuick.Layouts
+import "Development.js" as Development
 
 Window {
     id: root
@@ -34,10 +35,9 @@ Window {
     readonly property var storeApps: {
         if (!Catalog.available || !Catalog.apps.length) return []
         const apps = Catalog.apps
-        // Order only entries returned by the service. Some publishers may not
-        // offer an official package for the current system.
+        // Order only entries returned by the service. Node.js includes npm.
         const first = ["discord", "anydesk", "teamviewer", "seven-desk", "code",
-                       "brave-browser", "google-chrome-stable"]
+                       "brave-browser", "google-chrome-stable", "nodejs"]
         const promoted = first.map(id => apps.find(app => app.id === id)).filter(app => !!app)
         return [steamApp].concat(promoted, apps.filter(app => app.id !== "steam" && !first.includes(app.id)))
     }
@@ -47,7 +47,8 @@ Window {
     readonly property int updates: Catalog.apps.filter(app => app.updateAvailable).length
     readonly property var categories: [
         ["Produtividade", "edit"], ["Multimídia", "play"], ["Criação", "palette"],
-        ["Internet", "globe"], ["Utilitários", "grid"], ["Jogos", "star"]
+        ["Internet", "globe"], ["Desenvolvimento", "development"],
+        ["Utilitários", "grid"], ["Jogos", "star"]
     ]
     readonly property var nativeApps: [
         { title: "Seven Browser", description: "Navegue na web e organize seus favoritos.", command: "seven-browser" },
@@ -64,9 +65,11 @@ Window {
     property string notice: ""
     property bool failed: false
     readonly property string query: normalize(search.text)
+    readonly property var toolGroups: ["Todos os tipos"].concat(Development.groups(storeApps))
+    property string toolGroup: ""
     readonly property var searchAliases: ({
         "anydesk": "any desk", "teamviewer": "team viewer",
-        "seven-desk": "sevendesk", "code": "vs code vscode vs-code",
+        "seven-desk": "sevendesk",
         "brave-browser": "brave browser bravebrowser navegador brave",
         "google-chrome-stable": "googlechrome chrome stable navegador chrome"
     })
@@ -82,8 +85,11 @@ Window {
         else if (page === "Seven OS") list = nativeApps
         else if (page === "Instalados") list = store.concat(nativeApps).filter(app => installed(app))
         else list = store.filter(app => app.category === page)
+        if (page === "Desenvolvimento" && toolGroup && toolGroups.includes(toolGroup))
+            list = list.filter(app => Development.profile(app).group === toolGroup)
         return !query ? list : list.filter(app => normalize([
-            app.title, app.description, app.id || "", app.category || "Seven OS", searchAliases[app.id] || ""
+            app.title, app.description, app.id || "", app.category || "Seven OS", searchAliases[app.id] || "",
+            Development.searchTerms(app)
         ].join(" ")).includes(query))
     }
     readonly property var highlights: ["steam", "discord", "vlc", "inkscape", "libreoffice-writer"].map(
@@ -165,6 +171,7 @@ Window {
     }
     function selectPage(name) {
         suggestions = false
+        toolGroup = ""
         search.clear()
         page = name
         grid.currentIndex = items.length ? 0 : -1
@@ -242,6 +249,50 @@ Window {
         verticalAlignment: Text.AlignVCenter
     }
 
+    component AppIcon: Item {
+        id: artwork
+        required property var app
+        readonly property var tool: Development.profile(app)
+        readonly property string label: tool ? tool.label : ""
+        Image {
+            id: symbol
+            anchors.fill: parent
+            source: artwork.app && !artwork.label ? root.icon(artwork.app) : ""
+            sourceSize.height: 112
+            fillMode: Image.PreserveAspectFit
+        }
+        Image {
+            anchors.fill: parent
+            visible: symbol.status === Image.Error
+            source: visible ? "qrc:/seven/icons/seven-store.svg" : ""
+            sourceSize: Qt.size(96, 96)
+        }
+        Rectangle {
+            id: monogram
+            visible: !!artwork.label
+            anchors.fill: parent
+            anchors.margins: 1
+            radius: width * .26
+            border.color: "#42ffffff"
+            readonly property color tint: artwork.tool ? artwork.tool.color : root.surface
+            gradient: Gradient {
+                GradientStop { position: 0; color: Qt.lighter(monogram.tint, 1.32) }
+                GradientStop { position: 1; color: Qt.darker(monogram.tint, 1.15) }
+            }
+            Caption {
+                anchors.fill: parent
+                anchors.margins: 3
+                text: artwork.label
+                color: "#ffffff"
+                horizontalAlignment: Text.AlignHCenter
+                font.pixelSize: Math.round(parent.width * .5)
+                font.weight: Font.Bold
+                fontSizeMode: Text.HorizontalFit
+                minimumPixelSize: 12
+            }
+        }
+    }
+
     component ActionButton: AbstractButton {
         id: action
         property bool primary: false
@@ -313,25 +364,28 @@ Window {
         }
         contentItem: Item {
             Image {
-                x: 12; width: 18; height: width
+                x: root.compact ? 9 : 12; width: 18; height: width
                 anchors.verticalCenter: parent.verticalCenter
                 source: root.glyph(nav.symbol, false)
                 sourceSize: Qt.size(40, 40)
             }
             Caption {
-                x: 40
+                x: root.compact ? 36 : 40
+                width: parent.width - x - 8
                 anchors.verticalCenter: parent.verticalCenter
                 text: nav.text
                 color: nav.active ? root.highlight : root.ink
                 font.weight: nav.active ? Font.DemiBold : Font.Normal
                 font.pixelSize: root.compact ? 13 : 14
+                fontSizeMode: Text.HorizontalFit
+                minimumPixelSize: 12
             }
         }
     }
 
     Rectangle {
         id: rail
-        width: root.compact ? 161 : 190
+        width: root.compact ? 176 : 190
         height: parent.height
         color: root.light ? "#ffffff" : "#111d34"
         Rectangle { width: 1; height: parent.height; anchors.right: parent.right; color: root.line }
@@ -363,9 +417,10 @@ Window {
             Column {
                 id: sections
                 x: 10; spacing: root.height < 455 ? 1 : 3
+                readonly property int rowCount: Catalog.available ? 3 + root.categories.length : 1
+                readonly property int labelHeight: categoryLabel.visible ? categoryLabel.height + spacing : 0
                 readonly property int rowHeight: Math.max(26, Math.min(root.compact ? 36 : 40,
-                    Math.floor((navigation.height - (categoryLabel.visible ? categoryLabel.height : 0)
-                                - spacing * (categoryLabel.visible ? 9 : 8)) / 9)))
+                    Math.floor((navigation.height - labelHeight + spacing) / rowCount) - spacing))
                 Nav { symbol: "home"; text: "Descobrir"; visible: Catalog.available }
                 Nav { symbol: "check"; text: "Instalados"; visible: Catalog.available }
                 Nav { symbol: "apps"; text: "Seven OS" }
@@ -483,7 +538,7 @@ Window {
                 Layout.preferredWidth: 525
                 Layout.maximumWidth: 525
                 Layout.preferredHeight: 40
-                leftPadding: 41; rightPadding: 38
+                leftPadding: 41; rightPadding: text.length ? 38 : 14
                 focus: true
                 placeholderText: root.page === "Descobrir" ? "Pesquisar aplicativos" : "Pesquisar em " + root.page
                 Accessible.name: placeholderText
@@ -627,12 +682,10 @@ Window {
                                 onRunningChanged: if (!running) ring.rotation = 0
                             }
                         }
-                        Image {
+                        AppIcon {
                             anchors.centerIn: parent
                             width: Math.round(parent.width * .67); height: width
-                            sourceSize: Qt.size(136, 136)
-                            source: root.activeApp ? root.icon(root.activeApp) : ""
-                            fillMode: Image.PreserveAspectFit
+                            app: root.activeApp
                         }
                     }
                     ColumnLayout {
@@ -800,6 +853,58 @@ Window {
                         text: root.suggestions ? "Sugestões para você" : root.query ? "Resultados da busca"
                             : root.page === "Descobrir" ? "Todos os aplicativos" : root.page
                         font.pixelSize: root.compact ? 18 : 20; font.bold: true
+                        fontSizeMode: Text.HorizontalFit
+                        minimumPixelSize: 15
+                    }
+                    ComboBox {
+                        id: groupPicker
+                        visible: root.page === "Desenvolvimento" && !root.suggestions && root.toolGroups.length > 2
+                        Layout.preferredWidth: root.compact ? 128 : 166
+                        Layout.rightMargin: root.compact ? 2 : 8
+                        Layout.preferredHeight: 32
+                        Accessible.name: "Tipo de ferramenta"
+                        model: root.toolGroups
+                        currentIndex: Math.max(0, root.toolGroups.indexOf(root.toolGroup))
+                        leftPadding: 10; rightPadding: 24
+                        font.pixelSize: root.compact ? 12 : 13
+                        palette.base: root.surface
+                        palette.window: root.surface
+                        background: Rectangle {
+                            radius: 9; color: root.surface
+                            border.color: groupPicker.activeFocus || groupPicker.hovered ? root.accent : root.line
+                        }
+                        contentItem: Caption {
+                            text: groupPicker.displayText
+                            font: groupPicker.font
+                            color: root.toolGroup ? root.highlight : root.ink
+                        }
+                        indicator: Image {
+                            x: groupPicker.width - 21; y: (groupPicker.height - height) / 2
+                            width: 14; height: 14
+                            source: root.glyph("chevron", false)
+                            sourceSize: Qt.size(32, 32)
+                            rotation: groupPicker.popup.visible ? -90 : 90
+                        }
+                        delegate: ItemDelegate {
+                            required property string modelData
+                            required property int index
+                            width: groupPicker.width - 2; height: 32
+                            text: modelData
+                            highlighted: groupPicker.highlightedIndex === index
+                            background: Rectangle {
+                                color: parent.highlighted ? Qt.alpha(root.accent, .15) : root.surface
+                            }
+                            contentItem: Caption {
+                                text: parent.text
+                                font.pixelSize: 13
+                                color: parent.highlighted ? root.highlight : root.ink
+                            }
+                        }
+                        onActivated: index => {
+                            root.toolGroup = index > 0 ? root.toolGroups[index] : ""
+                            grid.currentIndex = root.items.length ? 0 : -1
+                            grid.positionViewAtBeginning()
+                        }
                     }
                     Caption {
                         text: grid.count === 1 ? "1 aplicativo" : grid.count + " aplicativos"
@@ -833,19 +938,10 @@ Window {
                     border.color: tile.selected || tile.hovered ? root.accent : root.line
                 }
                 contentItem: Item {
-                    Image {
-                        id: tileIcon
+                    AppIcon {
                         x: 14; y: 13
                         width: 43; height: width
-                        sourceSize: Qt.size(98, 98)
-                        source: root.icon(tile.modelData)
-                        visible: tileIcon.status !== Image.Error
-                    }
-                    Image {
-                        visible: tileIcon.status === Image.Error
-                        anchors.fill: tileIcon
-                        source: visible ? "qrc:/seven/icons/seven-store.svg" : ""
-                        sourceSize: Qt.size(96, 96)
+                        app: tile.modelData
                     }
                     Caption {
                         x: 67; y: 13

@@ -35,17 +35,82 @@ APPS = {
     "thunderbird": ("Thunderbird", "Reúna contas de e-mail, contatos e calendários.", "Internet", "thunderbird", "thunderbird-l10n-pt-br", "hunspell-pt-br"),
     "filezilla": ("FileZilla", "Transfira arquivos por FTP, FTPS ou SFTP.", "Internet", "filezilla"),
     "keepassxc": ("KeePassXC", "Organize suas senhas em um cofre local.", "Utilitários", "org.keepassxc.KeePassXC", "qtwayland5", "qttranslations5-l10n"),
-    "geany": ("Geany", "Edite código e organize projetos de programação.", "Utilitários", "geany"),
+    "geany": ("Geany", "Edite código e organize projetos de programação.", "Desenvolvimento", "geany"),
     "galculator": ("Galculator", "Faça contas simples e cálculos científicos.", "Utilitários", "galculator"),
     "gnome-mines": ("Minas", "Use as pistas para localizar as minas do tabuleiro.", "Jogos", "org.gnome.Mines"),
     "gnome-sudoku": ("Sudoku", "Complete as grades em diferentes níveis de dificuldade.", "Jogos", "org.gnome.Sudoku"),
     "gnome-mahjongg": ("Mahjongg", "Combine pares de peças para limpar o tabuleiro.", "Jogos", "org.gnome.Mahjongg"),
     "anydesk": ("AnyDesk", "Acesso remoto com janela isolada. Instala o serviço da AnyDesk.", "Internet", "anydesk"),
     "teamviewer": ("TeamViewer", "Suporte remoto em janela isolada. Instala o serviço do TeamViewer.", "Internet", "com.teamviewer.TeamViewer"),
-    "code": ("Visual Studio Code", "Edite e depure código com o editor oficial da Microsoft.", "Utilitários", "com.microsoft.VSCode"),
+    "code": ("Visual Studio Code", "Edite e depure código com o editor oficial da Microsoft.", "Desenvolvimento", "com.microsoft.VSCode"),
     "brave-browser": ("Brave", "Navegue com o bloqueador de rastreadores e anúncios do Brave.", "Internet", "brave-browser"),
     "google-chrome-stable": ("Google Chrome", "Navegue e sincronize favoritos com sua conta Google.", "Internet", "google-chrome"),
 }
+
+# The package name selects the program. No command or path comes from the client.
+# Entries contain a title, a description, a program in /usr/bin and fixed extras.
+DEV = {
+    "python3-venv": ("Python 3", "Use o interpretador e crie ambientes isolados com venv e pip.", "python3"),
+    "git": ("Git", "Gerencie versões, branches e repositórios de código.", "git"),
+    "build-essential": ("C e C++", "Compile programas com GCC, G++, Make e bibliotecas de desenvolvimento.", "g++"),
+    "cargo": ("Rust e Cargo", "Compile projetos em Rust e gerencie suas dependências com Cargo.", "cargo", "rustc", "gcc", "libc6-dev"),
+    "docker.io": ("Docker Engine", "Crie contêineres locais com Buildx e Compose. O serviço requer acesso administrativo.", "docker", "docker-cli", "docker-buildx", "docker-compose"),
+    "postgresql": ("PostgreSQL", "Crie bancos de dados locais e execute consultas no psql.", "psql"),
+    "cmake": ("CMake", "Configure e compile projetos em C e C++ com o kit GCC.", "cmake", "build-essential"),
+    "sqlite3": ("SQLite", "Consulte e altere bancos de dados SQL no terminal.", "sqlite3"),
+    "sqlitebrowser": ("DB Browser for SQLite", "Explore tabelas e edite bancos SQLite em uma janela.", "sqlitebrowser"),
+    "idle": ("IDLE", "Escreva, execute e depure código Python em uma janela.", "idle"),
+    "python3-pip": ("pip", "Instale bibliotecas nos ambientes virtuais do Python.", "pip3", "python3-venv"),
+    "python3-dev": ("Python • extensões", "Compile extensões nativas com os cabeçalhos do Python.", "python3-config", "build-essential"),
+    "golang-go": ("Go", "Crie serviços e programas de linha de comando com Go.", "go"),
+    "default-jdk": ("OpenJDK", "Compile e execute programas Java com o JDK.", "javac"),
+    "maven": ("Apache Maven", "Organize dependências e a compilação de projetos Java.", "mvn", "default-jdk"),
+    "gradle": ("Gradle", "Automatize a compilação e os testes de projetos Java.", "gradle", "default-jdk"),
+    "php-cli": ("PHP", "Execute scripts PHP e teste páginas localmente.", "php"),
+    "composer": ("Composer", "Gerencie pacotes e dependências de projetos PHP.", "composer"),
+    "ruby-full": ("Ruby", "Crie scripts e explore a linguagem no console interativo.", "ruby"),
+    "lua5.4": ("Lua", "Teste scripts no interpretador interativo Lua.", "lua5.4"),
+    "perl": ("Perl", "Processe texto e automatize tarefas com scripts Perl.", "perl"),
+    "clang": ("Clang", "Compile C e C++ com as ferramentas LLVM.", "clang"),
+    "gdb": ("GDB", "Depure programas nativos com pontos de parada.", "gdb"),
+    "valgrind": ("Valgrind", "Analise o uso de memória dos seus programas.", "valgrind"),
+    "ninja-build": ("Ninja", "Compile projetos definidos por arquivos de construção Ninja.", "ninja"),
+    "meson": ("Meson", "Configure projetos para compilação com Ninja.", "meson", "ninja-build", "build-essential"),
+    "gitg": ("gitg", "Visualize o histórico de alterações em repositórios Git.", "gitg"),
+    "vim": ("Vim", "Edite código no terminal com atalhos de teclado.", "vim"),
+    "neovim": ("Neovim", "Programe com o editor de terminal extensível em Lua.", "nvim"),
+    "emacs-gtk": ("GNU Emacs", "Edite arquivos e desenvolva projetos em um editor extensível.", "emacs"),
+    "codeblocks": ("Code::Blocks", "Desenvolva projetos C e C++ em um ambiente gráfico com GCC.", "codeblocks", "build-essential"),
+    "qtcreator": ("Qt Creator", "Desenvolva interfaces e aplicativos Qt em C++ e QML.", "qtcreator", "build-essential", "cmake", "qt6-base-dev"),
+    "kdevelop": ("KDevelop", "Navegue pelo código e organize projetos C e C++.", "kdevelop", "build-essential", "cmake"),
+    "gnome-builder": ("Builder", "Crie e depure aplicativos com GTK.", "gnome-builder"),
+    "podman": ("Podman", "Gerencie imagens e contêineres locais pela linha de comando.", "podman", "uidmap", "passt", "fuse-overlayfs"),
+    "redis-server": ("Redis", "Armazene dados em memória e consulte chaves localmente.", "redis-cli"),
+    "mariadb-client": ("MariaDB • cliente", "Consulte servidores MariaDB e MySQL pelo terminal.", "mariadb"),
+    "jq": ("jq", "Filtre e transforme documentos JSON em scripts.", "jq"),
+    "shellcheck": ("ShellCheck", "Encontre problemas em scripts de terminal.", "shellcheck"),
+    "yarnpkg": ("Yarn", "Gerencie dependências de projetos JavaScript.", "yarnpkg"),
+    "gh": ("GitHub CLI", "Trabalhe com repositórios e revisões do GitHub no terminal.", "gh"),
+    "subversion": ("Subversion", "Gerencie versões de arquivos com o cliente SVN.", "svn"),
+    "jupyter-notebook": ("Jupyter Notebook", "Combine código Python, resultados e anotações no navegador.", "jupyter-notebook"),
+    "r-base": ("R", "Explore dados e faça cálculos estatísticos no console R.", "R"),
+    "mono-devel": ("Mono e C#", "Compile e execute projetos C# no Seven OS.", "mcs"),
+    "nasm": ("NASM", "Monte programas em linguagem de montagem x86.", "nasm"),
+    "gfortran": ("GNU Fortran", "Compile programas e projetos científicos em Fortran.", "gfortran"),
+    "android-sdk": ("Android SDK", "Prepare aplicativos com ferramentas de compilação Android.", "adb", "adb"),
+    "adb": ("Android Debug Bridge", "Conecte dispositivos de teste e depure aplicativos Android.", "adb"),
+    "elixir": ("Elixir", "Execute projetos Elixir e explore a linguagem no IEx.", "iex"),
+    "rustfmt": ("rustfmt", "Formate arquivos de código em Rust.", "rustfmt"),
+}
+DEV_DESKTOP = {
+    "sqlitebrowser": "sqlitebrowser", "idle": "idle", "gitg": "org.gnome.gitg",
+    "emacs-gtk": "emacs", "codeblocks": "codeblocks", "qtcreator": "org.qt-project.qtcreator",
+    "kdevelop": "org.kde.kdevelop", "gnome-builder": "org.gnome.Builder",
+    "jupyter-notebook": "jupyter-notebook",
+}
+CONSOLES = DEV.keys() - DEV_DESKTOP.keys()
+APPS.update({key: (title, desc, "Desenvolvimento", DEV_DESKTOP.get(key, exe), *extras)
+             for key, (title, desc, exe, *extras) in DEV.items()})
 
 # Each vendor key is scoped to one repository in our private APT configuration.
 # Only that vendor's product may come from it. Dependencies use the OS archive.
@@ -392,6 +457,16 @@ def refresh():
 
 
 def desktop(key):
+    if key in CONSOLES:
+        command_path = Path("/usr/bin") / DEV[key][2]
+        try:
+            binary = command_path.resolve(strict=True)
+            if (binary.is_relative_to("/usr") and trusted_file(binary)
+                    and os.access(binary, os.X_OK) and os.access("/usr/libexec/seven-terminal-vte", os.X_OK)):
+                return command_path
+        except (OSError, RuntimeError):
+            pass
+        return None
     path = DESKTOP / (app(key)[3] + ".desktop")
     try:
         info = path.stat()
@@ -429,6 +504,8 @@ def launch(key):
     env = os.environ.copy()
     if env.get("WAYLAND_DISPLAY"):
         env.update(QT_QPA_PLATFORM="wayland", MOZ_ENABLE_WAYLAND="1", SAL_USE_VCLPLUGIN="gtk3")
+    if key in CONSOLES:
+        return launch_process(["/usr/libexec/seven-terminal-vte", "--ferramenta", key], title, env)
     if key in VENDORS:
         return launch_vendor(key, title, env)
     # GIO handles desktop field codes without a shell. Close all pipes so the
@@ -452,6 +529,10 @@ def launch_vendor(key, title, env):
         argv = ["/usr/libexec/seven-win-x11", "--native", remote[key]]
     else:
         argv = [native[key], "--ozone-platform=wayland"]
+    return launch_process(argv, title, env)
+
+
+def launch_process(argv, title, env):
     try:
         proc = subprocess.Popen(argv, env=env, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
                                 stderr=subprocess.DEVNULL, start_new_session=True)
@@ -462,6 +543,85 @@ def launch_vendor(key, title, env):
     except OSError:
         raise Problem("Não foi possível abrir o aplicativo.") from None
     return answer(True, f"Abertura de {title} solicitada.")
+
+
+def console(key):
+    if os.geteuid() == 0 or key not in CONSOLES or not desktop(key):
+        raise Problem("Ferramenta indisponível nesta sessão.")
+    title, _, name, *_ = DEV[key]
+    print(f"\033[1;36m{title}\033[0m", flush=True)
+    if key == "postgresql":
+        postgres_console()
+        return
+    interactive = {
+        "python3-venv": ["python3", "-q"],
+        "sqlite3": ["sqlite3"], "vim": ["vim"], "neovim": ["nvim"],
+        "lua5.4": ["lua5.4"], "r-base": ["R", "--vanilla"], "elixir": ["iex"],
+        "php-cli": ["php", "-a"], "ruby-full": ["irb"],
+    }
+    if key in interactive:
+        argv = interactive[key]
+        os.execv("/usr/bin/" + argv[0], argv)
+    suggestions = {
+        "docker.io": "docker --version   •   sudo docker info   •   docker compose version",
+        "build-essential": "gcc --version   •   g++ --version   •   make --version",
+        "cargo": "rustc --version   •   cargo new projeto   •   cargo run",
+        "android-sdk": "adb version   •   adb devices",
+        "python3-pip": "python3 -m venv .venv   •   . .venv/bin/activate   •   pip --version",
+        "default-jdk": "java -version   •   javac -version",
+        "golang-go": "go version   •   go help",
+        "redis-server": "redis-cli ping",
+        "git": "git --version   •   git status   •   git help",
+        "mono-devel": "mcs --version   •   mono --version",
+    }
+    print("Comandos para começar", suggestions.get(key, name + " --help"), sep="\n", flush=True)
+    os.execv("/bin/bash", ["bash", "-l"])
+
+
+def postgres_console():
+    # Run as the desktop account. Never add a system-wide login or listen on TCP.
+    if os.geteuid() == 0:
+        raise Problem("O banco local não deve ser iniciado como administrador.")
+    tools = Path("/usr/lib/postgresql/17/bin")
+    base = Path.home() / ".local/share/seven/postgresql"
+    base.mkdir(mode=0o700, parents=True, exist_ok=True)
+    st = base.lstat()
+    if not stat.S_ISDIR(st.st_mode) or st.st_uid != os.geteuid() or st.st_mode & 0o077:
+        raise Problem("A pasta pessoal do PostgreSQL precisa ser privada.")
+    data = base / "17"
+    if not re.fullmatch(r"/[A-Za-z0-9_./-]{1,79}", str(base)):
+        raise Problem("Caminho inválido para o banco de dados local.")
+    with (base / "start.lock").open("a") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        if not (data / "PG_VERSION").is_file():
+            subprocess.run([tools / "initdb", "-D", data, "--auth-local=peer", "--auth-host=reject",
+                            "--locale=C.UTF-8", "--encoding=UTF8"], check=True, stdout=subprocess.DEVNULL)
+        ctl = [tools / "pg_ctl", "-D", data]
+        if subprocess.run([*ctl, "status"], stdout=subprocess.DEVNULL).returncode:
+            subprocess.run([*ctl, "-l", base / "servidor.log", "-w", "start", "-o",
+                            f"-k {base} -c listen_addresses= -c unix_socket_permissions=0700"],
+                           check=True, stdout=subprocess.DEVNULL)
+    print("Servidor local disponível em", base, flush=True)
+    os.execv(tools / "psql", [str(tools / "psql"), "-X", "-h", str(base), "-d", "postgres"])
+
+
+def configure_local_service(key, installed):
+    # These defaults only apply to a first install. Leave existing sites alone.
+    if key == "docker.io" and not ({"docker.io", "docker-ce"} & installed.keys()):
+        path = Path("/etc/docker/daemon.json")
+        config = json.dumps({"bridge": "none", "iptables": False, "ip6tables": False,
+                             "ip-forward": False, "ip-masq": False, "storage-driver": "vfs"}) + "\n"
+    elif key == "postgresql" and "postgresql-common" not in installed:
+        path = Path("/etc/postgresql-common/createcluster.d/50-seven-local.conf")
+        config = "create_main_cluster = false\n"
+    else:
+        return
+    path.parent.mkdir(parents=True, exist_ok=True)
+    try:
+        with path.open("x", encoding="utf-8") as out:
+            out.write(config)
+    except FileExistsError:
+        pass
 
 
 def vendor_options(key, options, combined):
@@ -728,6 +888,8 @@ def transaction(key, updating):
     if dpkg_revision() != before:
         raise Problem("O sistema de pacotes mudou durante o download. Tente novamente.")
     ACTIVE.commit()
+    if not updating and key in ("docker.io", "postgresql"):
+        configure_local_service(key, installed)
     if key == "code":
         configure_code()
     elif key in ("google-chrome-stable", "brave-browser"):
@@ -918,13 +1080,15 @@ def serve():
 
 # User-only packages are never accepted by the administrative socket.
 DISCORD = Path("/usr/libexec/seven-discord")
+NODEJS = Path("/usr/libexec/seven-nodejs")
 SEVEN_DESK = Path("/usr/libexec/seven-desk")
 USER_TIMEOUT = {"status": 25, "refresh": 65, "install": 420, "update": 420,
                 "launch": 20, "progress": 25, "cancel": 25}
 
 
 def user_apps():
-    return {"discord": (DISCORD, "Discord", "Converse por voz, vídeo e texto com seus amigos."),
+    return {"nodejs": (NODEJS, "Node.js", "Execute JavaScript com o Node.js LTS oficial. Inclui npm e npx."),
+            "discord": (DISCORD, "Discord", "Converse por voz, vídeo e texto com seus amigos."),
             "seven-desk": (SEVEN_DESK, "Seven Desk", "Suporte remoto em janela isolada com a edição oficial do Seven Desk.")}
 
 
@@ -962,8 +1126,7 @@ def user_app(key, action):
 
 
 def user_status(key):
-    # Both helpers create an atomic "current" marker only on commit. On a
-    # fresh system there is no reason to start two more Python interpreters.
+    # Helpers publish "current" only on commit. Avoid starting extra interpreters on a fresh system.
     marker = Path.home() / ".local/share/seven" / key / "current"
     try:
         marker.lstat()
@@ -984,7 +1147,7 @@ def client_listing():
         states = {key: pool.submit(user_status, key) for key in present}
         for key, (_, title, description) in present.items():
             state = states[key].result()
-            item = dict(id=key, title=title, category="Internet", description=description,
+            item = dict(id=key, title=title, category="Desenvolvimento" if key == "nodejs" else "Internet", description=description,
                         installed=False, updateAvailable=False)
             if state["ok"]:
                 item.update(installed=state["installed"],
@@ -1034,7 +1197,15 @@ def main(args):
 
 
 if __name__ == "__main__":
-    if sys.argv[1:] == ["--serve"] and os.geteuid() == 0:
+    if len(sys.argv) == 3 and sys.argv[1] == "--console":
+        try:
+            console(sys.argv[2])
+        except (Problem, OSError, subprocess.SubprocessError) as err:
+            print("Não foi possível abrir a ferramenta de desenvolvimento.", err, file=sys.stderr)
+            if sys.stdin.isatty():
+                input("Pressione Enter para sair.")
+            sys.exit(1)
+    elif sys.argv[1:] == ["--serve"] and os.geteuid() == 0:
         serve()
     else:
         value = safe_call(main, sys.argv[1:])

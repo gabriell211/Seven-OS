@@ -31,6 +31,7 @@ file(GLOB seven_wallpapers CONFIGURE_DEPENDS "${seven_shared}/wallpapers/*")
 
 function(add_seven_app target qml_file)
     qt_add_executable(${target} src/main.cpp)
+    set(qml_resources "qml/${qml_file}")
     if(target STREQUAL "seven-games" OR target STREQUAL "seven-store")
         target_sources(${target} PRIVATE src/Steam.cpp src/Steam.hpp)
         target_compile_definitions(${target} PRIVATE SEVEN_STEAM)
@@ -38,6 +39,8 @@ function(add_seven_app target qml_file)
     if(target STREQUAL "seven-store")
         target_sources(${target} PRIVATE src/Catalog.cpp src/Catalog.hpp src/Transfer.cpp src/Transfer.hpp)
         target_compile_definitions(${target} PRIVATE SEVEN_STORE)
+        list(APPEND qml_resources "qml/Development.js")
+        list(FILTER seven_icons EXCLUDE REGEX "/windows(-dark)?[.]svg$")
         file(GLOB store_icons CONFIGURE_DEPENDS "store-icons/*.svg")
         qt_add_resources(${target} "seven_store_art"
             PREFIX "/seven/store"
@@ -54,7 +57,7 @@ function(add_seven_app target qml_file)
     qt_add_resources(${target} "${target}_qml"
         PREFIX "/seven"
         BASE "qml"
-        FILES "qml/${qml_file}"
+        FILES ${qml_resources}
     )
 
     qt_add_resources(${target} "${target}_icons"

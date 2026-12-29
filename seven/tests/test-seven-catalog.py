@@ -103,8 +103,14 @@ class Catalog(unittest.TestCase):
                 patch.dict(mod, installed_packages=dict, available=lambda path:True, snapshot=dict,
                            user_app=Mock(side_effect=AssertionError("unexpected subprocess"))):
             data = mod["client_listing"]()
-            self.assertEqual(len(data["apps"]), 25)
-            self.assertEqual({a["id"] for a in data["apps"][-2:]}, {"discord", "seven-desk"})
+            self.assertEqual(len(data["apps"]), 77)
+            self.assertNotIn("npm", {item["id"] for item in data["apps"]})
+            nodes = [a for a in data["apps"] if a["id"] == "nodejs"]
+            self.assertEqual(len(nodes), 1)
+            self.assertEqual(nodes[0]["category"], "Desenvolvimento")
+            self.assertIn("npm", nodes[0]["description"])
+            self.assertNotIn("nodejs", mod["APPS"])
+            self.assertEqual({a["id"] for a in data["apps"][-3:]}, {"nodejs", "discord", "seven-desk"})
             self.assertFalse(any(a["installed"] for a in data["apps"]))
             self.assertNotIn("partial", data)
 
@@ -114,13 +120,68 @@ class Catalog(unittest.TestCase):
             data = mod["main"](["list"])
         self.assertTrue(data["live"] and data["ok"])
         self.assertGreaterEqual(len(data["apps"]), 16)
-        self.assertEqual({"Multimídia", "Criação", "Internet", "Jogos", "Produtividade", "Utilitários"},
+        self.assertEqual({"Multimídia", "Criação", "Internet", "Jogos", "Produtividade", "Utilitários", "Desenvolvimento"},
                          {item["category"] for item in data["apps"]})
         self.assertEqual(["galculator"], [item["id"] for item in data["apps"] if item["installed"]])
         for item in data["apps"]:
             self.assertEqual(set(item), {"id", "title", "category", "description", "installed", "updateAvailable"})
-            self.assertRegex(item["id"], "^[a-z][a-z0-9-]+$")
+            self.assertRegex(item["id"], "^[a-z][a-z0-9+.-]+$")
             self.assertNotIn(item["id"], mod["OTHER_STORES"])
+
+    def test_dev_inventory_and_launch_routes(self):
+        consoles = set(mod["CONSOLES"])
+        desktops = set(mod["DEV_DESKTOP"])
+        self.assertEqual(len(consoles), 42)
+        self.assertEqual(len(desktops), 9)
+        self.assertTrue(consoles.isdisjoint(desktops))
+        expected = consoles | desktops | {"geany", "code"}
+        self.assertEqual(expected, {k for k, v in mod["APPS"].items() if v[2] == "Desenvolvimento"})
+        for key in consoles:
+            self.assertRegex(mod["DEV"][key][2], "^[a-zA-Z0-9+.-]+$")
+        self.assertEqual(mod["APPS"]["docker.io"][4:], ("docker-cli", "docker-buildx", "docker-compose"))
+        with patch.dict(mod, desktop=lambda k: Path("/usr/bin/tool"),
+                        installed_packages=lambda: dict.fromkeys(consoles, "1.0"),
+                        launch_process=Mock(return_value={"ok": True})), patch.object(os, "geteuid", return_value=1000):
+            for key in consoles:
+                self.assertTrue(mod["launch"](key)["ok"])
+                self.assertEqual(mod["launch_process"].call_args.args[0],
+                                 ["/usr/libexec/seven-terminal-vte", "--ferramenta", key])
+        with patch.object(os, "geteuid", return_value=0):
+            with self.assertRaises(Problem):
+                mod["console"]("cargo")
+        with patch.object(os, "geteuid", return_value=1000):
+            for key in ("code", "idle", "nodejs --eval", "../../bin/sh", "bash", "python3;ls"):
+                with self.assertRaises(Problem):
+                    mod["console"](key)
+
+    def test_dev_does_not_confuse_system_python_with_venv(self):
+        with patch.dict(mod, installed_packages=lambda: {"python3":"3.13", "perl-base":"5.4"},
+                        desktop=lambda k: Path("/usr/bin/python3"), snapshot=dict):
+            self.assertFalse(any(a["installed"] for a in mod["listing"]()["apps"]))
+        with patch.dict(mod, installed_packages=lambda: {"python3-venv":"3.13"},
+                        desktop=lambda k: None, snapshot=dict):
+            self.assertFalse(any(a["installed"] for a in mod["listing"]()["apps"]))
+
+    def test_service_defaults_are_local_and_never_replace_settings(self):
+        with tempfile.TemporaryDirectory() as folder:
+            where = Path(folder)
+            def prepare(name):
+                return where / name.lstrip("/")
+            with patch.dict(mod, Path=prepare):
+                configure = mod["configure_local_service"]
+                configure("postgresql", {"postgresql-common":"123"})
+                self.assertEqual(list(where.iterdir()), [])
+                configure("postgresql", {})
+                self.assertEqual(prepare("/etc/postgresql-common/createcluster.d/50-seven-local.conf").read_text(),
+                                 "create_main_cluster = false\n")
+                configure("docker.io", {})
+                cfg = prepare("/etc/docker/daemon.json")
+                self.assertEqual(json.loads(cfg.read_text()),
+                                 {"bridge":"none","iptables":False,"ip6tables":False,
+                                  "ip-forward":False,"ip-masq":False,"storage-driver":"vfs"})
+                cfg.write_text("{}")
+                configure("docker.io", {})
+                self.assertEqual(cfg.read_text(), "{}")
 
     def test_only_selected_actions_and_ids(self):
         with patch.object(socket, "socket", side_effect=AssertionError("no connection")):
@@ -606,15 +667,15 @@ class DiscordClient(unittest.TestCase):
         return subprocess.CompletedProcess([], 0 if fields["ok"] else 1, stdout=mod["encode"](fields) + b"\n")
 
     def test_local_status_only_and_not_an_authorized_package(self):
-        self.assertEqual(len(mod["APPS"]), 23)
+        self.assertEqual(len(mod["APPS"]), 74)
         self.assertNotIn("discord", mod["APPS"])
-        self.assertEqual(len(mod["listing"]()["apps"]), 23)
+        self.assertEqual(len(mod["listing"]()["apps"]), 74)
         for request in ("discord", "update discord"):
             with self.assertRaises(Problem):
                 mod["operation"](request)
         self.run_helper.side_effect = [self.result(ok=True, installed=True, updateAvailable=True)]
         data = mod["main"](["list"])
-        self.assertEqual(len(data["apps"]), 24)
+        self.assertEqual(len(data["apps"]), 75)
         self.assertEqual(data["apps"][-1], {
             "id": "discord", "title": "Discord", "category": "Internet",
             "description": "Converse por voz, vídeo e texto com seus amigos.",
@@ -626,7 +687,7 @@ class DiscordClient(unittest.TestCase):
     def test_never_root_or_other_account(self):
         for ids in ((0, 0, 0), (0, 1000, 0), (1000, 0, 1000), (1000, 1000, 0), (1001, 1001, 1001)):
             with patch.object(os, "getresuid", return_value=ids):
-                self.assertEqual(len(mod["main"](["list"])["apps"]), 23)
+                self.assertEqual(len(mod["main"](["list"])["apps"]), 74)
                 for action in ("install", "update", "launch", "progress", "cancel"):
                     self.assertFalse(mod["main"]([action, "discord"])["ok"])
                 self.assertTrue(mod["main"](["refresh"])["ok"])
@@ -681,7 +742,7 @@ class DiscordClient(unittest.TestCase):
         for _ in range(3):
             data = mod["main"](["list"])
             self.assertTrue(data["ok"])
-            self.assertEqual(len(data["apps"]), 24)
+            self.assertEqual(len(data["apps"]), 75)
             self.assertTrue(data["partial"])
             self.assertFalse(data["apps"][-1]["available"])
             self.assertIn("Discord", data["message"])

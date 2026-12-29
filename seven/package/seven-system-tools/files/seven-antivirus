@@ -202,7 +202,7 @@ def status():
 
 def engine(command, fd=None):
     with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as sock:
-        sock.settimeout(76 if fd is not None else 4)
+        sock.settimeout(218 if fd is not None else 4)
         sock.connect(CLAMD)
         sock.sendall(b'z' + command + b'\0')
         if fd is not None:
@@ -283,8 +283,8 @@ def readfile(fd, limit):
     raise ValueError('Tamanho excedido.')
 
 def inspect(fd, path):
-    if os.fstat(fd).st_size > 128*MIB:
-        return 2, 'Arquivo acima do limite de 128 MiB.'
+    if os.fstat(fd).st_size > 256*MIB:
+        return 2, 'Arquivo acima do limite de 256 MiB.'
     try:
         # Reopen through procfs to avoid sharing the caller's file offset.
         with open('/proc/self/fd/%d' % fd, 'rb') as source:

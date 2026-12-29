@@ -16,6 +16,11 @@ for file in var/lib/dpkg/status usr/share/keyrings/debian-archive-keyring.pgp et
 done
 install -Dm755 "$here/seven-catalog" "$root/usr/bin/seven-catalog"
 install -Dm755 "$here/seven-discord" "$root/usr/libexec/seven-discord"
+install -Dm755 "$here/seven-nodejs" "$root/usr/libexec/seven-nodejs"
+install -Dm644 "$here/vendor-keys/node-release.gpg" "$root/usr/share/seven-store/keyrings/node-release.gpg"
+for command in node npm npx; do
+    install -Dm755 "$here/seven-node-command" "$root/usr/local/bin/$command"
+done
 install -Dm755 "$here/seven-text" "$root/usr/libexec/seven-text"
 install -Dm755 "$here/seven-desk" "$root/usr/libexec/seven-desk"
 for name in anydesk teamviewer code brave-browser google-chrome-stable; do
