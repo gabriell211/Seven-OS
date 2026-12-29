@@ -1,4 +1,5 @@
 #include "Setup.hpp"
+#include <QDBusUnixFileDescriptor>
 #include <QDir>
 #include <QFile>
 #include <QFont>
@@ -8,14 +9,22 @@
 #include <QQmlContext>
 #include <QQuickItem>
 #include <QQuickWindow>
+#include <QRegularExpression>
 #include <QSettings>
 #include <QTemporaryDir>
 #include <QtTest>
+#include <fcntl.h>
+#include <sys/stat.h>
+#include <unistd.h>
 
 namespace {
 int attempts = 0, reboots = 0;
-QString status = "idle";
+QString status, encryption, advertisedLayout, requested;
+bool delivered = false;
 QVariantList submitted;
+const QByteArray sample = QByteArray(11, '7') + 'A';
+const QString example = QString::fromLatin1(sample);
+const QRegularExpression technicalNames("LUKS|APFS|ext4", QRegularExpression::CaseInsensitiveOption);
 const QByteArray inventory = R"({
  "size":5680000000,"layout":"apfs","disks":[
  {"model":"Samsung SSD 980","path":"/dev/nvme0n1","size":500100000000,"reason":"","serial":"S64A-0129","transport":"NVMe","seq":"12"},
@@ -23,6 +32,24 @@ const QByteArray inventory = R"({
  {"model":"Seven OS Live","path":"/dev/sdb","size":32000000000,"reason":"Mídia de instalação em uso","transport":"USB","seq":"4"},
  {"path":"invalido","seq":"2","reason":"","size":64000000000}
  ]})";
+
+// A comparação só retorna o resultado. Nem o descritor nem os bytes vão para o log.
+bool receivedPassphrase(const QVariantList &arguments)
+{
+    if (arguments.size() != 4) return false;
+    const auto descriptor = arguments.at(3).value<QDBusUnixFileDescriptor>();
+    if (!descriptor.isValid()) return false;
+    const int fd = descriptor.fileDescriptor();
+    struct stat info {};
+    if (fstat(fd, &info) || !S_ISFIFO(info.st_mode) || !(fcntl(fd, F_GETFD) & FD_CLOEXEC)
+        || fcntl(fd, F_SETFL, O_NONBLOCK) < 0) return false;
+    char contents[129];
+    const auto count = ::read(fd, contents, sizeof(contents));
+    char extra;
+    return count == sample.size() && QByteArrayView(contents, count) == sample
+        && ::read(fd, &extra, 1) == 0;
+}
+
 QQuickItem *item(QQuickItem *root, const QString &name)
 {
     if (root->objectName() == name) return root;
@@ -39,9 +66,29 @@ bool click(QQuickWindow *window, const QString &name)
         qWarning() << "Unavailable control" << name;
         return false;
     }
+    for (auto *ancestor = target->parentItem(); ancestor; ancestor = ancestor->parentItem()) {
+        if (ancestor->clip() && !ancestor->contains(target->mapToItem(ancestor, target->boundingRect().center()))) {
+            target->forceActiveFocus(Qt::TabFocusReason);
+            QTest::qWait(35);
+            break;
+        }
+    }
     QTest::mouseClick(window, Qt::LeftButton, {}, target->mapToScene(target->boundingRect().center()).toPoint());
     QTest::qWait(35);
     return true;
+}
+
+bool enterSample(QQuickWindow *window, const QString &name)
+{
+    if (!click(window, name)) return false;
+    auto *field = item(window->contentItem(), name);
+    if (!field || !field->hasActiveFocus() || field->property("length").toInt() != 0) return false;
+    const auto *meta = field->metaObject();
+    const auto mode = meta->property(meta->indexOfProperty("echoMode")).enumerator();
+    if (field->property("echoMode").toInt() != mode.keyToValue("Password")
+        || field->property("passwordMaskDelay").toInt() != 0) return false;
+    for (const auto key : sample) QTest::keyClick(window, key);
+    return field->property("length").toInt() == sample.size();
 }
 
 bool capture(QQuickWindow *window, const QString &name)
@@ -71,12 +118,17 @@ void Setup::request(const QString &method, const QVariantList &arguments)
     emit changed();
     m_busy = false;
     if (method == "Inspect") {
-        reply(method, QJsonDocument::fromJson(inventory).object());
+        auto result = QJsonDocument::fromJson(inventory).object();
+        result["layout"] = advertisedLayout;
+        if (!encryption.isNull()) result["encryption"] = encryption;
+        reply(method, result);
         return;
     }
-    if (method == "Start") {
+    if (method == "Start" || method == "StartEncrypted") {
         ++attempts;
-        submitted = arguments;
+        requested = method;
+        submitted = arguments.mid(0, 3);
+        delivered = receivedPassphrase(arguments);
         status = "verify";
     } else if (method == "Reboot") {
         ++reboots;
@@ -93,6 +145,74 @@ class Checks : public QObject
 {
     Q_OBJECT
 private slots:
+    void init()
+    {
+        attempts = reboots = 0;
+        delivered = false;
+        submitted.clear();
+        requested.clear();
+        status = "idle";
+        encryption = "luks2";
+        advertisedLayout = "apfs";
+    }
+
+    void passwordPolicy()
+    {
+        Setup setup(false, QDBusConnection("unused"));
+        QVERIFY(setup.validPassphrase(example));
+        QVERIFY(setup.validPassphrase(example + QString(116, '~')));
+        QVERIFY(setup.validPassphrase(example + "!"));
+        QVERIFY(!setup.validPassphrase(example.mid(1)));
+        QVERIFY(!setup.validPassphrase(example + QString(117, 'x')));
+        QVERIFY(!setup.validPassphrase(QString(12, 'x')));
+        QVERIFY(!setup.validPassphrase(QString(12, '1')));
+        for (const auto c : {0, 10, 13, 32, 127, 231})
+            QVERIFY(!setup.validPassphrase(example + QChar(c)));
+    }
+
+    void noDowngrade()
+    {
+        Setup setup(false, QDBusConnection("unused"));
+        setup.connectInstaller();
+        QVERIFY(setup.encrypted());
+        for (const auto &value : {QString(), QString(""), QString("luks1")}) {
+            encryption = value;
+            setup.connectInstaller();
+            QCOMPARE(setup.stage(), "failed");
+            QVERIFY(setup.encrypted());
+            QVERIFY(setup.error().contains("volume pessoal"));
+            QVERIFY(!setup.error().contains(technicalNames));
+            setup.choose(0);
+            setup.review();
+            setup.start("APAGAR", true, {}, {});
+            QCOMPARE(attempts, 0);
+        }
+        encryption = "luks2";
+        advertisedLayout = "ext4";
+        setup.connectInstaller();
+        QCOMPARE(setup.stage(), "failed");
+        advertisedLayout = "apfs";
+        setup.connectInstaller();
+        QCOMPARE(setup.stage(), "select");
+        QVERIFY(setup.encrypted());
+    }
+
+    void legacy()
+    {
+        encryption = QString();
+        Setup setup(false, QDBusConnection("unused"));
+        setup.connectInstaller();
+        QVERIFY(!setup.encrypted());
+        setup.choose(0);
+        setup.review();
+        setup.start("APAGAR", true, example, example);
+        QCOMPARE(attempts, 0);
+        setup.start("APAGAR", true, {}, {});
+        QCOMPARE(attempts, 1);
+        QCOMPARE(requested, "Start");
+        QVERIFY(!delivered);
+    }
+
     void install()
     {
         Setup setup(false, QDBusConnection("unused"));
@@ -102,6 +222,10 @@ private slots:
         setup.connectInstaller();
         QCOMPARE(setup.stage(), "select");
         QCOMPARE(setup.disks().size(), 3);
+        auto *volume = item(window->contentItem(), "volumeLabel");
+        QVERIFY(volume && volume->isVisible());
+        QVERIFY(volume->property("text").toString().contains("Volume pessoal protegido"));
+        QVERIFY(!volume->property("text").toString().contains(technicalNames));
         setup.choose(2);
         setup.choose(-1);
         setup.choose(99);
@@ -119,8 +243,20 @@ private slots:
         QVERIFY(!window->property("lightMode").toBool());
         QVERIFY(click(window, "continue"));
         QCOMPARE(setup.stage(), "review");
-        setup.start("APAGAR ", true);
-        setup.start("APAGAR", false);
+        auto *notice = item(window->contentItem(), "bootRequirements");
+        auto *title = item(window->contentItem(), "passphraseTitle");
+        QVERIFY(notice && notice->isVisible() && title && title->isVisible());
+        const QString requirements = notice->property("text").toString();
+        QVERIFY(requirements.contains("UEFI"));
+        QVERIFY(requirements.contains("Secure Boot ativo"));
+        QVERIFY(requirements.contains("certificado Seven OS registrado"));
+        QVERIFY(!requirements.contains(technicalNames));
+        QCOMPARE(title->property("text").toString(), "Senha do volume pessoal");
+        setup.start("APAGAR ", true, example, example);
+        setup.start("APAGAR", false, example, example);
+        setup.start("APAGAR", true, {}, {});
+        setup.start("APAGAR", true, example, example + "!");
+        setup.start("APAGAR", true, example.mid(1), example.mid(1));
         setup.reboot();
         QCOMPARE(reboots, 0);
         QCOMPARE(attempts, 0);
@@ -128,18 +264,32 @@ private slots:
         QVERIFY(click(window, "confirmation"));
         for (const auto key : QByteArray("APAGAR")) QTest::keyClick(window, key);
         QCOMPARE(window->property("word").toString(), "APAGAR");
+        auto *button = item(window->contentItem(), "continue");
+        QVERIFY(button && !button->isEnabled());
+        QVERIFY(enterSample(window, "passphrase"));
+        QVERIFY(!button->isEnabled());
+        QVERIFY(enterSample(window, "repeated"));
+        QVERIFY(button->isEnabled());
+        QTest::keyClick(window, Qt::Key_Backspace);
+        QVERIFY(!button->isEnabled());
+        QTest::keyClick(window, sample.back());
+        QVERIFY(button->isEnabled());
         QVERIFY(capture(window, "Seven-Confirmacao"));
         QVERIFY(click(window, "back"));
         QVERIFY(click(window, "continue"));
         QVERIFY(window->property("word").toString().isEmpty());
         QVERIFY(!window->property("acknowledged").toBool());
+        QVERIFY(enterSample(window, "passphrase"));
+        QVERIFY(enterSample(window, "repeated"));
         QVERIFY(click(window, "agree"));
         QVERIFY(click(window, "confirmation"));
         for (const auto key : QByteArray("APAGAR")) QTest::keyClick(window, key);
         QVERIFY(click(window, "continue"));
         QCOMPARE(setup.stage(), "verify");
+        QCOMPARE(requested, "StartEncrypted");
+        QVERIFY(delivered);
         QCOMPARE(submitted, QVariantList({"/dev/nvme0n1", "12", "INSTALL SEVEN TO /dev/nvme0n1"}));
-        setup.start("APAGAR", true);
+        setup.start("APAGAR", true, example, example);
         QCOMPARE(attempts, 1);
         status = "write";
         QTRY_COMPARE(setup.written(), 3635200000LL);
@@ -161,8 +311,6 @@ private slots:
 
     void failureAndRetry()
     {
-        attempts = 0;
-        status = "idle";
         Setup setup(false, QDBusConnection("unused"));
         QQmlApplicationEngine engine;
         auto *window = show(engine, &setup);
@@ -171,7 +319,13 @@ private slots:
         setup.connectInstaller();
         setup.choose(1);
         setup.review();
-        setup.start("APAGAR", true);
+        QVERIFY(enterSample(window, "passphrase"));
+        QVERIFY(enterSample(window, "repeated"));
+        QVERIFY(click(window, "agree"));
+        QVERIFY(click(window, "confirmation"));
+        for (const auto key : QByteArray("APAGAR")) QTest::keyClick(window, key);
+        QVERIFY(click(window, "continue"));
+        QVERIFY(delivered);
         status = "failed";
         QTRY_COMPARE(setup.stage(), "failed");
         QVERIFY(!setup.error().isEmpty());

@@ -159,6 +159,32 @@ END_TREE
 	check_identity
 }
 
+encrypt_data() (
+    mapper=seven-install-data
+    volume="/dev/mapper/$mapper"
+    [ ! -e "$volume" ] || die "O volume de destino já está em uso."
+    # No password is stored in argv, the environment, or the ISO. Each open
+    # obtains an independent position in the sealed, anonymous descriptor.
+    cryptsetup luksFormat --batch-mode --type luks2 --cipher aes-xts-plain64 \
+        --key-size 512 --pbkdf argon2id --iter-time 1800 --pbkdf-memory 131072 \
+        --pbkdf-parallel 2 --key-file "$keyfile" "$partition" ||
+        die "Falha ao criar o volume criptografado."
+    cryptsetup isLuks --type luks2 "$partition" || die "Não foi possível confirmar a proteção do volume pessoal."
+    cryptsetup open --type luks2 --disable-external-tokens --key-file "$keyfile" \
+        "$partition" "$mapper" || die "Não foi possível abrir o volume pessoal."
+    trap 'cryptsetup close "$mapper"' EXIT
+    trap 'exit 1' HUP INT TERM
+    [ -b "$volume" ] || die "Mapeamento do volume pessoal indisponível."
+    mkfs.ext4 -E nodiscard -m 0 -L SEVENDATA "$volume" ||
+        die "Falha ao formatar o volume pessoal."
+    [ "$(env blkid -p -s TYPE -o value "$volume")" = ext4 ] ||
+        die "O volume pessoal não contém ext4."
+    sync
+    cryptsetup close "$mapper" || die "Não foi possível fechar o volume pessoal."
+    trap - EXIT HUP INT TERM
+)
+
+keyfile=
 report=0
 [ "$(id -u)" -eq 0 ] || die "must run as root."
 if ! grep -Eq '(^|[[:space:]])seven\.live=1([[:space:]]|$)' /proc/cmdline && [ "${SEVEN_ALLOW_INSTALL:-0}" != "1" ]; then
@@ -181,8 +207,17 @@ case "${1:-}" in
 		fi
 		exit 0
 		;;
-	--progress)
-		[ "$#" -eq 3 ] || die "usage: seven-install --progress /dev/DISK DISKSEQ"
+	--progress|--progress-encrypted)
+		if [ "$1" = --progress-encrypted ]; then
+			[ "$#" -eq 4 ] || die "Descritor de senha ausente."
+			case "$4" in ''|0*|*[!0-9]*|?) die "Descritor de senha inválido." ;; esac
+			keyfile="/proc/self/fd/$4"
+			[ -f "$keyfile" ] || die "Senha indisponível."
+			length="$(stat -Lc %s "$keyfile")"
+			if [ "$length" -lt 12 ] || [ "$length" -gt 128 ]; then die "Tamanho de senha inválido."; fi
+		else
+			[ "$#" -eq 3 ] || die "usage: seven-install --progress /dev/DISK DISKSEQ"
+		fi
 		case "$3" in ''|0*|*[!0-9]*) die "invalid disk sequence." ;; esac
 		report=1
 		requested_sequence=$3
@@ -217,6 +252,15 @@ HELP
 		;;
 esac
 
+if [ -f /etc/seven/encrypted-install ]; then
+	[ -n "$keyfile" ] || die "Use o instalador protegido para criar a senha do volume pessoal."
+	[ -c /dev/mapper/control ] || die "O kernel não disponibilizou o mapeador de volumes."
+	[ ! -e /dev/mapper/seven-install-data ] || die "O volume de destino já está em uso."
+	command -v mkfs.ext4 >/dev/null || die "O formatador ext4 está ausente."
+	cryptsetup --version >/dev/null || die "A ferramenta de criptografia está ausente."
+elif [ -n "$keyfile" ]; then
+	die "Esta mídia não oferece instalação protegida."
+fi
 [ "$#" -eq 1 ] || die "specify exactly one target disk."
 [ "$(uname -s)" = Linux ] || die "installation requires Linux."
 for tool in flock lsblk findmnt stat sha256sum sfdisk sync sgdisk parted blockdev blkid e2fsck resize2fs; do
@@ -258,6 +302,10 @@ progress verify
 echo "[Seven Installer] Verifying image checksum..."
 printf '%s  %s\n' "$expected" "$image_fd" | sha256sum -c - || die "installation image checksum failed."
 expand_number="$(writable_partition "$image_fd" image)" || exit 1
+
+if [ -n "$keyfile" ] && [ "$expand_number" != 3 ]; then
+	die "A imagem protegida exige uma partição de dados separada."
+fi
 
 if [ "$report" = 0 ]; then
 	list_disks
@@ -311,13 +359,17 @@ filesystem="$(env blkid -p -s TYPE -o value "$partition")" || die "cannot identi
 
 check_target
 progress resize
-echo "[Seven Installer] Expanding ext4 filesystem on $partition..."
-e2fsck -fy "$partition" >/dev/null || {
-	status=$?
-	[ "$status" -le 1 ] || die "filesystem check failed with status $status"
-}
-check_target
-resize2fs "$partition" || die "cannot resize ext4 filesystem."
+if [ -n "$keyfile" ]; then
+	encrypt_data
+else
+	echo "[Seven Installer] Expanding ext4 filesystem on $partition..."
+	e2fsck -fy "$partition" >/dev/null || {
+		status=$?
+		[ "$status" -le 1 ] || die "filesystem check failed with status $status"
+	}
+	check_target
+	resize2fs "$partition" || die "cannot resize ext4 filesystem."
+fi
 progress sync
 sync
 progress 'done'

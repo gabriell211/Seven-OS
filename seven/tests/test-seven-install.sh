@@ -15,6 +15,7 @@ export PATH="$TEMP/bin:$PATH" SEVEN_ALLOW_INSTALL=1 SEVEN_INSTALL_IMAGE="$TEMP/s
 # Substitute regular files and a private device tree in a disposable script.
 # Every mutating command is a stub. No root privileges or real disks are used.
 sed -e "s@/sys/class/block/@$TEMP/sys/@g" -e "s@/dev/@$TEMP/dev/@g" \
+    -e "s@/etc/seven/encrypted-install@$TEMP/encrypted-install@g" -e 's/\[ -c /[ -f /g' \
     -e "s@/proc/cmdline@$TEMP/cmdline@g" \
     -e "s@/run/seven-install.lock@$TEMP/seven-install.lock@g" \
     -e "s|^DD_BIN=/usr/bin/dd$|DD_BIN=$TEMP/bin/dd|" \
@@ -110,7 +111,34 @@ case "$cmd" in
         else
             printf '%s\n' "$value" | tr 'A-F' 'a-f'
         fi ;;
+    cryptsetup)
+        echo "$cmd $*" >> "$TEMP/calls"
+        [ "$SCENARIO" != "$1" ] || exit 1
+        case "$1" in
+            --version) exit 0 ;;
+            luksFormat)
+                [ "$*" = "luksFormat --batch-mode --type luks2 --cipher aes-xts-plain64 --key-size 512 --pbkdf argon2id --iter-time 1800 --pbkdf-memory 131072 --pbkdf-parallel 2 --key-file /proc/self/fd/17 $EXPECTED_PARTITION" ]
+                cmp /proc/self/fd/17 "$TEMP/synthetic" ;;
+            isLuks) [ "$*" = "isLuks --type luks2 $EXPECTED_PARTITION" ] ;;
+            open)
+                [ "$*" = "open --type luks2 --disable-external-tokens --key-file /proc/self/fd/17 $EXPECTED_PARTITION seven-install-data" ]
+                cmp /proc/self/fd/17 "$TEMP/synthetic"
+                : > "$TEMP/dev/mapper/seven-install-data" ;;
+            close)
+                [ "$2" = seven-install-data ]
+                rm "$TEMP/dev/mapper/seven-install-data" ;;
+            *) exit 2 ;;
+        esac ;;
+    mkfs.ext4)
+        [ "$*" = "-E nodiscard -m 0 -L SEVENDATA $TEMP/dev/mapper/seven-install-data" ]
+        echo "$cmd $*" >> "$TEMP/calls"
+        [ "$SCENARIO" != mkfs ] ;;
     blkid)
+        if [ "$*" = "-p -s TYPE -o value $TEMP/dev/mapper/seven-install-data" ]; then
+            [ "$SCENARIO" != innerprobe ] || exit 2
+            echo ext4
+            exit 0
+        fi
         if [ "$1" = --help ]; then
             [ "$SCENARIO" = noblkidprobe ] || echo '-p, --probe'
             exit 0
@@ -145,7 +173,7 @@ case "$cmd" in
 esac
 STUB
 chmod +x "$TEMP/bin/stub"
-for command in id uname lsblk findmnt sfdisk dd sgdisk parted blockdev blkid e2fsck resize2fs sync udevadm mount umount; do
+for command in id uname lsblk findmnt sfdisk dd sgdisk parted blockdev blkid e2fsck resize2fs sync udevadm mount umount cryptsetup mkfs.ext4; do
     ln -s stub "$TEMP/bin/$command"
 done
 
@@ -312,6 +340,49 @@ SEVEN_EXPECTED_SHA256="$reviewed_hash" run_case corrupt nvme0n1 apfs progress
 SEVEN_EXPECTED_SHA256="$reviewed_hash" run_case switchedmedia nvme0n1 apfs progress
 SEVEN_EXPECTED_SHA256='*' run_case badexpected nvme0n1 apfs progress
 echo "Seven installer: $count cases passed for APFS and ext4."
+
+# Test encrypted installations against the same private fixture, including
+# the shell's reserved fd range, early failures and cleanup after mkfs errors.
+run_case ok nvme0n1 apfs progress
+(
+    set -eu
+    mkdir -p "$TEMP/dev/mapper"
+    touch "$TEMP/encrypted-install" "$TEMP/dev/mapper/control"
+    printf %s synthetic123 >"$TEMP/synthetic"
+    target="$TEMP/dev/$DISK"
+    confirm="INSTALL SEVEN TO $target"
+    for scenario in missingkey shortkey unavailable wronglayout luksFormat isLuks open mkfs innerprobe ok; do
+        export SCENARIO=$scenario FORMAT=apfs
+        : >"$TEMP/calls"
+        args=(--progress-encrypted "$target" 1 17)
+        keyfile="$TEMP/synthetic"
+        case "$scenario" in
+            missingkey) args=(--progress "$target" 1) ;;
+            shortkey) keyfile="$TEMP/emptykey"; : >"$keyfile" ;;
+            unavailable) rm "$TEMP/dev/mapper/control" ;;
+            wronglayout) FORMAT=ext4 ;;
+        esac
+        status=0
+        sh "$TEMP/install" "${args[@]}" 17<"$keyfile" <<<"$confirm" >"$TEMP/out" 2>"$TEMP/log" || status=$?
+        : >"$TEMP/dev/mapper/control"
+        [[ ! -e "$TEMP/dev/mapper/seven-install-data" ]]
+        if grep -Eq 'synthetic123|resize2fs|e2fsck' "$TEMP/calls" "$TEMP/out" "$TEMP/log"; then exit 1; fi
+        if [[ $scenario == ok ]]; then
+            [[ $status == 0 ]]
+            grep -Fxq 'SEVEN_PROGRESS done' "$TEMP/out"
+            grep -q '^mkfs.ext4 ' "$TEMP/calls"
+        else
+            [[ $status != 0 ]]
+        fi
+        case "$scenario" in
+            missingkey|shortkey|unavailable|wronglayout)
+                if grep -Eq '^(dd|sgdisk|parted|mkfs.ext4|cryptsetup luksFormat) ' "$TEMP/calls"; then exit 1; fi ;;
+            mkfs|innerprobe|ok) grep -Fxq 'cryptsetup close seven-install-data' "$TEMP/calls" ;;
+        esac
+    done
+    rm "$TEMP/encrypted-install"
+)
+echo "Protected installer: 10 cases passed."
 
 # A metadata query must never start hashing, listing disks or writing.
 mkdir "$TEMP/metadata"

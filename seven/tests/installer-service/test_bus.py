@@ -13,11 +13,16 @@ from dbus.mainloop.glib import DBusGMainLoop
 from test_service import CONFIRM, DIGEST, DISK, SEQ, SIZE, service
 
 
+encrypted = "--protected" in sys.argv
+
+
 def start_service():
     DBusGMainLoop(set_as_default=True)
     service.pwd = SimpleNamespace(getpwnam=lambda user: SimpleNamespace(pw_uid=os.getuid()))
     service.live = lambda: True
-    service.probe = lambda: ({"layout": "apfs", "size": SIZE, "disks": [
+    service.protected = lambda: encrypted
+    fields = {"encryption": "luks2"} if encrypted else {}
+    service.probe = lambda: ({**fields, "layout": "apfs", "size": SIZE, "disks": [
         {"path": DISK, "seq": SEQ, "reason": ""}
     ]}, ("mock-media", (), (), DIGEST))
 
@@ -26,7 +31,12 @@ def start_service():
         return ""
 
     def fake_process(command, **kwargs):
-        assert command == [service.HELPER, "--progress", DISK, SEQ]
+        if encrypted:
+            fd, = kwargs["pass_fds"]
+            assert command == [service.HELPER, "--progress-encrypted", DISK, SEQ, str(fd)]
+            assert os.pread(fd, 129, 0) == b"synthetic123"
+        else:
+            assert command == [service.HELPER, "--progress", DISK, SEQ]
         assert kwargs["env"]["SEVEN_EXPECTED_SHA256"] == DIGEST
         code = """
 import sys, time
@@ -62,7 +72,19 @@ def test_calls():
     assert "error" in json.loads(b.Reboot())
     assert json.loads(a.Inspect())["layout"] == "apfs"
     assert json.loads(b.Start(DISK, SEQ, CONFIRM))["stage"] == "failed"
-    assert json.loads(a.Start(DISK, SEQ, CONFIRM))["stage"] == "verify"
+    if encrypted:
+        assert json.loads(a.Start(DISK, SEQ, CONFIRM))["stage"] == "failed"
+        assert json.loads(a.Inspect())["encryption"] == "luks2"
+        read, write = os.pipe()
+        os.write(write, b"synthetic123")
+        os.close(write)
+        try:
+            result = a.StartEncrypted(DISK, SEQ, CONFIRM, dbus.types.UnixFd(read))
+            assert json.loads(result)["stage"] == "verify", result
+        finally:
+            os.close(read)
+    else:
+        assert json.loads(a.Start(DISK, SEQ, CONFIRM))["stage"] == "verify"
     first.close()
     assert json.loads(b.Start(DISK, SEQ, CONFIRM))["stage"] == "failed"
     saw_write = False
@@ -83,7 +105,7 @@ if __name__ == "__main__":
     if "--service" in sys.argv:
         start_service()
     else:
-        with subprocess.Popen([sys.executable, "-B", __file__, "--service"]) as child:
+        with subprocess.Popen([sys.executable, "-B", __file__, "--service", *sys.argv[1:]]) as child:
             try:
                 test_calls()
             finally:

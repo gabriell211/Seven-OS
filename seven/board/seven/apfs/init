@@ -1,9 +1,10 @@
 #!/bin/sh
-# The APFS container stays read-only. Only the paired ext4 volume can change.
+# The protected UKI carries its policy, command line and root digest together.
 set -eu
 PATH=/bin
 export PATH
 
+protected=0
 root_id=4e34a8f4-7ef0-48c8-b16a-860bd251e70a
 data_id=913470cf-3cb8-461c-858e-d5d38b0e869b
 
@@ -54,8 +55,132 @@ scan() {
     [ "$root_disk" = "$data_disk" ] || return 2
 }
 
+efi_byte() {
+    # efivarfs prepends four attribute bytes. Reject missing or longer values.
+    value=$(od -An -tu1 "$1") || return 1
+    required=$2
+    # Output from od contains only decimal numbers and whitespace.
+    # shellcheck disable=SC2086
+    set -- $value
+    [ "$#" = 5 ] && [ "$5" = "$required" ]
+}
+
+secure_boot() {
+    guid=8be4df61-93ca-11d2-aa0d-00e098032b8c
+    efi_byte "$1/SecureBoot-$guid" 1 &&
+        efi_byte "$1/SetupMode-$guid" 0
+}
+
+verify_platform() {
+    vars=/sys/firmware/efi/efivars
+    [ -d "$vars" ] || return 1
+    mount -t efivarfs -o ro,nodev,nosuid,noexec efivarfs "$vars" || return 1
+    secure_boot "$vars" || return 1
+    umount "$vars"
+}
+
+read_policy() {
+    IFS= read -r expected < "$1/seven-apfs.sha256" || return 1
+    IFS= read -r bytes < "$1/seven-apfs.bytes" || return 1
+    IFS= read -r verity_root < "$1/seven-apfs.root" || return 1
+    case "$expected$verity_root" in *[!0-9a-f]*) return 1 ;; esac
+    case "$bytes" in ''|0*|*[!0-9]*) return 1 ;; esac
+    [ "${#expected}" = 64 ] && [ "${#verity_root}" = 64 ] || return 1
+    [ "${#bytes}" -le 18 ] && [ "$bytes" -ge 8192 ] && [ "$((bytes % 4096))" = 0 ]
+}
+
+readonly_image() {
+    ro=$(blockdev --getro "$1") || return 1
+    actual=$(blockdev --getsize64 "$1") || return 1
+    [ "$ro" = 1 ] && [ "$actual" = "$bytes" ]
+}
+
+activate_verity() {
+    readonly_image "$1" || return 1
+    [ ! -e /dev/mapper/seven-system ] || return 1
+    # Keep the signed hash tree pinned by a read-only loop device even when
+    # switch_root unlinks the files of the early userspace.
+    loop=$(losetup -f) || return 1
+    case "$loop" in /dev/loop[0-9]*) ;; *) return 1 ;; esac
+    losetup -r "$loop" /lib/seven-apfs.tree || return 1
+    # Default dm-verity behavior denies corrupted reads with EIO. Never
+    # skip zero blocks or restrict verification to a block's first read.
+    /usr/sbin/veritysetup open --no-superblock --format=1 --hash=sha256 \
+        --salt="$expected" --data-block-size=4096 --hash-block-size=4096 \
+        --data-blocks="$((bytes / 4096))" "$1" seven-system "$loop" "$verity_root" || return 1
+    [ -b /dev/mapper/seven-system ]
+}
+
+verify_root() {
+    readonly_image "$1" || return 1
+    result=$(sha256sum < "$1") || return 1
+    [ "${result%% *}" = "$expected" ]
+}
+
+unlock_data() {
+    # Only cryptsetup reads the secret. Never pass it through the init shell.
+    [ ! -e /dev/mapper/seven-data ] || return 1
+    [ -c /dev/tty1 ] || return 1
+    printf '%s\n' 'Seven OS • Base verificada. Digite a senha do volume pessoal.' \
+        'Teclado EUA. Use a senha de 12 a 128 caracteres ASCII. Ela ficará oculta.' >/dev/tty1 || return 1
+    LC_ALL=pt_BR.UTF-8 LANGUAGE=pt_BR setsid -c /usr/sbin/cryptsetup open --type luks2 --disable-external-tokens \
+        --tries 3 "$1" seven-data </dev/tty1 >/dev/tty1 2>&1 || return 1
+    [ -b /dev/mapper/seven-data ]
+}
+
+prepare_home() {
+    # Never let data on the writable volume choose a system mount point.
+    [ -d "$1/home" ] && [ ! -L "$1/home" ] || return 1
+    [ ! -L "$2/home" ] || return 1
+    if [ ! -e "$2/home" ]; then
+        seed=$(mktemp -d "$2/.seven-home.XXXXXXXX") || return 1
+        cp -a "$1/home" "$seed/home" || return 1
+        mv "$seed/home" "$2/home" || return 1
+        rmdir "$seed" || return 1
+    fi
+    [ -d "$2/home" ] && [ ! -L "$2/home/seven" ] && [ -d "$2/home/seven" ]
+}
+
+home_mount_safe() {
+    while read -r _ path fs flags _; do
+        [ "$path" = "$1/home" ] || continue
+        [ "$fs" = ext4 ] || return 1
+        case ",$flags," in *,nosuid,*) ;; *) return 1 ;; esac
+        case ",$flags," in *,nodev,*) ;; *) return 1 ;; esac
+        return 0
+    done < "$2"
+    return 1
+}
+
+protected_layers() {
+    # Only this fresh tmpfs can override system paths. Ignore any old upper/work
+    # on the data volume, including whiteouts, redirects and executable content.
+    session=$base/session
+    mkdir -m 0700 "$session" || return 1
+    mount -t tmpfs -o mode=0700,nodev,nosuid tmpfs "$session" || return 1
+    mkdir "$session/upper" "$session/work" || return 1
+    mount -t overlay -o "lowerdir=$system,upperdir=$session/upper,workdir=$session/work" \
+        overlay "$1" || return 1
+    prepare_home "$system" "$data" || return 1
+    [ -d "$1/home" ] && [ ! -L "$1/home" ] || return 1
+    mount -o bind "$data/home" "$1/home" || return 1
+    home_mount_safe "$1" "$2"
+}
+
 fail() {
     echo "SEVEN_APFS_FAILED $*" >&2
+    if [ "$protected" = 1 ]; then
+        case "$1" in
+            secure-boot|cmdline)
+                echo 'Ative o Secure Boot na UEFI, registre a chave de confiança e inicie a imagem assinada do Seven OS.' >&2 ;;
+            root-integrity)
+                echo 'A verificação da base do Seven OS falhou. Use uma mídia de recuperação confiável.' >&2 ;;
+            unlock)
+                echo 'Não foi possível desbloquear o volume pessoal.' >&2 ;;
+            *) echo 'Inicialização protegida interrompida. Verifique os volumes do Seven OS.' >&2 ;;
+        esac
+        sleep 10
+    fi
     sync
     poweroff -f || :
     while :; do sleep 3600; done
@@ -69,6 +194,12 @@ boot() {
     mount -t sysfs -o nosuid,nodev,noexec sysfs /sys || fail sysfs
     mount -t tmpfs -o mode=0755,nosuid,nodev tmpfs /run || fail tmpfs
 
+    if [ "$protected" = 1 ]; then
+        verify_platform || fail secure-boot
+        # Compare every byte, including the kernel's final newline. A signed
+        # UKI with a fixed .cmdline must also prevent pre-init overrides.
+        cmp -s /proc/cmdline /lib/seven-apfs.cmdline || fail cmdline
+    fi
     IFS= read -r cmdline </proc/cmdline || fail cmdline
     set -f
     # Split only into kernel arguments. The paths below are never taken from them.
@@ -103,14 +234,29 @@ boot() {
     mkdir -m 0700 "$base" || fail run-directory
     mkdir "$system" "$data" || fail mountpoints
     blockdev --setro "$root_dev" || fail read-only
+    if [ "$protected" = 1 ]; then
+        echo 'Seven OS • Verificando a integridade do sistema. Em mídia USB, isso pode levar alguns minutos.'
+        read_policy /lib || fail root-integrity
+        activate_verity "$root_dev" || fail root-integrity
+        root_dev=/dev/mapper/seven-system
+        # Read the complete protected mapping before exposing anything to the
+        # filesystem driver or asking the user to unlock personal data.
+        verify_root "$root_dev" || fail root-integrity
+    fi
     mount -t apfs -o ro,nodev "$root_dev" "$system" || fail apfs
     [ -x "$system/sbin/init" ] || [ -L "$system/sbin/init" ] ||
         [ -x "$system/usr/sbin/init" ] || [ -L "$system/usr/sbin/init" ] || fail system-init
-    mount -t ext4 -o rw,nodev,errors=remount-ro "$data_dev" "$data" || fail ext4
-    if [ -L "$data/upper" ] || [ -L "$data/work" ]; then fail unsafe-overlay; fi
-    mkdir -p "$data/upper" "$data/work" || fail overlay-directories
-    mount -t overlay -o "lowerdir=$system,upperdir=$data/upper,workdir=$data/work" \
-        overlay /newroot || fail overlay
+    if [ "$protected" = 1 ]; then
+        unlock_data "$data_dev" || fail unlock
+        mount -t ext4 -o rw,nodev,nosuid,errors=remount-ro /dev/mapper/seven-data "$data" || fail ext4
+        protected_layers /newroot /proc/mounts || fail protected-layers
+    else
+        mount -t ext4 -o rw,nodev,errors=remount-ro "$data_dev" "$data" || fail ext4
+        if [ -L "$data/upper" ] || [ -L "$data/work" ]; then fail unsafe-overlay; fi
+        mkdir -p "$data/upper" "$data/work" || fail overlay-directories
+        mount -t overlay -o "lowerdir=$system,upperdir=$data/upper,workdir=$data/work" \
+            overlay /newroot || fail overlay
+    fi
 
     # Move /run last with both backing mounts still attached for systemd.
     for tree in dev proc sys run; do
@@ -118,7 +264,11 @@ boot() {
         mkdir -p "/newroot/$tree" || fail "$tree-directory"
         mount -o move "/$tree" "/newroot/$tree" || fail "$tree-move"
     done
-    echo "SEVEN_APFS_ROOT $root_dev $data_dev"
+    if [ "$protected" = 1 ]; then
+        echo SEVEN_APFS_PROTECTED_ROOT
+    else
+        echo "SEVEN_APFS_ROOT $root_dev $data_dev"
+    fi
     exec switch_root /newroot /sbin/init
 }
 

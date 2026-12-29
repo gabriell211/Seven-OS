@@ -2,6 +2,7 @@
 # SPDX-License-Identifier: MIT
 """Expose a single live installation job on the system bus."""
 
+import fcntl
 import json
 import os
 from pathlib import Path
@@ -119,6 +120,39 @@ def disk_info(node, size, source):
             "transport": (node.get("tran") or "").strip(), "reason": reason}
 
 
+def protected():
+    return Path("/etc/seven/encrypted-install").is_file()
+
+
+def sealed_secret(fd):
+    """Read a complete single write from an anonymous pipe, never a path."""
+    if not stat.S_ISFIFO(os.fstat(fd).st_mode):
+        raise Rejected("Canal de senha inválido.")
+    os.set_blocking(fd, False)
+    secret = bytearray(129)
+    try:
+        length = os.readv(fd, [secret])
+        if (not 12 <= length <= 128 or os.read(fd, 1)
+                or not re.fullmatch(rb"(?=.*[a-zA-Z])(?=.*[0-9])[!-~]{12,128}", memoryview(secret)[:length])):
+            raise Rejected("Use de 12 a 128 caracteres, com letras e números, sem espaços nem acentos.")
+        handle = os.memfd_create("seven", os.MFD_CLOEXEC | os.MFD_ALLOW_SEALING)
+        try:
+            if os.write(handle, memoryview(secret)[:length]) != length:
+                raise OSError("short write")
+            os.lseek(handle, 0, os.SEEK_SET)
+            # Linux UAPI constants from linux/fcntl.h. Some Python builds
+            # omit the names even when the kernel supports sealing.
+            seals = (getattr(fcntl, "F_SEAL_WRITE", 8) | getattr(fcntl, "F_SEAL_GROW", 4) |
+                     getattr(fcntl, "F_SEAL_SHRINK", 2) | getattr(fcntl, "F_SEAL_SEAL", 1))
+            fcntl.fcntl(handle, getattr(fcntl, "F_ADD_SEALS", 1033), seals)
+            # Reserve 0..9 for the shell's own redirections and lock.
+            return fcntl.fcntl(handle, fcntl.F_DUPFD_CLOEXEC, 10)
+        finally:
+            os.close(handle)
+    finally:
+        secret[:] = bytes(len(secret))
+
+
 def probe():
     if not live():
         raise Rejected("Inicie o Seven OS pela mídia de instalação.")
@@ -143,7 +177,12 @@ def probe():
         raise Rejected("A lista de discos contém identificadores ambíguos.")
     if identity != media():
         raise Rejected("A mídia de instalação mudou. Atualize a lista.")
-    return {"size": size, "layout": layout, "disks": disks}, identity
+    result = {"size": size, "layout": layout, "disks": disks}
+    if protected():
+        if layout != "apfs":
+            raise Rejected("A mídia não contém a base protegida.")
+        result["encryption"] = "luks2"
+    return result, identity
 
 
 def progress(process):
@@ -197,7 +236,7 @@ class Installer:
             self.inspections[sender] = result, identity
             return result
 
-    def start(self, sender, path, seq, confirmation):
+    def start(self, sender, path, seq, confirmation, pipe=None):
         with self.lock:
             if self.state["stage"] in STAGES:
                 return status("failed", error="Uma instalação já está em andamento.")
@@ -216,22 +255,37 @@ class Installer:
             if (identity != current_id or previous["layout"] != current["layout"]
                     or previous["size"] != current["size"] or disk not in current["disks"]):
                 return status("failed", error="O disco ou a mídia mudou. Atualize a lista.")
+            secure = current.get("encryption") == "luks2"
+            if (secure != (pipe is not None) or secure != protected()
+                    or current.get("encryption") != previous.get("encryption")):
+                return status("failed", error="A proteção do disco mudou. Confira a mídia e a senha.")
+            try:
+                key = sealed_secret(pipe) if secure else None
+            except (Rejected, OSError):
+                return status("failed", error="Não foi possível receber a senha do volume pessoal.")
             self.inspections.clear()
             self.state = status("verify", path, current["size"])
-            worker = threading.Thread(target=self.install, args=(path, seq, confirmation, identity[3]))
             try:
+                worker = threading.Thread(target=self.install, args=(path, seq, confirmation, identity[3], key))
                 worker.start()
             except RuntimeError:
+                if key is not None:
+                    os.close(key)
                 self.state = status("failed", error="Não foi possível iniciar a instalação.")
             return self.state.copy()
 
-    def install(self, path, seq, confirmation, digest):
+    def install(self, path, seq, confirmation, digest, key=None):
         success = False
         try:
             # The helper matches this to its newly opened manifest, then hashes
             # the pinned image descriptor before writing any bytes.
             env = dict(ENV, SEVEN_EXPECTED_SHA256=digest)
-            with subprocess.Popen([HELPER, "--progress", path, seq], env=env,
+            args = [HELPER, "--progress", path, seq]
+            options = {}
+            if key is not None:
+                args = [HELPER, "--progress-encrypted", path, seq, str(key)]
+                options["pass_fds"] = (key,)
+            with subprocess.Popen(args, env=env, **options,
                                   stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                                   stderr=subprocess.PIPE) as process:
                 process.stdin.write((confirmation + "\n").encode("ascii"))
@@ -249,6 +303,8 @@ class Installer:
         except OSError:
             pass
         finally:
+            if key is not None:
+                os.close(key)
             with self.lock:
                 if success:
                     self.state.update(stage="done", written=self.state["size"])
@@ -293,6 +349,14 @@ def serve(bus):
         @dbus.service.method(NAME, in_signature="sss", out_signature="s", sender_keyword="sender")
         def Start(self, path, diskseq, confirmation, sender=None):
             return self.call(sender, installer.start, sender, path, diskseq, confirmation)
+
+        @dbus.service.method(NAME, in_signature="sssh", out_signature="s", sender_keyword="sender")
+        def StartEncrypted(self, path, diskseq, confirmation, secret, sender=None):
+            fd = secret.take()
+            try:
+                return self.call(sender, installer.start, sender, path, diskseq, confirmation, fd)
+            finally:
+                os.close(fd)
 
         @dbus.service.method(NAME, in_signature="", out_signature="s", sender_keyword="sender")
         def Status(self, sender=None):

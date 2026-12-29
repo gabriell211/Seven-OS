@@ -1,4 +1,5 @@
 #include "Setup.hpp"
+#include <QDBusUnixFileDescriptor>
 #include <QDir>
 #include <QJsonArray>
 #include <QLocale>
@@ -6,10 +7,33 @@
 #include <QSaveFile>
 #include <QSettings>
 #include <QStandardPaths>
+#include <cerrno>
+#include <fcntl.h>
+#include <string.h>
+#include <unistd.h>
 #include <utility>
 
 namespace {
 const QStringList running{"verify", "write", "partition", "resize", "sync"};
+
+// A senha já foi limitada a 128 bytes. O serviço lê até EOF, sem terminador.
+QDBusUnixFileDescriptor passphrasePipe(const QString &value)
+{
+    int ends[2];
+    if (::pipe2(ends, O_CLOEXEC) != 0) return {};
+    QDBusUnixFileDescriptor reader;
+    reader.giveFileDescriptor(ends[0]);
+    auto bytes = value.toLatin1();
+    ssize_t written;
+    do {
+        written = ::write(ends[1], bytes.constData(), bytes.size());
+    } while (written < 0 && errno == EINTR);
+    ::explicit_bzero(bytes.data(), bytes.size());
+    ::close(ends[1]);
+    if (written != bytes.size()) return {};
+    return reader;
+}
+
 bool saveText(const QString &path, const QString &value)
 {
     QSaveFile file(path);
@@ -67,18 +91,45 @@ void Setup::review()
 void Setup::back()
 {
     if (m_stage != "review" || m_busy) return;
+    emit discardPassphrases();
     m_stage = "select";
     emit changed();
 }
 
-void Setup::start(const QString &word, bool agreed)
+bool Setup::validPassphrase(const QString &value) const
+{
+    if (value.size() < 12 || value.size() > 128) return false;
+    bool letter = false, digit = false;
+    for (const auto c : value) {
+        if (c.unicode() < 0x21 || c.unicode() > 0x7e) return false;
+        letter |= c.isLetter();
+        digit |= c.isDigit();
+    }
+    return letter && digit;
+}
+
+void Setup::start(const QString &word, bool agreed, const QString &passphrase,
+                  const QString &confirmation)
 {
     if (m_welcome || m_busy || m_stage != "review" || !agreed || word != "APAGAR"
         || m_selection.isEmpty() || !m_selection.value("reason").toString().isEmpty()) return;
     const auto path = m_selection.value("path").toString();
+    QVariantList arguments{path, m_selection.value("seq").toString(), "INSTALL SEVEN TO " + path};
+    if (m_encrypted) {
+        if (!validPassphrase(passphrase) || passphrase != confirmation) return;
+        const auto descriptor = passphrasePipe(passphrase);
+        emit discardPassphrases();
+        if (!descriptor.isValid()) {
+            issue("Não foi possível preparar o envio seguro da senha.");
+            return;
+        }
+        arguments.append(QVariant::fromValue(descriptor));
+    } else if (!passphrase.isEmpty() || !confirmation.isEmpty()) {
+        return;
+    }
     m_stage = "starting";
     m_written = 0;
-    request("Start", {path, m_selection.value("seq").toString(), "INSTALL SEVEN TO " + path});
+    request(m_encrypted ? "StartEncrypted" : "Start", arguments);
 }
 
 void Setup::reboot()
@@ -89,7 +140,7 @@ void Setup::reboot()
 void Setup::issue(const QString &message)
 {
     m_error = message;
-    // Losing a reply to Start does not mean the disk writer stopped. Never repeat Start.
+    // A perda da resposta não interrompe a gravação. Nunca reenviar o pedido.
     if (active()) {
         m_stage = "unknown";
         m_timer.start(3000);
@@ -110,6 +161,14 @@ void Setup::reply(const QString &method, const QJsonObject &result)
     if (method == "Inspect") {
         const auto layout = result.value("layout").toString();
         const auto size = result.value("size").toInteger();
+        // Só serviços antigos omitem o campo. Uma nova inspeção não pode
+        // remover a proteção anunciada antes, inclusive depois de uma falha.
+        if (result.contains("encryption")) m_encrypted = true;
+        if (error.isEmpty() && m_encrypted &&
+            (layout != "apfs" || result.value("encryption").toString() != "luks2")) {
+            issue("Não foi possível confirmar a proteção do volume pessoal. Verifique a mídia de instalação.");
+            return;
+        }
         if (!error.isEmpty() || (layout != "apfs" && layout != "ext4") ||
             size <= 0 || !result.value("disks").isArray()) {
             issue(error.isEmpty() ? "A imagem de instalação está indisponível." : error);
@@ -135,7 +194,8 @@ void Setup::reply(const QString &method, const QJsonObject &result)
         return;
     }
     const auto stage = result.value("stage").toString();
-    if (method == "Start" && !error.isEmpty() && (stage.isEmpty() || stage == "idle")) {
+    if ((method == "Start" || method == "StartEncrypted") && !error.isEmpty() &&
+        (stage.isEmpty() || stage == "idle")) {
         m_stage = "failed";
         issue(error);
         return;

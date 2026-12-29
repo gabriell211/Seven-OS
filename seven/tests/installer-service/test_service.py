@@ -92,6 +92,62 @@ class TestService(unittest.TestCase):
             time.sleep(0.01)
         self.fail("the mock worker did not terminate")
 
+    def submit_secret(self, data, complete=True):
+        reader, writer = os.pipe()
+        try:
+            os.write(writer, data)
+            if complete:
+                os.close(writer)
+            return self.job.start(SENDER, DISK, SEQ, CONFIRM, reader)
+        finally:
+            if not complete:
+                os.close(writer)
+            os.close(reader)
+
+    @patch.object(service, "protected", return_value=True)
+    def test_encryption_required(self, _):
+        self.assertEqual(self.inspect()["encryption"], "luks2")
+        self.assertEqual(self.start()["stage"], "failed")
+        self.layout = "ext4"
+        self.assertIn("error", self.inspect())
+        self.spawn.assert_not_called()
+
+    @patch.object(service, "protected", return_value=True)
+    def test_invalid_password_channel(self, _):
+        for secret in (b"", b"a1", b"0"*12, b"a"*20, b"abc def123456",
+                       b"a"*128+b"1", b"abcdef123456\n", b"abcdef123456\x00"):
+            self.inspect()
+            self.assertEqual(self.submit_secret(secret)["stage"], "failed")
+        self.inspect()
+        self.assertEqual(self.submit_secret(b"abcdef123456", False)["stage"], "failed")
+        with open(os.devnull, "rb") as f:
+            self.inspect()
+            self.assertEqual(self.job.start(SENDER, DISK, SEQ, CONFIRM, f.fileno())["stage"], "failed")
+        self.spawn.assert_not_called()
+
+    @patch.object(service, "protected", return_value=True)
+    def test_secret_fd_is_sealed_and_closed(self, _):
+        for secret in (b"abcdef123456", b"a"*127+b"1"):
+            with self.subTest(length=len(secret)):
+                self.inspect()
+                inspected = []
+                def check(process):
+                    args, kwargs = self.spawn.call_args
+                    fd, = kwargs["pass_fds"]
+                    self.assertEqual(args[0], [service.HELPER, "--progress-encrypted", DISK, SEQ, str(fd)])
+                    self.assertNotIn(secret.decode(), str(kwargs["env"]))
+                    with self.assertRaises(PermissionError):
+                        os.write(fd, b"x")
+                    self.assertEqual(os.pread(fd, 129, 0), secret)
+                    inspected.append(fd)
+                    return []
+                self.updates.side_effect = check
+                self.assertEqual(self.submit_secret(secret)["stage"], "verify")
+                self.assertEqual(self.finished()["stage"], "done")
+                self.assertEqual(len(inspected), 1)
+                with self.assertRaises(OSError):
+                    os.fstat(inspected[0])
+
     def test_live_only(self):
         for self.cmdline in ("", "notseven.live=1", "seven.live=10", "seven.live=1 seven.recovery=1"):
             self.assertIn("error", self.inspect())

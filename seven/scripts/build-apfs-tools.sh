@@ -43,6 +43,10 @@ driver="$work/linux-apfs-rw"
 printf '#define GIT_COMMIT "%s"\n' "${driver_commit:0:12}" > "$driver/version.h"
 # Retain upstream's read-only default. Only the image builder opts in to writes.
 make -C "$source_dir" O="$output_dir" M="$driver" -j"$jobs" APFS_CONFIG= modules
+if grep -qx CONFIG_MODULE_SIG_FORCE=y "$output_dir/.config"; then
+    "$output_dir/scripts/sign-file" sha256 "$output_dir/certs/signing_key.pem" \
+        "$output_dir/certs/signing_key.x509" "$driver/apfs.ko"
+fi
 grep -aFq "vermagic=$release " "$driver/apfs.ko" ||
     die "APFS module does not match kernel release $release"
 

@@ -8,7 +8,10 @@ Window {
     minimumWidth: 620; minimumHeight: 435
     color: lightMode ? "#f4f7fc" : "#0d1323"
     title: welcome ? tr2("Boas-vindas ao Seven OS", "Welcome to Seven OS") : "Instalar Seven OS"
-    onClosing: close => { if (Setup.active && Setup.stage !== "unknown") close.accepted = false }
+    onClosing: close => {
+        if (Setup.active && Setup.stage !== "unknown") close.accepted = false
+        else if (state === "review" && contentLoader.item) contentLoader.item.clearPassphrases()
+    }
 
     readonly property bool welcome: Setup.welcome
     readonly property bool compact: width < 840 || height < 570
@@ -51,7 +54,7 @@ Window {
                 else savingError = tr2("Não foi possível salvar o perfil.", "Could not save your profile.")
             } else root.close()
         } else if (state === "select") Setup.review()
-        else if (state === "review") Setup.start(word, acknowledged)
+        else if (state === "review" && contentLoader.item) contentLoader.item.submit()
         else if (state === "done") Setup.reboot()
         else if (state === "failed") Setup.connectInstaller()
     }
@@ -212,6 +215,13 @@ Window {
             clip: true; maximumLength: 40; Accessible.name: field.hint
         }
     }
+    component SecretField: Field {
+        input.echoMode: TextInput.Password
+        input.passwordMaskDelay: 0
+        input.inputMethodHints: Qt.ImhSensitiveData | Qt.ImhNoPredictiveText | Qt.ImhHiddenText
+        // O caractere excedente invalida a entrada em vez de truncá-la para uma senha aceita.
+        input.maximumLength: 129
+    }
 
     Item {
         id: rail; height: parent.height
@@ -339,7 +349,8 @@ Window {
                 symbol: danger ? "" : root.state === "done" ? "restart" : "forward"
                 visible: !Setup.active && root.state !== "loading"
                 enabled: welcome ? (intro !== 2 || Setup.validName(displayName))
-                    : !Setup.busy && (root.state === "select" ? !!disk.path : root.state === "review" ? acknowledged && word === "APAGAR" : true)
+                    : !Setup.busy && (root.state === "select" ? !!disk.path : root.state === "review"
+                        ? acknowledged && word === "APAGAR" && !!contentLoader.item && !!contentLoader.item.canInstall : true)
                 text: welcome ? [tr2("Continuar", "Continue"), tr2("Continuar", "Continue"), tr2("Salvar perfil", "Save profile"),
                     tr2("Abrir área de trabalho", "Open desktop")][intro] : root.state === "done" ? "Reiniciar agora"
                     : root.state === "failed" ? "Tentar novamente" : root.state === "review" ? "Apagar e instalar" : "Continuar"
@@ -397,8 +408,11 @@ Window {
                 width: parent.width; spacing: 9; visible: !Setup.busy
                 Image { width: 18; height: 18; source: root.icon("info") }
                 Note {
+                    objectName: "volumeLabel"
                     width: parent.width - 30
-                    text: "Imagem de " + Setup.capacity(Setup.size) + "   ·   " + (Setup.layout === "apfs" ? "Sistema APFS e dados ext4" : "Sistema ext4")
+                    text: "Imagem de " + Setup.capacity(Setup.size) + "   ·   " + (Setup.encrypted
+                         ? "Volume pessoal protegido"
+                         : Setup.layout === "apfs" ? "Sistema APFS e dados ext4" : "Sistema ext4")
                 }
             }
         }
@@ -407,25 +421,79 @@ Window {
     Component {
         id: review
         Column {
-            spacing: root.compact ? 10 : 17
+            id: reviewPage
+            spacing: Setup.encrypted ? (root.compact ? 7 : 8) : (root.compact ? 10 : 17)
+            readonly property bool valid: Setup.validPassphrase(passphrase.input.text)
+            readonly property bool matching: passphrase.input.text === repeated.input.text
+            readonly property bool canInstall: !Setup.encrypted || (valid && matching)
+            function clearPassphrases() {
+                passphrase.input.text = ""
+                repeated.input.text = ""
+            }
+            function submit() {
+                if (canInstall)
+                    Setup.start(root.word, root.acknowledged, passphrase.input.text, repeated.input.text)
+            }
+            Connections {
+                target: Setup
+                function onDiscardPassphrases() { reviewPage.clearPassphrases() }
+            }
             Choice {
                 enabled: false; selected: true; symbol: "drive"
+                height: Setup.encrypted ? (root.compact ? 52 : 62) : (root.compact ? 56 : 72)
                 name: root.nameOf(root.disk); value: Setup.capacity(root.disk.size || 0)
                 detail: [root.disk.path, root.disk.transport, root.disk.serial].filter(Boolean).join("   ·   ")
             }
             Note {
+                objectName: "bootRequirements"
                 width: parent.width
-                text: Setup.layout === "apfs"
+                color: Setup.encrypted ? root.brand : root.muted
+                font.weight: Setup.encrypted ? Font.DemiBold : Font.Normal
+                text: Setup.encrypted
+                    ? "Para iniciar o Seven OS instalado, é preciso usar UEFI com Secure Boot ativo e ter o certificado Seven OS registrado."
+                    : Setup.layout === "apfs"
                     ? "O disco receberá a inicialização UEFI, o Seven OS em APFS somente leitura e uma partição ext4 para seus dados e alterações."
                     : "O disco receberá a inicialização UEFI e o Seven OS em ext4. O espaço restante será incorporado ao sistema."
             }
             Rectangle {
-                width: parent.width; height: warning.height + 26; radius: 12; color: root.lightMode ? "#ffebeb" : "#402032"
+                width: parent.width; height: warning.height + (Setup.encrypted ? 18 : 26); radius: 12
+                color: root.lightMode ? "#ffebeb" : "#402032"
                 Label {
                     id: warning; width: parent.width - 30; anchors.centerIn: parent
                     color: root.warningInk; font.weight: Font.DemiBold
                     text: "Todos os arquivos, sistemas e partições de " + (root.disk.path || "") + " serão apagados. Essa ação é irreversível."
                 }
+            }
+            Column {
+                width: parent.width; visible: Setup.encrypted; spacing: 5
+                Label {
+                    objectName: "passphraseTitle"
+                    width: parent.width; font.weight: Font.DemiBold
+                    text: "Senha do volume pessoal"
+                }
+                Note {
+                    width: parent.width
+                    text: "Use de 12 a 128 caracteres com letras e números, sem espaços nem acentos. Ao iniciar, o teclado será americano (US). Evite símbolos que mudam de tecla. Sem a senha, não há como recuperar os dados."
+                }
+            }
+            Row {
+                width: parent.width; visible: Setup.encrypted; spacing: 10
+                SecretField {
+                    id: passphrase; width: (parent.width - parent.spacing) / 2
+                    hint: "Crie uma senha"; input.objectName: "passphrase"
+                    input.onAccepted: repeated.input.forceActiveFocus()
+                }
+                SecretField {
+                    id: repeated; width: passphrase.width
+                    hint: "Repita a senha"; input.objectName: "repeated"
+                }
+            }
+            Note {
+                width: parent.width; color: root.warningInk
+                visible: Setup.encrypted && !!text
+                text: passphrase.input.length && !reviewPage.valid
+                    ? "Use de 12 a 128 caracteres sem espaços nem acentos, com ao menos uma letra e um número."
+                    : repeated.input.length && !reviewPage.matching ? "As senhas não coincidem." : ""
             }
             Tap {
                 objectName: "agree"; width: parent.width; height: Math.max(30, consent.height + 6)
@@ -546,6 +614,8 @@ Window {
                 detail: root.disk.model ? root.disk.path : ""; value: Setup.capacity(Setup.size) + " copiados"
             }
             Note { width: parent.width; text: "Reinicie o computador. Quando a tela apagar, retire o pendrive de instalação para iniciar pelo disco escolhido." }
+            Note { width: parent.width; visible: Setup.encrypted
+                text: "Ao iniciar, digite a senha do volume pessoal. O teclado nessa etapa é americano (US)." }
             Note { width: parent.width; text: "No primeiro acesso, escolha seu idioma e teclado e personalize seu perfil." }
             Label { width: parent.width; color: root.warningInk; text: Setup.error }
         }

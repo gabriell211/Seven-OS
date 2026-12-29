@@ -148,6 +148,34 @@ esac
 [[ "$BUILD_ROOT" = /* && "$BUILD_ROOT" != / ]] || die "Use an absolute SEVEN_BUILD_DIR."
 export SEVEN_ROOT_FS="${SEVEN_ROOT_FS:-apfs}"
 case "$SEVEN_ROOT_FS" in apfs|ext4) ;; *) die "SEVEN_ROOT_FS must be apfs or ext4." ;; esac
+export SEVEN_PROTECTED="${SEVEN_PROTECTED-0}"
+case "$SEVEN_PROTECTED" in
+    0) ;;
+    1)
+        [[ $SEVEN_ROOT_FS == apfs ]] || die "A instalação protegida exige APFS."
+        if [[ $stage == all || $stage == image ]]; then
+            # This pipeline produces only a gzip Live CPIO. Never pick up a
+            # stale zstd archive from a previous, potentially unprotected build.
+            [[ $SEVEN_BUILD_ISO != 1 || ${SEVEN_LIVE_COMPRESSION:-gzip} == gzip ]] ||
+                die "O Buildroot desta imagem protegida gera a mídia Live em gzip."
+            [[ -d ${SEVEN_CRYPT_ROOT:-} ]] || die "Defina SEVEN_CRYPT_ROOT para o sistema inicial."
+            [[ -n ${SEVEN_VERITYSETUP:-} ]] || die "Defina SEVEN_VERITYSETUP para o gerador de integridade."
+            require "$SEVEN_VERITYSETUP"
+            [[ -s ${SEVEN_UKI_KEY:-} && -s ${SEVEN_UKI_CERT:-} ]] ||
+                die "Forneça SEVEN_UKI_KEY e SEVEN_UKI_CERT para assinar a inicialização."
+            for tool in "${SEVEN_UKIFY:-ukify}" openssl sbsign sbverify sfdisk mke2fs; do require "$tool"; done
+            # Keep the signing key outside all trees that will become image content.
+            key=$(realpath -e -- "$SEVEN_UKI_KEY")
+            for tree in "$ROOT_DIR" "$BUILD_ROOT" "$SEVEN_CRYPT_ROOT"; do
+                [[ $key != "$(realpath -m -- "$tree")/"* ]] ||
+                    die "Guarde a chave privada fora das árvores de compilação."
+            done
+        fi
+        ;;
+    *) die "SEVEN_PROTECTED deve ser 0 ou 1." ;;
+esac
+# Only the disk image stage needs the key path.
+export -n SEVEN_UKI_KEY
 export JOBS SEVEN_BUILD_DIR="$BUILD_ROOT"
 mkdir -p "$BUILD_ROOT"
 
@@ -187,6 +215,19 @@ build_webkit() {
 python3 "$SEVEN_DIR/scripts/patch-buildroot-wine.py" "$BUILDROOT_SRC"
 br seven_x86_64_defconfig
 config="$BUILDROOT_OUT/.config"
+if [[ $SEVEN_PROTECTED == 1 ]]; then
+    # cryptsetup selects libargon2. e2fsprogs supplies mkfs.ext4 and its
+    # resizer is also checked by the shared Live installer before writing.
+    for symbol in CRYPTSETUP OPENSSL E2FSPROGS_RESIZE2FS; do
+        sed -i "/^BR2_PACKAGE_${symbol}=/d; /^# BR2_PACKAGE_${symbol} is not set$/d" "$config"
+        printf 'BR2_PACKAGE_%s=y\n' "$symbol" >>"$config"
+    done
+    br olddefconfig
+    for symbol in CRYPTSETUP LIBARGON2 OPENSSL E2FSPROGS E2FSPROGS_RESIZE2FS; do
+        grep -Fxq "BR2_PACKAGE_$symbol=y" "$config" ||
+            die "O Buildroot não habilitou BR2_PACKAGE_$symbol."
+    done
+fi
 while IFS= read -r setting; do
     [[ "$setting" == BR2_*=* ]] || continue
     grep -Fxq "$setting" "$config" || die "Buildroot did not retain: $setting"
@@ -234,6 +275,14 @@ release="$(cat "$KERNEL_INSTALL/kernel.release")"
     die "Kernel artifact is missing."
 br host-kmod
 target="$BUILDROOT_OUT/target"
+marker="$target/etc/seven/encrypted-install"
+if [[ $SEVEN_PROTECTED == 1 ]]; then
+    # Stage this before Buildroot creates *both* the Live CPIO and the APFS source.
+    [[ ! -L $marker ]] || die "Marcador de instalação inválido."
+    install -D -m 0644 /dev/null "$marker"
+elif [[ -e $marker || -L $marker ]]; then
+    die "Use uma árvore de compilação limpa ao desativar a instalação protegida."
+fi
 install -D -m 0644 "$KERNEL_INSTALL/seven-kernel" "$target/boot/seven-kernel"
 mkdir -p "$target/usr/lib/modules/$release"
 rsync -a --delete "$KERNEL_INSTALL/lib/modules/$release/" "$target/usr/lib/modules/$release/"
@@ -306,9 +355,13 @@ for unit in seven-session-runtime seven-desktop seven-installer seven-guard seve
 done
 [[ -s "$target/usr/lib/modules/$release/modules.dep" ]] || die "Missing module index."
 
-bash "$SEVEN_DIR/scripts/create-uefi-image.sh" "$BUILDROOT_OUT" "$KERNEL_INSTALL/seven-kernel" "$SEVEN_DIR"
+SEVEN_UKI_KEY="${SEVEN_UKI_KEY:-}" bash "$SEVEN_DIR/scripts/create-uefi-image.sh" \
+    "$BUILDROOT_OUT" "$KERNEL_INSTALL/seven-kernel" "$SEVEN_DIR"
 images="$BUILD_ROOT/images"
 mkdir -p "$images"
+if [[ $SEVEN_PROTECTED == 1 ]]; then
+    install -m 0644 "$BUILDROOT_OUT/images/seven-db.cer" "$images/seven-db.cer"
+fi
 cp "$KERNEL_INSTALL/seven-kernel" "$images/"
 cp "$BUILDROOT_OUT/images/rootfs.cpio.gz" "$images/seven-initramfs.cpio.gz"
 cp --sparse=always "$BUILDROOT_OUT/images/"{rootfs.ext2,seven-os.img} "$images/"
