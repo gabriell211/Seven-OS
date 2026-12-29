@@ -10,6 +10,9 @@ Before=seven-desktop.service
 Type=dbus
 BusName=org.seven.Installer
 User=root
+# Resolve the optical media before the first D-Bus request on a cold DVD.
+# The normal probe still checks the source, manifest and target on every use.
+ExecStartPre=-/bin/sh -c 'if /usr/bin/grep -Fqw seven.setup=1 /proc/cmdline; then exec /usr/bin/timeout -k 2 15 /usr/bin/seven-install --image-layout; fi'
 ExecStart=/usr/bin/python3 -I -B /usr/libexec/seven-installer
 NoNewPrivileges=yes
 LockPersonality=yes

@@ -237,6 +237,15 @@ padrão, defina `SEVEN_GRUB_PC_DIR` com o diretório `i386-pc`. O script
 verifica as duas entradas de inicialização no catálogo El Torito. A instalação
 em disco ainda precisa de UEFI. Veja o [guia do VirtualBox](docs/virtualbox.md).
 
+Para um initramfs acima de 768 MiB, a geração da entrada BIOS compila
+o módulo Linux do GRUB com o teto de endereço do kernel. O teto de 896 MiB
+do carregador original impede a leitura da imagem Live de 0.3.1. A compilação
+usa uma pasta temporária, as fontes com SHA-256 fixados em
+`scripts/grub-live/build.sh`, GCC, binutils, make, bison, flex, m4, gettext,
+dpkg-dev, patch, Python 3 e curl. Para montar sem rede, defina
+`SEVEN_GRUB_ARCHIVES` com o caminho absoluto da pasta que contém os quatro
+arquivos listados nesse script. O GRUB instalado na máquina permanece intacto.
+
 Na raiz do repositório, execute
 
 ```sh

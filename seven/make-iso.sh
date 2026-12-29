@@ -68,6 +68,14 @@ rescue_args=()
 if [[ -d "$PC_DIR" || -n ${SEVEN_GRUB_PC_DIR:-} ]]; then
     command -v grub-mkimage >/dev/null || die "Missing command: grub-mkimage"
     [[ -f "$PC_DIR/cdboot.img" ]] || die "Missing $PC_DIR/cdboot.img"
+    # Stock GRUB 2.12 limits initrd placement to the first 896 MiB on BIOS.
+    # Reserve space for the kernel and a 64 KiB gap below the address limit.
+    if (( $(stat -c %s "$IMAGES/$initrd") > 768 * 1024 * 1024 )); then
+        if [[ $(sha256sum "$PC_DIR/linux.mod" | cut -d' ' -f1) != d33957a47dc2783e542881092c6649205931754de2fc78911335bd80cbdecbb5 ]]; then
+            bash "$SEVEN_DIR/scripts/grub-live/build.sh" "$staging/grub-pc"
+            PC_DIR="$staging/grub-pc/pc/usr/lib/grub/i386-pc"
+        fi
+    fi
     grub-mkimage -O i386-pc-eltorito -d "$PC_DIR" -p /boot/grub \
         -o "$staging/root/boot/grub/bios.img" biosdisk iso9660 normal linux \
         configfile search search_fs_file part_gpt part_msdos vbe gfxterm \

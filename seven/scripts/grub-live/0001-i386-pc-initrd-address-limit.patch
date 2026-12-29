@@ -1,0 +1,36 @@
+--- a/grub-core/loader/i386/linux.c
++++ b/grub-core/loader/i386/linux.c
+@@ -1075,13 +1075,11 @@
+   /* Get the highest address available for the initrd.  */
+   if (grub_le_to_cpu16 (linux_params.version) >= 0x0203)
+     {
+-      addr_max = grub_cpu_to_le32 (linux_params.initrd_addr_max);
+-
+-      /* XXX in reality, Linux specifies a bogus value, so
+-	 it is necessary to make sure that ADDR_MAX does not exceed
+-	 0x3fffffff.  */
+-      if (addr_max > GRUB_LINUX_INITRD_MAX_ADDRESS)
+-	addr_max = GRUB_LINUX_INITRD_MAX_ADDRESS;
++      /* Protocol 2.03 introduced initrd_addr_max.  Honor the kernel's
++         inclusive address limit, capped at the top of the low 2 GiB.  */
++      addr_max = grub_le_to_cpu32 (linux_params.initrd_addr_max);
++      if (addr_max > 0x7fffffffU)
++        addr_max = 0x7fffffffU;
+     }
+   else
+     addr_max = GRUB_LINUX_INITRD_MAX_ADDRESS;
+@@ -1093,12 +1091,12 @@
+      the last page.
+      Linux 2.2.xx has a bug in the memory range check, which is
+      worse than that of Linux 2.3.xx, so avoid the last 64kb.  */
+-  addr_max -= 0x10000;
++  addr_max = addr_max > 0x10000 ? addr_max - 0x10000 : 0;
+
+   addr_min = (grub_addr_t) prot_mode_target + prot_init_space;
+
+   /* Make sure the maximum address is able to store the initrd. */
+-  if (addr_max < aligned_size)
++  if (aligned_size < size || addr_max < aligned_size)
+     {
+       grub_error (GRUB_ERR_OUT_OF_RANGE,
+                   N_("the size of initrd is bigger than addr_max"));
