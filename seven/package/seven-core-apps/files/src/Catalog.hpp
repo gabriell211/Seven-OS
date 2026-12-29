@@ -40,7 +40,7 @@ signals:
     void result(const QString &operation, bool success, const QString &message);
 
 private:
-    // Launches may run independently while the signed package index is refreshed.
+    // Read-only probes must not take over the installation or launch controls.
     struct Task {
         QProcess process;
         QTimer timeout;
@@ -54,8 +54,11 @@ private:
     void finish(Task &task, int exitCode, QProcess::ExitStatus status);
     bool updateApps(const QJsonObject &reply);
 
-    Task m_task, m_launcher;
+    Task m_task, m_launcher, m_probe;
+    bool m_reload = false;
     QVariantList m_apps;
     bool m_live = false;
-    bool m_firstList = true;
+    QTimer m_poll;
+    bool m_localFirst = true;
+    int m_retryMs = 130000;
 };

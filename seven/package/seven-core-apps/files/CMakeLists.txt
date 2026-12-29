@@ -36,7 +36,7 @@ function(add_seven_app target qml_file)
         target_compile_definitions(${target} PRIVATE SEVEN_STEAM)
     endif()
     if(target STREQUAL "seven-store")
-        target_sources(${target} PRIVATE src/Catalog.cpp src/Catalog.hpp)
+        target_sources(${target} PRIVATE src/Catalog.cpp src/Catalog.hpp src/Transfer.cpp src/Transfer.hpp)
         target_compile_definitions(${target} PRIVATE SEVEN_STORE)
         file(GLOB store_icons CONFIGURE_DEPENDS "store-icons/*.svg")
         qt_add_resources(${target} "seven_store_art"

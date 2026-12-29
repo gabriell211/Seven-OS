@@ -24,6 +24,13 @@ Catalog::Catalog(QObject *parent) : QObject(parent)
 {
     connectTask(m_task);
     connectTask(m_launcher);
+    connectTask(m_probe);
+    m_poll.setSingleShot(true);
+    connect(&m_poll, &QTimer::timeout, this, [this] {
+        if (!m_task.operation.isEmpty() || !m_probe.operation.isEmpty()) m_poll.start(30000);
+        else if (m_localFirst) load();
+        else refresh();
+    });
 }
 
 void Catalog::connectTask(Task &task)
@@ -60,11 +67,15 @@ void Catalog::launch(const QString &id) { start(QStringLiteral("launch"), id); }
 
 void Catalog::start(const QString &operation, const QString &id)
 {
-    Task &task = operation == "launch" ? m_launcher : m_task;
-    if (!task.operation.isEmpty()) return;
+    const bool probe = operation == "list" || operation == "refresh";
+    Task &task = probe ? m_probe : operation == "launch" ? m_launcher : m_task;
+    if (!task.operation.isEmpty()) {
+        if (operation == "list" && task.operation == "list") m_reload = true;
+        return;
+    }
     if (!id.isEmpty() && (id == m_task.id || id == m_launcher.id)) return;
     QStringList arguments{operation};
-    if (operation != "list" && operation != "refresh") {
+    if (!probe) {
         // Accept only IDs from the validated local catalog in the expected state.
         bool found = false;
         for (const auto &item : std::as_const(m_apps)) {
@@ -77,7 +88,8 @@ void Catalog::start(const QString &operation, const QString &id)
             }
         }
         if (!found) {
-            emit result(operation, false, tr("O estado do aplicativo mudou. Atualize o catálogo."));
+            emit result(operation, false, tr("O estado do aplicativo mudou. A lista será recarregada."));
+            load();
             return;
         }
         arguments << id;
@@ -86,7 +98,7 @@ void Catalog::start(const QString &operation, const QString &id)
     task.id = id;
     task.output.clear();
     task.invalid = false;
-    emit stateChanged();
+    if (!probe) emit stateChanged();
     // A package transaction must not be interrupted by a UI deadline.
     if (operation == "refresh") task.timeout.start(550000);
     else if (operation == "list" || operation == "launch") task.timeout.start(30000);
@@ -125,6 +137,7 @@ bool Catalog::updateApps(const QJsonObject &reply)
                                 {"category", category}, {"installed", installed},
                                 {"updateAvailable", canUpdate}});
     }
+    if (m_apps == apps && m_live == reply.value("live").toBool()) return true;
     m_apps = apps;
     m_live = reply.value("live").toBool();
     emit appsChanged();
@@ -139,26 +152,59 @@ void Catalog::finish(Task &task, int exitCode, QProcess::ExitStatus status)
     const bool valid = !task.invalid && status == QProcess::NormalExit && reply.value("ok").isBool();
     bool ok = valid && exitCode == 0 && reply.value("ok").toBool();
     const auto operation = task.operation;
+    if (operation == "list" && std::exchange(m_reload, false)) {
+        // A foreground transaction finished after this snapshot started.
+        task.operation.clear();
+        load();
+        return;
+    }
     if (ok && operation == "list") ok = updateApps(reply);
+    if (ok && (operation == "install" || operation == "update")) {
+        // The helper confirms success before returning. Apply that state now
+        // so a slow status request cannot leave a second install button.
+        for (auto &item : m_apps) {
+            auto app = item.toMap();
+            if (app.value("id").toString() != task.id) continue;
+            app.insert("installed", true);
+            app.insert("updateAvailable", false);
+            item = app;
+            emit appsChanged();
+            break;
+        }
+    }
     auto message = valid && reply.value("ok").toBool() == ok
         ? reply.value("message").toString().simplified().left(500) : QString();
-    if (!ok && message.isEmpty() && operation == "refresh")
-        message = tr("Não foi possível verificar atualizações. Confira sua conexão e tente de novo.");
     if (!ok && message.isEmpty())
-        message = tr("A loja não recebeu uma resposta válida. Atualize o catálogo e tente novamente.");
+        message = tr("A loja não recebeu uma resposta válida.");
     task.id.clear();
     task.operation.clear();
-    emit stateChanged();
-    emit result(operation, ok, message);
-    // Always re-read local state after a transaction, even if it was only partially applied.
+    if (&task != &m_probe) emit stateChanged();
+    if (operation != "refresh") emit result(operation, ok, message);
+    // A successful index is cached for 15 minutes. The service limits
+    // retries to one every two minutes. Only read-only operations repeat.
+    constexpr int pollMs = 15 * 60 * 1000;
+    if (operation == "refresh" || (operation == "list" && !ok)) {
+        m_localFirst = operation == "list";
+        m_poll.start(ok ? pollMs : m_retryMs);
+        m_retryMs = ok ? 130000 : qMin(pollMs, m_retryMs * 2);
+    }
     if (operation == "refresh" || operation == "update" || operation == "install") {
         load();
-    } else if (operation == "list" && std::exchange(m_firstList, false) && ok) {
+    } else if (operation == "list" && ok) {
+        bool installed = false;
         for (const auto &item : std::as_const(m_apps)) {
             if (item.toMap().value("installed").toBool()) {
-                refresh();
+                installed = true;
                 break;
             }
+        }
+        if (!installed) {
+            m_localFirst = true;
+            m_poll.start(pollMs);
+        } else if (m_localFirst) {
+            m_localFirst = false;
+            m_poll.stop();
+            refresh();
         }
     }
 }

@@ -14,7 +14,8 @@ Window {
     readonly property color secondary: light ? "#455973" : "#b6c5e0"
     readonly property color surface: light ? "white" : "#192640"
     readonly property color accent: SevenSystem.accent
-    readonly property bool busy: ["status", "prepare", "launch"].includes(Steam.state)
+    readonly property bool busy: ["prepare", "launch"].includes(Steam.state)
+    property bool restoreAfterSession: false
     readonly property bool compact: height < 475 || width < 680
     readonly property int gap: compact ? 12 : 22
     color: light ? "#eff4fc" : "#0f172b"
@@ -22,6 +23,7 @@ Window {
     // Keep the helper alive while the service or the client is running.
     onClosing: close => {
         if (busy) {
+            root.restoreAfterSession = true
             close.accepted = false
             showMinimized()
         }
@@ -29,7 +31,11 @@ Window {
     Connections {
         target: Steam
         function onChanged() {
-            if (!root.busy && root.visibility === Window.Minimized) root.showNormal()
+            if (Steam.state === "ready") confirm.close()
+            if (!root.busy && root.restoreAfterSession) {
+                root.restoreAfterSession = false
+                if (root.visibility === Window.Minimized) root.showNormal()
+            }
         }
     }
     component LabelText: Text {
@@ -142,7 +148,7 @@ Window {
                         LabelText {
                             text: Steam.state === "ready" ? "Tudo pronto" : Steam.state === "install" ? "Primeiro acesso"
                                 : Steam.state === "error" ? "Steam indisponível" : Steam.state === "launch" ? "Steam aberta"
-                                : Steam.state === "prepare" ? "Preparando a Steam" : "Verificando o ambiente"
+                                : Steam.state === "prepare" ? "Preparando a Steam" : "Consultando os requisitos"
                             font.pixelSize: 18; font.weight: Font.DemiBold
                         }
                         LabelText { text: Steam.message; Layout.fillWidth: true; color: root.secondary }
@@ -151,13 +157,12 @@ Window {
                         id: primary
                         objectName: "steamAction"
                         primary: true
-                        enabled: !root.busy
-                        text: Steam.state === "install" ? "Preparar Steam" : Steam.state === "ready" ? "Abrir Steam"
-                            : root.busy ? "Em andamento" : "Verificar de novo"
+                        enabled: !root.busy && Steam.state !== "status"
+                        text: Steam.state === "ready" ? "Abrir Steam"
+                            : root.busy ? "Em andamento" : "Instalar Steam"
                         onClicked: {
-                            if (Steam.state === "install") confirm.open()
-                            else if (Steam.state === "ready") Steam.launch()
-                            else Steam.refresh()
+                            if (Steam.state === "ready") Steam.launch()
+                            else confirm.open()
                         }
                     }
                 }
@@ -190,16 +195,23 @@ Window {
         background: Rectangle { color: root.surface; radius: 18; border.color: Qt.alpha(root.ink, 0.18) }
         contentItem: ColumnLayout {
             spacing: 15
-            LabelText { text: "Preparar a Steam?"; font.pixelSize: 21; font.bold: true }
+            LabelText { text: "Instalar a Steam?"; font.pixelSize: 21; font.bold: true }
             LabelText {
                 Layout.fillWidth: true
-                text: "O Seven vai baixar e instalar as bibliotecas para jogos de 32 e 64 bits. Reserve 8 GiB livres, além do espaço dos jogos. A instalação do cliente da Valve será confirmada separadamente."
+                text: "O Seven vai baixar o instalador oficial da Valve e as bibliotecas para jogos de 32 e 64 bits. Reserve 8 GiB livres, além do espaço dos jogos."
+            }
+            LabelText {
+                Layout.fillWidth: true
+                visible: Steam.state === "error"
+                text: Steam.message
+                color: root.light ? "#8a4512" : "#ffcb89"
             }
             RowLayout {
                 Layout.alignment: Qt.AlignRight
                 Action { text: "Cancelar"; onClicked: confirm.close() }
                 Action {
-                    text: "Baixar e preparar"; primary: true
+                    text: "Baixar e instalar"; primary: true
+                    enabled: Steam.state === "install"
                     objectName: "steamPrepare"
                     onClicked: { confirm.close(); Steam.prepare() }
                 }

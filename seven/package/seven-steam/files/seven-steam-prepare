@@ -2,19 +2,26 @@
 """Root-only, fixed-input provisioning. Never run Steam or read the user's home."""
 
 import hashlib
+import json
 import os
 from pathlib import Path
 import shutil
+import socket
+import struct
 import subprocess
 import sys
 import tarfile
 import tempfile
+import threading
 import urllib.request
 
 
 STATE = Path("/var/lib/seven-steam")
 ROOT = STATE / "valve-v2"
 PROGRESS = Path("/run/seven-steam/progress")
+CONTROL = PROGRESS.with_name("control.sock")
+SESSION_UID = 1000
+CANCELLED = "Instalação da Steam cancelada."
 REVISION = "487d9833dca11a746bb161bf9c7d7277a17c41b3"
 URL = (f"https://raw.githubusercontent.com/debuerreotype/docker-debian-artifacts/"
        f"{REVISION}/trixie/slim/oci/blobs/rootfs.tar.gz")
@@ -40,6 +47,79 @@ def progress(message):
     temp.replace(PROGRESS)
 
 
+class Cancelled(Exception):
+    """The user cancelled before the package transaction started."""
+
+
+class Transfer:
+    """Expose a snapshot and a cancellation request, never a privileged command."""
+
+    def __init__(self):
+        self.lock = threading.Lock()
+        self.stopped = threading.Event()
+        self.cancelled = threading.Event()
+        self.phase = "preparing"
+        self.received = self.total = 0
+
+    def check(self):
+        if self.cancelled.is_set():
+            raise Cancelled
+
+    def update(self, phase, received=0, total=0):
+        # This lock also serializes the final transition with a pending cancel.
+        with self.lock:
+            self.check()
+            self.phase, self.received, self.total = phase, received, total
+
+    def reply(self, action):
+        with self.lock:
+            allowed = self.phase in ("preparing", "download") and not self.cancelled.is_set()
+            if action == b"progress":
+                return dict(ok=True, id="steam", phase=self.phase, received=self.received,
+                            total=self.total, cancellable=allowed)
+            if action != b"cancel":
+                return dict(ok=False, message="Solicitação inválida.")
+            if not allowed:
+                return dict(ok=False, message="Esta etapa já não pode ser cancelada.")
+            self.cancelled.set()
+            return dict(ok=True, message="Cancelamento solicitado.")
+
+    def serve(self, server):
+        while not self.stopped.is_set():
+            try:
+                client, _ = server.accept()
+                with client:
+                    client.settimeout(0.25)
+                    _, uid, _ = struct.unpack("3i", client.getsockopt(socket.SOL_SOCKET, socket.SO_PEERCRED, 12))
+                    if uid != SESSION_UID:
+                        continue
+                    result = self.reply(client.recv(16))
+                    client.send(json.dumps(result, ensure_ascii=False).encode("utf-8"))
+            except OSError:
+                continue
+
+    def run(self, callback):
+        # The service owns /run/seven-steam. Only the active job has a socket,
+        # so a previous cancellation or a stale progress file cannot affect it.
+        CONTROL.unlink(missing_ok=True)
+        with socket.socket(socket.AF_UNIX, socket.SOCK_SEQPACKET) as server:
+            server.bind(str(CONTROL))
+            try:
+                os.chown(CONTROL, -1, 1000)
+                CONTROL.chmod(0o660)
+                server.settimeout(0.2)
+                server.listen(8)
+                worker = threading.Thread(target=self.serve, args=(server,), daemon=True)
+                worker.start()
+                try:
+                    callback(self)
+                finally:
+                    self.stopped.set()
+                    worker.join()
+            finally:
+                CONTROL.unlink(missing_ok=True)
+
+
 # Valve's signed stable index. Only these three immutable package digests
 # are accepted, even if the upstream repository later changes.
 VALVE_POOL = "https://repo.steampowered.com/steam/pool/steam/s/steam/"
@@ -50,20 +130,24 @@ VALVE = (
 )
 
 
-def download(path):
-    fetch_verified(path, URL, SIZE, SHA256)
+def download(path, transfer=None):
+    fetch_verified(path, URL, SIZE, SHA256, transfer)
 
 
-def fetch_verified(path, url, size, expected):
+def fetch_verified(path, url, size, expected, transfer=None, offset=0, total=None):
+    if transfer:
+        transfer.update("download", offset, total or size)
     digest = hashlib.sha256()
-    with urllib.request.urlopen(url, timeout=90) as response, path.open("xb") as out:
+    with urllib.request.urlopen(url, timeout=30) as response, path.open("xb") as out:
         if response.geturl() != url:
             raise ValueError("Unexpected runtime image redirect")
-        while block := response.read(1024 * 1024):
+        while block := response.read1(256 * 1024):
             if out.tell() + len(block) > size:
                 raise ValueError("runtime image too large")
             digest.update(block)
             out.write(block)
+            if transfer:
+                transfer.update("download", offset + out.tell(), total or size)
         if out.tell() != size or digest.hexdigest() != expected:
             raise ValueError("runtime image checksum mismatch")
 
@@ -90,7 +174,70 @@ def unpack(path, root):
     )
 
 
-def install(root):
+def planned_downloads(output):
+    # APT includes local file: entries for the three verified Valve packages.
+    # Count only network transfers in this stage, using APT's cache filenames.
+    plan = {}
+    for line in output.splitlines():
+        if not line.startswith("'"):
+            continue
+        fields = line.split()
+        if fields[0].startswith("'file:"):
+            continue
+        if (len(fields) < 3 or not fields[0].startswith("'https://")
+                or Path(fields[1]).name != fields[1] or not fields[1].endswith(".deb")
+                or not fields[2].isdigit()):
+            raise ValueError("Unexpected package download plan")
+        plan[fields[1]] = int(fields[2])
+    return plan
+
+
+def received_bytes(cache, plan):
+    received = {}
+    for directory in (cache / "partial", cache):
+        for path in directory.glob("*.deb"):
+            if path.name in plan:
+                try:
+                    received[path.name] = min(path.lstat().st_size, plan[path.name])
+                except FileNotFoundError:
+                    pass  # APT has moved the file out of partial.
+    return sum(received.values())
+
+
+def acquire(sandbox, env, args, transfer, cache=None, plan=None, output=None):
+    # This is the only interruptible subprocess. Never signal an installation,
+    # dpkg, the system service, an existing Steam process or a client update.
+    if args[0] != "apt-get" or not (
+            args[-2:] == ["update", "--error-on=any"] or "--download-only" in args):
+        raise ValueError("Only downloads are interruptible")
+    if transfer:
+        transfer.check()
+    total = sum(plan.values()) if plan else 0
+    with subprocess.Popen([*sandbox, "--", *args], env=env, stdin=subprocess.DEVNULL, stdout=output) as job:
+        try:
+            while job.poll() is None:
+                if transfer:
+                    if total:
+                        transfer.update("download", received_bytes(cache, plan), total)
+                    transfer.check()
+                try:
+                    job.wait(timeout=0.35)
+                except subprocess.TimeoutExpired:
+                    pass
+        except Cancelled:
+            job.terminate()
+            try:
+                job.wait(timeout=5)
+            except subprocess.TimeoutExpired:
+                job.kill()
+            raise
+        if transfer:
+            transfer.check()
+        if job.returncode:
+            raise subprocess.CalledProcessError(job.returncode, args)
+
+
+def install(root, transfer=None):
     # Package scripts see their own filesystem, /proc and minimal /dev only.
     # Keep the capabilities needed by dpkg but no host mounts or user data.
     caps = ("CHOWN", "DAC_OVERRIDE", "FOWNER", "FSETID", "SETGID",
@@ -123,18 +270,34 @@ def install(root):
     apt = ["apt-get", "-o", "Acquire::https::CAInfo=/run/ca.crt",
            "-o", "Acquire::Retries=3", "-o", "Acquire::Languages=none"]
     progress("Verificando os repositórios assinados…")
-    run(*apt, "update", "--error-on=any")
+    acquire(sandbox, env, [*apt, "update", "--error-on=any"], transfer)
     progress("Baixando e verificando a Steam oficial da Valve…")
     installers = root / "opt/seven-valve"
     installers.mkdir(mode=0o755, parents=True)
     local = []
+    offset, total = 0, sum(size for _, size, _ in VALVE)
     for name, size, expected in VALVE:
         package = installers / name
-        fetch_verified(package, VALVE_POOL + name, size, expected)
+        fetch_verified(package, VALVE_POOL + name, size, expected, transfer, offset, total)
+        offset += size
         package.chmod(0o644)
         local.append("/opt/seven-valve/" + name)
+    progress("Calculando o tamanho das bibliotecas de jogos…")
+    if transfer:
+        transfer.update("preparing")
+    packages = ["-y", "--no-install-recommends", "install", *PACKAGES, *local]
+    with tempfile.TemporaryFile("w+", encoding="utf-8") as output:
+        acquire(sandbox, env, [*apt, "--download-only", "--print-uris", *packages], transfer, output=output)
+        output.seek(0)
+        plan = planned_downloads(output.read())
+    progress("Baixando as bibliotecas de jogos…")
+    acquire(sandbox, env, [*apt, "--download-only", *packages], transfer,
+            root / "var/cache/apt/archives", plan)
+    if transfer:
+        total = sum(plan.values())
+        transfer.update("installing", total, total)
     progress("Instalando a Steam e as bibliotecas de jogos…")
-    run(*apt, "-y", "--no-install-recommends", "install", *PACKAGES, *local)
+    run(*apt, "--no-download", *packages)
     shutil.rmtree(installers)
     (root / "etc/locale.gen").write_text("pt_BR.UTF-8 UTF-8\n", encoding="ascii")
     run("/usr/sbin/locale-gen")
@@ -153,6 +316,20 @@ def install(root):
             raise FileNotFoundError(command)
 
 
+def provision(transfer):
+    with tempfile.TemporaryDirectory(dir=STATE) as tmp:
+        archive, root = Path(tmp) / "base.tar.gz", Path(tmp) / "root"
+        progress("Baixando e verificando a base de jogos…")
+        download(archive, transfer)
+        transfer.update("preparing")
+        progress("Preparando a base de jogos…")
+        unpack(archive, root)
+        transfer.check()
+        install(root, transfer)
+        # Never modify an existing installation or expose a partial one.
+        root.rename(ROOT)
+
+
 def main():
     if os.geteuid() != 0 or len(sys.argv) != 1:
         return 2
@@ -164,15 +341,14 @@ def main():
     if shutil.disk_usage(STATE).free < 8 * 1024**3:
         progress("Libere pelo menos 8 GiB de espaço para preparar a Steam.")
         return 2
-    with tempfile.TemporaryDirectory(dir=STATE) as tmp:
-        archive, root = Path(tmp) / "base.tar.gz", Path(tmp) / "root"
-        progress("Baixando e verificando a base de jogos…")
-        download(archive)
-        unpack(archive, root)
-        install(root)
-        # Never modify an existing installation or expose a partial one.
-        root.rename(ROOT)
-    progress("Steam pronta. Abra para atualizar o cliente da Valve.")
+    transfer = Transfer()
+    try:
+        transfer.run(provision)
+        progress("Steam pronta. Abra para atualizar o cliente da Valve.")
+    except (Cancelled, OSError, subprocess.CalledProcessError):
+        if not transfer.cancelled.is_set():
+            raise
+        progress(CANCELLED)
     return 0
 
 

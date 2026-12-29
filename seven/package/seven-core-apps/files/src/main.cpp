@@ -6,6 +6,7 @@
 #endif
 #ifdef SEVEN_STORE
 #include "Catalog.hpp"
+#include "Transfer.hpp"
 #endif
 #include "FileModel.hpp"
 #include "SystemInfo.hpp"
@@ -79,10 +80,12 @@ int main(int argc, char *argv[])
 #endif
 #ifdef SEVEN_STORE
     Catalog catalog;
+    Transfer transfer(catalog, steam);
 #endif
     QQmlApplicationEngine engine;
 #ifdef SEVEN_STORE
     engine.rootContext()->setContextProperty(QStringLiteral("Catalog"), &catalog);
+    engine.rootContext()->setContextProperty(QStringLiteral("Transfer"), &transfer);
 #endif
 #ifdef SEVEN_STEAM
     engine.rootContext()->setContextProperty(QStringLiteral("Steam"), &steam);

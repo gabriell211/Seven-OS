@@ -15,6 +15,7 @@ for file in var/lib/dpkg/status usr/share/keyrings/debian-archive-keyring.pgp et
     [[ -s "$root/$file" ]] || { echo "Arquivo ausente na imagem: /$file" >&2; exit 1; }
 done
 install -Dm755 "$here/seven-catalog" "$root/usr/bin/seven-catalog"
+install -Dm755 "$here/seven-discord" "$root/usr/libexec/seven-discord"
 install -Dm644 "$here/seven-catalog.service" "$root/usr/lib/systemd/system/seven-catalog.service"
 wanted="$root/etc/systemd/system/multi-user.target.wants"
 install -d -m755 "$wanted"

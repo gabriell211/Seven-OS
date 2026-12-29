@@ -7,7 +7,10 @@ from pathlib import Path
 import runpy
 import socket
 import subprocess
+import sys
 import tempfile
+import threading
+import time
 from types import SimpleNamespace
 import unittest
 from unittest.mock import Mock, patch
@@ -34,6 +37,13 @@ INDEX = record("galculator", "2.1.4-2", "main") + "\n" + record("libquadmath0", 
 
 
 class Catalog(unittest.TestCase):
+    def setUp(self):
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        absent = patch.dict(mod, DISCORD=Path(directory.name) / "absent")
+        absent.start()
+        self.addCleanup(absent.stop)
+
     def test_contract_and_categories(self):
         with patch.dict(mod, live=lambda: True, desktop=lambda key: Path("/shortcut"),
                         installed_packages=lambda: {"galculator": "1.0"}, snapshot=dict):
@@ -331,6 +341,260 @@ firefox-esr:
         self.assertNotEqual(result.returncode, 0)
         self.assertEqual(len(result.stdout.splitlines()), 1)
         self.assertFalse(json.loads(result.stdout)["ok"])
+
+
+class Transfers(unittest.TestCase):
+    def setUp(self):
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        self.folder = Path(directory.name) / "archives"
+        (self.folder / "partial").mkdir(parents=True)
+        self.active = mod["Transfer"]()
+        self.jobs = mod["Jobs"]()
+        fixture = patch.dict(mod, CACHE=Path(directory.name), ACTIVE=self.active, live=lambda: False,
+                             installed_packages=dict, prepare=Mock(), check_space=Mock(),
+                             dpkg_revision=Mock(return_value=1), desktop=Mock(return_value=Path("/shortcut")))
+        fixture.start()
+        self.addCleanup(fixture.stop)
+
+    def submit(self, value):
+        client, server = socket.socketpair(socket.AF_UNIX, socket.SOCK_SEQPACKET)
+        self.addCleanup(client.close)
+        client.settimeout(4)
+        client.send(value.encode("ascii"))
+        with self.assertRaises(Problem):
+            mod["receive"](server, os.getuid() + 1)
+        self.jobs.submit(server, mod["receive"](server, os.getuid()))
+        return client
+
+    @staticmethod
+    def result(client):
+        return json.loads(client.recv(8192))
+
+    def control(self, value):
+        return self.result(self.submit(value))
+
+    def test_archive_bytes_and_control_scope(self):
+        for value in ("progress discord", "cancel steam", "progress", "cancel", "progress vlc mpv"):
+            with self.assertRaises(Problem):
+                mod["operation"](value)
+        self.active.start("galculator")
+        self.assertEqual(self.control("progress galculator")["phase"], "preparing")
+        self.active.download({"foo_1:2_amd64.deb": 100, "bar_3_all.deb": 200})
+        name = "foo_1%3a2_amd64.deb"
+        (self.folder / "partial" / name).write_bytes(b"a" * 35)
+        (self.folder / "bar_3_all.deb").write_bytes(b"b" * 200)
+        (self.folder / "bar_2_all.deb").write_bytes(b"x" * 999)
+        self.assertEqual(self.control("progress galculator"),
+                         dict(ok=True, id="galculator", phase="download", received=235, total=300, cancellable=True))
+        (self.folder / name).write_bytes(b"a" * 100)
+        self.assertEqual(self.control("progress galculator")["received"], 300)
+        self.assertFalse(self.control("cancel vlc")["ok"])
+        self.assertEqual(self.control("progress vlc")["phase"], "idle")
+        self.assertTrue(self.control("cancel galculator")["ok"])
+        with self.assertRaises(Problem):
+            self.active.commit()
+
+    def test_inert_downloader_is_reaped_before_reply(self):
+        partial = self.folder / "partial/galculator_2.1.4-2_amd64.deb"
+        children = []
+        popen = subprocess.Popen
+        command = mod["command"]
+
+        def harmless(argv, **kwargs):
+            self.assertIn("--download-only", argv)
+            code = "import pathlib,sys,time; pathlib.Path(sys.argv[1]).write_bytes(b'x'*40); time.sleep(10)"
+            child = popen([sys.executable, "-I", "-c", code, str(partial)], **kwargs)
+            children.append(child)
+            return child
+
+        def fake(argv, timeout):
+            if "--download-only" in argv:
+                return command(argv, timeout)
+            self.assertNotIn("--no-download", argv)
+            return SIM if "--simulate" in argv else INDEX if "show" in argv else ""
+
+        with patch.dict(mod, command=fake), patch.object(subprocess, "Popen", side_effect=harmless):
+            request = self.submit("galculator")
+            try:
+                deadline = time.monotonic() + 3
+                while not partial.exists() and time.monotonic() < deadline:
+                    time.sleep(.01)
+                status = self.control("progress galculator")
+                self.assertEqual((status["received"], status["total"]), (40, 246))
+            finally:
+                self.assertTrue(self.control("cancel galculator")["ok"])
+                self.jobs.worker.join(4)
+            self.assertEqual(self.result(request), dict(ok=False, message=mod["CANCELLED"]))
+        self.assertIsNotNone(children[0].returncode)
+        self.assertEqual(self.control("progress galculator")["phase"], "idle")
+
+    def test_cancel_between_download_and_commit(self):
+        fake = Mock(side_effect=["", "", SIM, INDEX, ""])
+
+        def revision():
+            if self.active.phase == "download":
+                self.assertTrue(self.control("cancel galculator")["ok"])
+            return 1
+
+        with patch.dict(mod, command=fake, dpkg_revision=revision):
+            self.assertEqual(self.control("galculator"), dict(ok=False, message=mod["CANCELLED"]))
+        self.assertEqual(fake.call_count, 5)
+
+    def test_final_install_never_cancellable_or_timed_out(self):
+        responses = iter(["", "", SIM, INDEX, ""])
+        command = mod["command"]
+
+        def fake(argv, timeout):
+            if "--no-download" not in argv:
+                return next(responses)
+            self.assertEqual(self.control("progress galculator"),
+                             dict(ok=True, id="galculator", phase="installing",
+                                  total=246, received=246, cancellable=False))
+            self.assertFalse(self.control("cancel galculator")["ok"])
+            return command(argv, timeout)
+
+        with patch.dict(mod, command=fake, installed_packages=Mock(side_effect=[{}, {"galculator": "2.1.4-2"}]),
+                        interruptible=Mock(side_effect=AssertionError("dpkg may not be interrupted"))), \
+                patch.object(subprocess, "run", return_value=subprocess.CompletedProcess([], 0, stdout=b"")) as run:
+            self.assertTrue(self.control("galculator")["ok"])
+            self.assertIsNone(run.call_args.kwargs["timeout"])
+        self.assertFalse(self.control("cancel galculator")["ok"])
+
+    def test_one_cancellable_reservation_during_refresh(self):
+        for cancel, value in ((False, "galculator"), (True, "galculator"), (False, "update galculator")):
+            entered, release = threading.Event(), threading.Event()
+
+            def lookup():
+                entered.set()
+                release.wait(4)
+                mod["CONTEXT"].job.check()
+                return dict(ok=False, message="unexpected refresh completion")
+
+            transaction = Mock(return_value=dict(ok=True, message="completed"))
+            with self.subTest(cancel=cancel, value=value), patch.dict(mod, refresh=lookup, transaction=transaction):
+                refresh = self.submit("refresh")
+                self.assertTrue(entered.wait(2))
+                request = self.submit(value)
+                try:
+                    self.assertTrue(self.control("progress galculator")["cancellable"])
+                    self.assertEqual(self.control("vlc")["message"], mod["BUSY"])
+                    self.assertEqual(self.control("refresh")["message"], mod["BUSY"])
+                    if cancel:
+                        self.assertTrue(self.control("cancel galculator")["ok"])
+                    transaction.assert_not_called()
+                finally:
+                    release.set()
+                    self.jobs.worker.join(4)
+                self.assertTrue(self.result(refresh)["ok"])
+                self.assertEqual(self.result(request)["ok"], not cancel)
+                if cancel:
+                    transaction.assert_not_called()
+                else:
+                    transaction.assert_called_once_with("galculator", value.startswith("update "))
+
+
+class DiscordClient(unittest.TestCase):
+    def setUp(self):
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        self.helper = Path(directory.name) / "seven-discord"
+        self.helper.touch(mode=0o700)
+        self.service = Mock(return_value=mod["answer"](True, "Catálogo consultado."))
+        for fixture in (patch.dict(mod, DISCORD=self.helper, installed_packages=dict, live=lambda: False,
+                                   snapshot=dict, request=self.service),
+                        patch.object(os, "getresuid", return_value=(1000, 1000, 1000))):
+            fixture.start()
+            self.addCleanup(fixture.stop)
+        runner = patch.object(subprocess, "run", side_effect=AssertionError("unexpected subprocess"))
+        self.run_helper = runner.start()
+        self.addCleanup(runner.stop)
+
+    @staticmethod
+    def result(**fields):
+        return subprocess.CompletedProcess([], 0 if fields["ok"] else 1, stdout=mod["encode"](fields) + b"\n")
+
+    def test_local_status_only_and_not_an_authorized_package(self):
+        self.assertEqual(len(mod["APPS"]), 18)
+        self.assertNotIn("discord", mod["APPS"])
+        self.assertEqual(len(mod["listing"]()["apps"]), 18)
+        for request in ("discord", "update discord"):
+            with self.assertRaises(Problem):
+                mod["operation"](request)
+        self.run_helper.side_effect = [self.result(ok=True, installed=True, updateAvailable=True)]
+        data = mod["main"](["list"])
+        self.assertEqual(len(data["apps"]), 19)
+        self.assertEqual(data["apps"][-1], {
+            "id": "discord", "title": "Discord", "category": "Internet",
+            "description": "Converse por voz, vídeo e texto com seus amigos.",
+            "installed": True, "updateAvailable": True,
+        })
+        self.assertEqual(self.run_helper.call_args.args[0], [str(self.helper), "status"])
+        self.service.assert_not_called()
+
+    def test_never_root_or_other_account(self):
+        for ids in ((0, 0, 0), (0, 1000, 0), (1000, 0, 1000), (1000, 1000, 0), (1001, 1001, 1001)):
+            with patch.object(os, "getresuid", return_value=ids):
+                self.assertEqual(len(mod["main"](["list"])["apps"]), 18)
+                for action in ("install", "update", "launch", "progress", "cancel"):
+                    self.assertFalse(mod["main"]([action, "discord"])["ok"])
+                self.assertTrue(mod["main"](["refresh"])["ok"])
+        self.helper.unlink()
+        self.assertFalse(mod["main"](["install", "discord"])["ok"])
+        self.run_helper.assert_not_called()
+        self.assertTrue(all(call.args == ("refresh",) for call in self.service.call_args_list))
+
+    def test_commands_do_not_use_the_privileged_socket(self):
+        for action, timeout in (("install", 420), ("update", 420), ("launch", 20), ("cancel", 5)):
+            self.run_helper.side_effect = [self.result(ok=True, message="Pronto.")]
+            self.assertEqual(mod["main"]([action, "discord"]), {"ok": True, "message": "Pronto."})
+            args = self.run_helper.call_args
+            self.assertEqual(args.args[0], [str(self.helper), action])
+            self.assertEqual(args.kwargs["timeout"], timeout)
+            self.assertIs(args.kwargs["stdin"], subprocess.DEVNULL)
+            self.assertFalse(args.kwargs.get("shell"))
+        self.service.assert_not_called()
+
+    def test_discord_progress_is_validated_locally(self):
+        valid = dict(ok=True, id="discord", phase="download", received=1, total=10, cancellable=True)
+        self.run_helper.side_effect = [self.result(**valid)]
+        self.assertEqual(mod["main"](["progress", "discord"]), valid)
+        self.assertEqual(self.run_helper.call_args.kwargs["timeout"], 5)
+        for invalid in ({"phase": "wrong"}, {"id": "vlc"}, {"received": True}, {"received": 11},
+                        {"phase": "installing"}, {"phase": "idle"}, {"total": -1}, {"cancellable": "true"}):
+            self.run_helper.side_effect = [self.result(**dict(valid, **invalid))]
+            self.assertFalse(mod["main"](["progress", "discord"])["ok"])
+        self.service.assert_not_called()
+
+    def test_refresh_is_independent_and_only_online_if_installed(self):
+        self.run_helper.side_effect = [self.result(ok=True, installed=False, updateAvailable=False)]
+        self.assertTrue(mod["main"](["refresh"])["ok"])
+        self.run_helper.assert_called_once()
+        self.assertEqual(self.run_helper.call_args.args[0][-1], "status")
+        for regular_ok, discord_ok in ((True, True), (False, True), (True, False), (False, False)):
+            self.service.side_effect = [self.service.return_value if regular_ok else Problem("Erro da loja.")]
+            self.run_helper.side_effect = [self.result(ok=True, installed=True, updateAvailable=False),
+                                           self.result(ok=discord_ok, message="Pronto." if discord_ok else "Erro do Discord.")]
+            result = mod["main"](["refresh"])
+            self.assertEqual(result["ok"], regular_ok and discord_ok)
+            self.assertEqual("Erro da loja." in result["message"], not regular_ok)
+            self.assertEqual("Erro do Discord." in result["message"], not discord_ok)
+            self.assertEqual(self.run_helper.call_args.args[0], [str(self.helper), "refresh"])
+            self.assertEqual(self.run_helper.call_args.kwargs["timeout"], 45)
+        self.assertEqual(self.service.call_count, 5)
+
+    def test_helper_failure_keeps_other_apps_visible(self):
+        self.run_helper.side_effect = [subprocess.TimeoutExpired("status", 5),
+                                       subprocess.CompletedProcess([], 0, stdout=b"not JSON"),
+                                       self.result(ok=True, installed="yes", updateAvailable=False)]
+        for _ in range(3):
+            data = mod["main"](["list"])
+            self.assertTrue(data["ok"])
+            self.assertEqual(len(data["apps"]), 18)
+            self.assertIn("Discord", data["message"])
+        self.run_helper.side_effect = [self.result(ok=False, message="Erro do Discord.")]
+        self.assertFalse(mod["main"](["refresh"])["ok"])
+        self.service.assert_called_once_with("refresh")
 
 
 if __name__ == "__main__":

@@ -2,9 +2,11 @@
 """Seven desktop entry point. Only the fixed provisioning unit runs as root."""
 
 import fcntl
+import json
 import os
 from pathlib import Path
 import shutil
+import socket
 import subprocess
 import sys
 import time
@@ -12,10 +14,28 @@ import time
 
 ROOT = Path("/var/lib/seven-steam/valve-v2")
 PROGRESS = Path("/run/seven-steam/progress")
+CONTROL = PROGRESS.with_name("control.sock")
+CANCELLED = "Instalação da Steam cancelada."
 UNIT = "seven-steam-prepare.service"
 HOME = Path("/home/seven/.local/share/seven/steam")
 RUNTIME = Path("/run/seven")
 BWRAP = "/usr/bin/bwrap"
+
+
+def request(action):
+    """The privileged preparation job only accepts two fixed, argument-free requests."""
+    try:
+        with socket.socket(socket.AF_UNIX, socket.SOCK_SEQPACKET) as channel:
+            channel.settimeout(1)
+            channel.connect(str(CONTROL))
+            channel.send(action.encode("ascii"))
+            return json.loads(channel.recv(1024))
+    except (FileNotFoundError, ConnectionRefusedError):
+        if action == "progress":
+            return dict(ok=True, id="steam", phase="idle", received=0, total=0, cancellable=False)
+        return dict(ok=False, message="Nenhuma instalação da Steam em andamento.")
+    except (OSError, ValueError):
+        return dict(ok=False, message="Não foi possível consultar a instalação da Steam.")
 
 
 def status():
@@ -47,6 +67,9 @@ def prepare():
             except FileNotFoundError:
                 pass
             time.sleep(0.5)
+        if not job.returncode and PROGRESS.is_file() and PROGRESS.read_text(encoding="utf-8").strip() == CANCELLED:
+            print(CANCELLED, flush=True)
+            return 1
         if job.returncode or status()[0] != 0:
             print("Não foi possível preparar a Steam. Confira a rede, a data e o espaço livre. "
                   "Veja os detalhes em journalctl -u seven-steam-prepare.", file=sys.stderr)
@@ -96,8 +119,12 @@ def launch():
 
 
 def main(args):
+    if args in (["progress"], ["cancel"]):
+        reply = request(args[0])
+        print(json.dumps(reply, ensure_ascii=False))
+        return 0 if reply["ok"] else 1
     if args not in (["status"], ["prepare"], ["launch"]):
-        print("Uso: seven-steam status | prepare | launch", file=sys.stderr)
+        print("Uso: seven-steam status | prepare | launch | progress | cancel", file=sys.stderr)
         return 2
     code, message = status()
     if args == ["prepare"] and code == 1:

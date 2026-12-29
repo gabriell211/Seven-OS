@@ -23,19 +23,29 @@ Window {
     readonly property bool compact: width < 850 || height < 540
     readonly property int gap: compact ? 12 : 20
     readonly property bool preparingSteam: Steam.state === "prepare"
-    readonly property bool busy: Catalog.operation !== "" || preparingSteam
+    readonly property bool busy: installing || preparingSteam
+    property bool initialList: Catalog.available
+    readonly property bool placeholders: initialList && page !== "Seven OS"
     property bool steamFeedback: false
+    property bool steamBlocked: false
     readonly property var steamApp: ({
         id: "steam", title: "Steam", category: "Jogos",
         description: "Cliente oficial da Valve para jogar e acessar sua biblioteca.",
         steam: true
     })
     // Steam has its own installer and must never be dispatched to the package catalog.
-    readonly property var storeApps: Catalog.available
-        ? [steamApp].concat(Catalog.apps.filter(app => app.id !== "steam")) : []
+    readonly property var storeApps: {
+        if (!Catalog.available || !Catalog.apps.length) return []
+        const apps = Catalog.apps
+        const discord = apps.find(app => app.id === "discord")
+        const promoted = discord ? [steamApp, discord] : [steamApp]
+        return promoted.concat(apps.filter(app => app.id !== "steam" && app.id !== "discord"))
+    }
     readonly property bool installing: Catalog.operation === "install" || Catalog.operation === "update"
+    readonly property var activeApp: storeApps.find(app => app.id === Transfer.packageId) || null
+    property bool suggestions: false
     readonly property int updates: Catalog.apps.filter(app => app.updateAvailable).length
-    readonly property bool dialogOpen: confirm.visible || installer.visible || download.visible
+    readonly property bool dialogOpen: confirm.visible || installer.visible
     readonly property var categories: [
         ["Produtividade", "edit"], ["Multimídia", "play"], ["Criação", "palette"],
         ["Internet", "globe"], ["Utilitários", "grid"], ["Jogos", "star"]
@@ -57,7 +67,12 @@ Window {
     property bool failed: false
     readonly property string query: normalize(search.text)
     readonly property var items: {
-        const store = storeApps
+        if (placeholders) return []
+        const store = Transfer.packageId ? storeApps.filter(app => app.id !== Transfer.packageId) : storeApps
+        if (suggestions && activeApp) {
+            const same = store.filter(app => app.category === activeApp.category)
+            return same.concat(store.filter(app => app.category !== activeApp.category))
+        }
         let list
         if (page === "Descobrir") list = query ? store.concat(nativeApps) : store
         else if (page === "Seven OS") list = nativeApps
@@ -66,11 +81,21 @@ Window {
         return !query ? list : list.filter(app => normalize([app.title, app.description, app.id || "",
                                                                app.category || "Seven OS"].join(" ")).includes(query))
     }
-    readonly property var highlights: ["steam", "vlc", "inkscape", "libreoffice-writer"].map(
+    readonly property var highlights: ["steam", "discord", "vlc", "inkscape", "libreoffice-writer"].map(
         id => storeApps.find(app => app.id === id)).filter(app => !!app)
     readonly property var featured: highlights[featuredIndex] || null
-    readonly property bool showFeature: page === "Descobrir" && !query && !!featured && width >= 720 && height >= 510
+    readonly property bool showFeature: !Transfer.packageId && !busy && page === "Descobrir" && !query && !!featured && width >= 720 && height >= 510
 
+    function byteSize(bytes) {
+        const units = ["B", "KB", "MB", "GB", "TB"]
+        let magnitude = 0
+        while (bytes >= 1000 && magnitude < units.length - 1) {
+            bytes /= 1000
+            magnitude++
+        }
+        const decimals = bytes < 10 && bytes % 1 ? 1 : 0
+        return bytes.toLocaleString(Qt.locale("pt_BR"), "f", decimals) + " " + units[magnitude]
+    }
     function normalize(value) {
         return value.trim().toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "")
     }
@@ -88,26 +113,24 @@ Window {
     function actionable(app) {
         if (app.steam) return Steam.state === "ready" || (!busy && !["idle", "status", "launch"].includes(Steam.state))
         if (app.command) return installed(app)
+        if (app.updateAvailable) return !busy && !Catalog.launching
         if (app.installed) return !Catalog.launching && app.id !== Catalog.currentId
         return !busy
     }
     function actionText(app) {
         if (app.steam) {
             if (Catalog.live) return "Requisitos"
-            if (preparingSteam) return "Instalando…"
             if (Steam.state === "ready") return "Abrir"
-            if (Steam.state === "install") return "Instalar"
             if (Steam.state === "launch") return "Em uso"
-            if (Steam.state === "error") return "Verificar"
-            return "Verificando…"
+            return "Instalar"
         }
         if (app.command) return installed(app) ? "Abrir" : "Ausente"
         if (app.id === Catalog.launching) return "Abrindo…"
-        if (app.id === Catalog.currentId) return Catalog.operation === "update" ? "Atualizando…" : "Instalando…"
         if (app.updateAvailable) return "Atualizar"
         return app.installed ? "Abrir" : "Instalar"
     }
     function notify(message, error) {
+        steamBlocked = false
         dismiss.stop()
         failed = !!error
         notice = message
@@ -118,22 +141,28 @@ Window {
         if (app.steam && Catalog.live) {
             notify("A Steam exige o Seven OS instalado em disco. A sessão Live não oferece suporte ao cliente da Valve.", true)
         } else if (app.steam && Steam.state === "error") {
+            notify(Steam.message + " A loja consultará os requisitos novamente de forma automática.", true)
+            steamBlocked = true
+        } else if (app.steam && Steam.state === "install") {
             steamFeedback = true
-            Steam.refresh()
+            notify("")
+            Steam.prepare()
         } else if (app.steam && installed(app)) {
             steamFeedback = true
             notify("Abrindo a Steam… Para encerrar, saia pelo cliente da Valve.")
             Steam.launch()
         } else if (app.command) {
             if (SevenSystem.launch(app.command)) notify("Abrindo " + app.title + "…")
-        } else if (app.installed && !app.updateAvailable) {
+        } else if (app.updateAvailable) {
+            Catalog.update(app.id)
+        } else if (app.installed) {
             Catalog.launch(app.id)
-        } else {
-            download.app = app
-            download.open()
+        } else if (!app.steam) {
+            Catalog.install(app.id)
         }
     }
     function selectPage(name) {
+        suggestions = false
         search.clear()
         page = name
         grid.currentIndex = items.length ? 0 : -1
@@ -148,12 +177,6 @@ Window {
         search.selectAll()
     }
 
-    function refreshStore() {
-        notify("")
-        Catalog.refresh()
-        if (Steam.state !== "launch") Steam.refresh()
-    }
-
     Component.onCompleted: if (Catalog.available) {
         Catalog.load()
         Steam.refresh()
@@ -166,15 +189,30 @@ Window {
     }
     Shortcut { sequence: "Ctrl+F"; enabled: !root.dialogOpen; onActivated: root.focusSearch() }
     Shortcut { sequence: "Ctrl+O"; enabled: !root.dialogOpen; onActivated: root.selectInstaller() }
-    Shortcut { sequence: "F5"; enabled: Catalog.available && !root.busy && !root.dialogOpen; onActivated: root.refreshStore() }
     Timer { id: dismiss; interval: 4800; onTriggered: root.notice = "" }
     Connections {
         target: SevenSystem
         function onOperationFailed(message) { root.notify(message, true) }
     }
     Connections {
+        target: Transfer
+        property string previousId: ""
+        function onChanged() {
+            if (previousId === Transfer.packageId) return
+            previousId = Transfer.packageId
+            root.suggestions = !!previousId
+            if (previousId) {
+                root.notify("")
+                search.clear()
+                Qt.callLater(function() { grid.positionViewAtBeginning() })
+            }
+        }
+    }
+    Connections {
         target: Steam
         function onChanged() {
+            if (root.steamBlocked && (Steam.state === "install" || Steam.state === "ready"))
+                root.notify(Steam.state === "ready" ? "A Steam está disponível." : "Já é possível instalar a Steam.")
             if (root.steamFeedback && ["ready", "install", "error"].includes(Steam.state)) {
                 root.steamFeedback = false
                 root.notify(Steam.message, Steam.state === "error")
@@ -185,17 +223,13 @@ Window {
         target: Catalog
         function onAppsChanged() {
             if (root.featuredIndex >= root.highlights.length) root.featuredIndex = 0
-            if (download.visible && download.updating) {
-                const item = Catalog.apps.find(app => app.id === download.app.id)
-                if (!item || !item.updateAvailable) download.reject()
-            }
         }
         function onResult(operation, success, message) {
-            if (!success) root.notify(message, true)
+            if (operation === "list") root.initialList = false
+            else if (!success) root.notify(message, true)
             else if (operation === "install") root.notify(message || "Aplicativo instalado.")
             else if (operation === "launch") root.notify(message || "Abrindo aplicativo…")
             else if (operation === "update") root.notify(message || "Aplicativo atualizado.")
-            else if (operation === "refresh") root.notify(message || "Verificação de atualizações concluída.")
         }
     }
 
@@ -396,7 +430,11 @@ Window {
         gradient: Gradient {
             orientation: Gradient.Horizontal
             GradientStop { position: 0; color: "#153160" }
-            GradientStop { position: 1; color: ["#166fa2", "#0f727b", "#5842a1", "#1d64a3"][root.featuredIndex] || "#126183" }
+            GradientStop {
+                position: 1
+                color: root.featured ? ({"steam": "#166fa2", "discord": "#4449b8", "vlc": "#0f727b",
+                                         "inkscape": "#5842a1", "libreoffice-writer": "#1d64a3"})[root.featured.id] : "#126183"
+            }
         }
         border.color: "#35658c"
         Item {
@@ -413,7 +451,7 @@ Window {
                 anchors.centerIn: parent
                 anchors.horizontalCenterOffset: parent.width * .04
                 width: parent.width * .32; height: width
-                rotation: root.featured && root.featured.steam ? 0 : 10
+                rotation: root.featured && (root.featured.steam || root.featured.id === "discord") ? 0 : 10
                 source: root.featured ? root.icon(root.featured) : ""
                 sourceSize: Qt.size(232, 232)
             }
@@ -509,27 +547,26 @@ Window {
                     anchors.verticalCenter: parent.verticalCenter
                     onClicked: { search.clear(); root.focusSearch() }
                 }
+                onTextEdited: root.suggestions = false
                 onTextChanged: {
                     grid.currentIndex = root.items.length ? 0 : -1
                     grid.positionViewAtBeginning()
                 }
-                onAccepted: root.choose(root.items[0])
+                // A search alone must not install applications.
+                onAccepted: if (grid.count) {
+                    const first = root.items[0]
+                    if (root.installed(first) && !first.updateAvailable) root.choose(first)
+                    else grid.forceActiveFocus(Qt.TabFocusReason)
+                }
                 Keys.onDownPressed: if (grid.count) grid.forceActiveFocus(Qt.TabFocusReason)
                 Keys.onEscapePressed: clear()
             }
             Item { Layout.fillWidth: true }
             Caption {
-                visible: Catalog.available && root.width > 715
-                text: Catalog.live ? "Sessão Live" : root.updates === 1 ? "1 atualização"
-                      : root.updates ? root.updates + " atualizações" : "Catálogo"
-                color: Catalog.live ? root.warning : root.muted
+                visible: root.updates > 0
+                text: root.updates === 1 ? "1 atualização" : root.updates + " atualizações"
+                color: root.muted
                 font.pixelSize: 13
-            }
-            IconButton {
-                visible: Catalog.available
-                text: "Verificar atualizações  ·  F5"; symbol: "reload"
-                enabled: !root.busy
-                onClicked: root.refreshStore()
             }
         }
 
@@ -537,37 +574,20 @@ Window {
             id: status
             Layout.fillWidth: true
             Layout.preferredHeight: Math.max(51, statusLabel.implicitHeight + 24)
-            visible: root.busy || !!root.notice
-            color: root.failed && !root.busy ? Qt.alpha("#fa9850",.13) : Qt.alpha(root.accent,.11)
+            visible: !root.busy && !!root.notice
+            color: root.failed ? Qt.alpha("#fa9850",.13) : Qt.alpha(root.accent,.11)
             radius: 11
             Accessible.role: Accessible.AlertMessage
             Accessible.name: statusLabel.text
             Caption {
                 id: statusLabel
-                x: 14; width: parent.width - (root.busy ? 28 : 57)
+                x: 14; width: parent.width - 57
                 anchors.verticalCenter: parent.verticalCenter
                 font.pixelSize: 13
-                color: root.failed && !root.busy ? root.warning : root.ink
-                text: {
-                    if (!root.busy) return root.notice
-                    if (root.preparingSteam) return Steam.message
-                    if (Catalog.operation === "list") return "Consultando o catálogo local…"
-                    if (Catalog.operation === "refresh") return "Verificando atualizações… Você pode abrir os aplicativos instalados."
-                    const app = Catalog.apps.find(item => item.id === Catalog.currentId)
-                    const name = app ? app.title : "o aplicativo"
-                    const verb = Catalog.operation === "update" ? "Atualizando " : "Instalando "
-                    return verb + name + "… Você pode minimizar a loja."
-                }
+                color: root.failed ? root.warning : root.ink
+                text: root.notice
                 maximumLineCount: root.compact ? 3 : 5
                 wrapMode: Text.Wrap
-            }
-            ProgressBar {
-                anchors.left: parent.left; anchors.right: parent.right
-                anchors.leftMargin: 12; anchors.rightMargin: 12
-                anchors.bottom: parent.bottom; anchors.bottomMargin: 4
-                height: 4
-                visible: root.busy
-                indeterminate: root.busy
             }
             IconButton {
                 visible: !root.busy
@@ -578,8 +598,205 @@ Window {
             }
         }
 
+        Item {
+            id: transferPanel
+            visible: !!Transfer.packageId
+            Layout.fillWidth: true
+            Layout.rightMargin: 10
+            Layout.preferredHeight: body.implicitHeight + (root.compact ? 3 : 8)
+            readonly property color blue: root.light ? "#1857b5" : "#81b9ff"
+            readonly property bool measured: Transfer.total > 0 && Transfer.phase === "download"
+            readonly property real fraction: measured ? Transfer.received / Transfer.total : 0
+            readonly property string detail: {
+                if (Transfer.cancelling) return "Cancelando…"
+                if (measured) return Math.floor(fraction * 100) + "% de " + root.byteSize(Transfer.total)
+                if (Transfer.phase === "download") return "Baixando…"
+                if (Transfer.phase === "installing") return Catalog.operation === "update" ? "Aplicando atualização" : "Instalando…"
+                return Catalog.operation === "update" ? "Preparando atualização…" : "Preparando instalação…"
+            }
+            ColumnLayout {
+                id: body
+                anchors.fill: parent
+                anchors.topMargin: root.compact ? 3 : 8
+                spacing: root.compact ? 11 : 15
+                RowLayout {
+                    Layout.fillWidth: true
+                    Layout.leftMargin: 3
+                    Layout.rightMargin: 3
+                    spacing: root.compact ? 12 : 20
+                    Item {
+                        id: medallion
+                        Layout.preferredWidth: root.compact ? 64 : 82
+                        Layout.preferredHeight: Layout.preferredWidth
+                        Canvas {
+                            id: ring
+                            anchors.fill: parent
+                            property real amount: transferPanel.measured ? transferPanel.fraction : -1
+                            property color stroke: root.light ? "#1e72e6" : "#5ca6ff"
+                            onAmountChanged: requestPaint()
+                            onStrokeChanged: requestPaint()
+                            onVisibleChanged: if (visible) requestPaint()
+                            onPaint: {
+                                const c = getContext("2d")
+                                const r = width / 2
+                                const pen = width > 70 ? 5 : 4
+                                const radius = r - pen / 2 - 1
+                                const start = -Math.PI / 2
+                                c.clearRect(0, 0, width, height)
+                                c.lineCap = "round"
+                                c.lineWidth = pen
+                                c.strokeStyle = Qt.alpha(stroke, .21)
+                                c.beginPath()
+                                c.arc(r, r, radius, 0, Math.PI * 2)
+                                c.stroke()
+                                if (amount !== 0) {
+                                    c.strokeStyle = stroke
+                                    c.beginPath()
+                                    c.arc(r, r, radius, start, start + Math.PI * 2 * (amount < 0 ? .26 : amount))
+                                    c.stroke()
+                                }
+                            }
+                            RotationAnimation on rotation {
+                                running: transferPanel.visible && ring.amount < 0
+                                from: 0; to: 360
+                                duration: 1150
+                                loops: Animation.Infinite
+                                onRunningChanged: if (!running) ring.rotation = 0
+                            }
+                        }
+                        Image {
+                            anchors.centerIn: parent
+                            width: Math.round(parent.width * .67); height: width
+                            sourceSize: Qt.size(136, 136)
+                            source: root.activeApp ? root.icon(root.activeApp) : ""
+                            fillMode: Image.PreserveAspectFit
+                        }
+                    }
+                    ColumnLayout {
+                        Layout.fillWidth: true
+                        spacing: root.compact ? 3 : 5
+                        Caption {
+                            Layout.fillWidth: true
+                            text: root.activeApp ? root.activeApp.title : Transfer.packageId
+                            font.pixelSize: root.compact ? 19 : 24
+                            font.bold: true
+                        }
+                        Caption {
+                            Layout.fillWidth: true
+                            text: transferPanel.detail
+                            color: transferPanel.blue
+                            font.pixelSize: root.compact ? 13 : 16
+                            font.weight: Font.DemiBold
+                            Accessible.name: text
+                        }
+                    }
+                    ActionButton {
+                        id: cancelTransfer
+                        visible: Transfer.cancellable
+                        text: "Cancelar"
+                        Accessible.name: "Cancelar o download"
+                        implicitHeight: root.compact ? 34 : 38
+                        background: Rectangle {
+                            color: Qt.alpha(transferPanel.blue, cancelTransfer.down ? .24 : cancelTransfer.hovered ? .16 : .07)
+                            border.color: cancelTransfer.visualFocus ? root.ink : Qt.alpha(transferPanel.blue, .57)
+                            radius: height / 2
+                        }
+                        onClicked: Transfer.cancel()
+                    }
+                }
+                Caption {
+                    Layout.fillWidth: true
+                    visible: !!Transfer.warning
+                    text: Transfer.warning
+                    color: root.warning
+                    font.pixelSize: 13
+                    wrapMode: Text.WordWrap
+                    maximumLineCount: 2
+                }
+                Switch {
+                    id: autoOpen
+                    Layout.fillWidth: true
+                    padding: 0
+                    leftPadding: root.compact ? 12 : 17
+                    rightPadding: leftPadding
+                    implicitHeight: root.compact ? 49 : 58
+                    background: Rectangle {
+                        radius: root.compact ? 13 : 16
+                        color: Qt.alpha(transferPanel.blue, autoOpen.hovered ? .14 : .085)
+                    }
+                    text: "Abrir automaticamente ao concluir"
+                    Accessible.name: text
+                    checked: Transfer.autoOpen
+                    enabled: !Transfer.cancelling
+                    opacity: enabled ? 1 : .5
+                    hoverEnabled: true
+                    onToggled: Transfer.autoOpen = checked
+                    indicator: Rectangle {
+                        implicitWidth: 45; implicitHeight: 26
+                        anchors.right: parent.right
+                        anchors.rightMargin: autoOpen.rightPadding
+                        anchors.verticalCenter: parent.verticalCenter
+                        radius: height / 2
+                        color: autoOpen.checked ? "#2378ee" : root.light ? "#c2cee1" : "#485f7e"
+                        border.color: autoOpen.visualFocus ? root.ink : "transparent"
+                        border.width: 2
+                        Rectangle {
+                            x: autoOpen.checked ? 22 : 4
+                            anchors.verticalCenter: parent.verticalCenter
+                            width: 19; height: width; radius: width / 2
+                            color: "#ffffff"
+                            Behavior on x { NumberAnimation { duration: 130 } }
+                        }
+                    }
+                    contentItem: RowLayout {
+                        spacing: 10
+                        Image {
+                            source: "qrc:/seven/store/bolt.svg"
+                            Layout.preferredHeight: 21; Layout.preferredWidth: 21
+                            sourceSize: Qt.size(48, 48)
+                        }
+                        Caption {
+                            Layout.fillWidth: true
+                            Layout.rightMargin: 54
+                            text: autoOpen.text
+                            font.pixelSize: root.compact ? 13 : 15
+                            font.weight: Font.Medium
+                        }
+                    }
+                }
+            }
+        }
+
+        // Reserve the catalog area until the first local list arrives. Background
+        // refreshes keep the loaded cards in place, including their controls.
+        Grid {
+            id: skeleton
+            visible: root.placeholders
+            Layout.fillWidth: true
+            Layout.fillHeight: true
+            Accessible.ignored: true
+            clip: true
+            columns: width >= 1000 ? 3 : width >= 651 ? 2 : 1
+            spacing: 10
+            Repeater {
+                model: skeleton.visible ? skeleton.columns * Math.max(1, Math.floor(skeleton.height / 112)) : 0
+                delegate: Rectangle {
+                    required property int index
+                    width: Math.floor(skeleton.width / skeleton.columns) - 10
+                    height: 102
+                    radius: 15
+                    color: root.surface
+                    border.color: root.line
+                    Rectangle { x: 15; y: 14; width: 42; height: 42; radius: 12; color: root.line }
+                    Rectangle { x: 70; y: 18; width: parent.width * (.28 + parent.index % 3 * .05); height: 13; radius: 6; color: root.line }
+                    Rectangle { x: 70; y: 39; width: parent.width * .19; height: 9; radius: 4; color: root.line }
+                    Rectangle { x: 15; y: 72; width: parent.width * .72; height: 10; radius: 5; color: root.line }
+                }
+            }
+        }
         GridView {
             id: grid
+            visible: !root.placeholders
             Layout.fillWidth: true
             Layout.fillHeight: true
             clip: true
@@ -617,7 +834,8 @@ Window {
                     height: grid.headingHeight
                     Caption {
                         Layout.fillWidth: true
-                        text: root.query ? "Resultados da busca" : root.page === "Descobrir" ? "Todos os aplicativos" : root.page
+                        text: root.suggestions ? "Sugestões para você" : root.query ? "Resultados da busca"
+                            : root.page === "Descobrir" ? "Todos os aplicativos" : root.page
                         font.pixelSize: root.compact ? 18 : 20; font.bold: true
                     }
                     Caption {
@@ -643,7 +861,8 @@ Window {
                 Accessible.description: modelData.description
                 onClicked: {
                     grid.currentIndex = index
-                    root.choose(modelData)
+                    if (openOnly) root.choose(modelData)
+                    else grid.forceActiveFocus(Qt.MouseFocusReason)
                 }
                 background: Rectangle {
                     radius: 15
@@ -678,21 +897,18 @@ Window {
                         text: tile.modelData.category || "Seven OS"
                         font.pixelSize: 12; color: root.muted
                     }
-                    Rectangle {
+                    ActionButton {
                         id: badge
+                        y: 15; height: 31; width: Math.max(67, implicitWidth)
                         anchors.right: parent.right; anchors.rightMargin: 13
-                        y: 18; height: 31; width: Math.max(67, actionLabel.implicitWidth + 24)
-                        radius: 10
-                        color: tile.openOnly ? Qt.alpha(root.accent,.13) : tile.enabled ? root.accent : root.line
-                        Caption {
-                            id: actionLabel
-                            anchors.centerIn: parent
-                            text: tile.text; font.pixelSize: 13; font.weight: Font.DemiBold
-                            color: !tile.enabled ? root.muted : tile.openOnly ? root.highlight : "#102238"
-                        }
+                        primary: !tile.openOnly
+                        enabled: root.actionable(tile.modelData)
+                        text: tile.text
+                        Accessible.name: text + " " + tile.modelData.title
+                        onClicked: root.choose(tile.modelData)
                     }
                     Caption {
-                        x: 16; y: 63; width: parent.width - 32
+                        x: 16; y: 61; width: parent.width - 32
                         text: tile.modelData.description
                         font.pixelSize: 13; color: root.muted
                         maximumLineCount: 2
@@ -701,7 +917,7 @@ Window {
                 }
             }
             Column {
-                visible: !grid.count && !root.busy
+                visible: !grid.count && !root.suggestions
                 anchors.centerIn: parent
                 width: parent.width
                 spacing: 8
@@ -713,99 +929,13 @@ Window {
                 }
                 Caption {
                     anchors.horizontalCenter: parent.horizontalCenter
-                    text: root.query ? "Tente outro termo ou limpe a pesquisa." : "Consulte outra categoria ou atualize o catálogo."
+                    text: root.query ? "Tente outro termo ou limpe a pesquisa." : "Consulte outra categoria."
                     color: root.muted
                 }
             }
         }
     }
 
-    Dialog {
-        id: download
-        property var app: null
-        readonly property bool steam: !!app && !!app.steam
-        readonly property bool updating: !!app && !!app.updateAvailable
-        modal: true; focus: true
-        closePolicy: Popup.CloseOnEscape
-        anchors.centerIn: parent
-        width: Math.min(root.width - 36, 477)
-        padding: root.compact ? 16 : 22
-        background: Rectangle { color: root.surface; radius: 17; border.color: root.line }
-        header: Item {}
-        contentItem: ColumnLayout {
-            spacing: 13
-            RowLayout {
-                spacing: 12
-                Image {
-                    source: download.app ? root.icon(download.app) : ""
-                    sourceSize: Qt.size(108, 108)
-                    Layout.preferredWidth: 47; Layout.preferredHeight: 47
-                }
-                ColumnLayout {
-                    Layout.fillWidth: true; spacing: 2
-                    Caption {
-                        text: download.app ? (download.updating ? "Atualizar " : "Instalar ") + download.app.title + "?" : ""
-                        font.pixelSize: 20; font.bold: true
-                        Layout.fillWidth: true
-                    }
-                    Caption {
-                        text: download.steam ? "Jogos  ·  Valve" : download.app ? download.app.category + "  ·  " + download.app.id : ""
-                        color: root.muted; font.pixelSize: 13
-                        Layout.fillWidth: true
-                    }
-                }
-            }
-            Caption {
-                Layout.fillWidth: true; text: download.app ? download.app.description : ""
-                wrapMode: Text.WordWrap; maximumLineCount: 3
-            }
-            Caption {
-                Layout.fillWidth: true; color: root.muted
-                text: download.updating
-                    ? "A Seven Store vai baixar a atualização de um repositório assinado. Salve seu trabalho e feche o aplicativo antes de atualizar."
-                    : download.steam
-                    ? "A Seven Store vai baixar o instalador oficial da Valve e as bibliotecas de 32 e 64 bits. Reserve 8 GiB livres, além do espaço dos jogos. Na primeira abertura, a Steam concluirá o download pela internet."
-                    : "A Seven Store vai baixar o aplicativo e suas dependências de um repositório assinado. É necessário acesso à internet."
-                wrapMode: Text.WordWrap
-            }
-            Caption {
-                Layout.fillWidth: true; visible: Catalog.live
-                text: download.updating ? "Nesta sessão Live, a atualização será perdida ao reiniciar."
-                                       : "Nesta sessão Live, o aplicativo será perdido ao reiniciar."
-                color: root.warning
-                wrapMode: Text.WordWrap
-            }
-            RowLayout {
-                Layout.alignment: Qt.AlignRight; spacing: 9
-                ActionButton { id: cancelDownload; text: "Cancelar"; onClicked: download.reject() }
-                ActionButton {
-                    visible: download.updating
-                    text: "Abrir agora"
-                    enabled: !Catalog.launching
-                    onClicked: {
-                        download.reject()
-                        Catalog.launch(download.app.id)
-                    }
-                }
-                ActionButton {
-                    text: download.updating ? "Atualizar" : "Baixar e instalar"
-                    primary: true; enabled: !root.busy
-                    onClicked: download.accept()
-                }
-            }
-        }
-        onOpened: cancelDownload.forceActiveFocus(Qt.TabFocusReason)
-        onAccepted: {
-            if (!app || root.busy) return
-            if (steam) {
-                if (Catalog.live || Steam.state !== "install") return
-                root.steamFeedback = true
-                root.notify("")
-                Steam.prepare()
-            } else if (updating) Catalog.update(app.id)
-            else Catalog.install(app.id)
-        }
-    }
     Dialogs.FileDialog {
         acceptLabel: "Abrir"
         rejectLabel: "Cancelar"

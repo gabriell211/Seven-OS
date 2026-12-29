@@ -33,8 +33,37 @@ int main(int argc, char **argv)
         CHECK(QRect(QPoint(0, 0), window->size()).contains(center));
         QTest::mouseClick(window, Qt::LeftButton, Qt::NoModifier, center);
     };
-    auto wait = [&](const QString &state) {
-        CHECK(QTest::qWaitFor([&] { return steam.state() == state; }));
+    auto wait = [&](const QString &state, int timeout = 5000) {
+        CHECK(QTest::qWaitFor([&] { return steam.state() == state; }, timeout));
+        for (auto *item : window->findChildren<QQuickItem *>()) {
+            if (item->property("down").isValid())
+                CHECK(!item->property("text").toString().startsWith("Verificar"));
+        }
+    };
+    auto commands = [] {
+        QFile log(QDir::home().filePath("commands"));
+        CHECK(log.open(QIODevice::ReadOnly));
+        return log.readAll();
+    };
+    auto openDialog = [&] {
+        CHECK(action->property("text").toString() == "Instalar Steam");
+        click(action);
+        CHECK(QTest::qWaitFor([&] { return dialog->property("opened").toBool(); }));
+    };
+    auto prepare = [&] {
+        click(confirm);
+        wait("prepare");
+        CHECK(!action->isEnabled());
+        steam.prepare();
+        steam.launch();
+    };
+    auto launch = [&] {
+        CHECK(action->property("text").toString() == "Abrir Steam");
+        click(action);
+        wait("launch");
+        CHECK(!action->isEnabled());
+        steam.launch();
+        steam.prepare();
     };
     auto flag = [](const QString &name) { CHECK(QFile(QDir::home().filePath(name)).open(QIODevice::WriteOnly)); };
     wait("install");
@@ -43,41 +72,65 @@ int main(int argc, char **argv)
     for (auto size : {QSize(920,590), QSize(560,360)}) {
         window->resize(size);
         QTest::qWait(100);
-        click(action);
-        CHECK(QTest::qWaitFor([&] { return dialog->property("opened").toBool(); }));
+        openDialog();
         QTest::keyClick(window, Qt::Key_Escape);
         CHECK(QTest::qWaitFor([&] { return !dialog->property("visible").toBool(); }));
         CHECK(steam.state() == "install");
         bridge.setLightTheme(!bridge.lightTheme());
     }
+    CHECK(commands() == "status\n");
     flag("offline");
-    for (bool offline : {true, false}) {
-        click(action);
-        CHECK(QTest::qWaitFor([&] { return dialog->property("opened").toBool(); }));
-        click(confirm);
-        wait("prepare");
-        CHECK(!action->isEnabled());
-        steam.prepare();
-        if (offline) {
-            wait("error");
-            CHECK(steam.message() == "Verifique a rede.");
-            CHECK(QFile::remove(QDir::home().filePath("offline")));
-            click(action);
-            wait("install");
-        }
-    }
+    openDialog();
+    prepare();
+    wait("error");
+    CHECK(steam.message() == "Verifique a rede.");
+    openDialog();
+    CHECK(!confirm->isEnabled());
+    CHECK(QFile::remove(QDir::home().filePath("offline")));
+    wait("install"); // Only the automatic status probe can re-enable confirmation.
+    CHECK(dialog->property("opened").toBool() && confirm->isEnabled());
+    CHECK(commands() == "status\nprepare\nstatus\n");
+    prepare();
     wait("ready");
-    click(action);
-    wait("launch");
+    CHECK(!dialog->property("visible").toBool());
+    QByteArray expected = "status\nprepare\nstatus\nprepare\n";
+    CHECK(commands() == expected);
+    qInfo("Preparation retries only after confirmation. Automatic status recovery passed.");
+
+    launch();
     wait("ready");
+    expected += "launch\nstatus\n";
+    CHECK(commands() == expected);
+
+    flag("launch-error");
+    launch();
+    wait("error");
+    CHECK(steam.message() == "Falha ao abrir.");
+    openDialog();
+    CHECK(!confirm->isEnabled());
+    CHECK(QFile::remove(QDir::home().filePath("launch-error")));
+    wait("ready");
+    CHECK(QTest::qWaitFor([&] { return !dialog->property("visible").toBool(); }));
+    expected += "launch\nstatus\n";
+    CHECK(commands() == expected);
+    qInfo("Successful and failed Steam sessions checked once each. No automatic relaunch.");
+
+    // Simulate a failed status check when the client exits. Keep the real
+    // 30-second timer so that this exercises the production backoff path.
     flag("blocked");
-    steam.refresh();
+    launch();
     wait("error");
     CHECK(steam.message() == "Sessão Live");
+    openDialog();
+    CHECK(!confirm->isEnabled());
     steam.prepare();
     steam.launch();
-    QFile log(QDir::home().filePath("commands"));
-    CHECK(log.open(QIODevice::ReadOnly));
-    CHECK(log.readAll() == "status\nprepare\nstatus\nprepare\nlaunch\nstatus\nstatus\n");
-    qInfo("Seven Games confirmation, keyboard, offline retry, launch and Live guard passed.");
+    expected += "launch\nstatus\n";
+    QTest::qWait(2000);
+    CHECK(commands() == expected && steam.state() == "error");
+    CHECK(QFile::remove(QDir::home().filePath("blocked")));
+    wait("ready", 34000);
+    CHECK(QTest::qWaitFor([&] { return !dialog->property("visible").toBool(); }));
+    CHECK(commands() == expected + "status\n");
+    qInfo("Seven Games passed: keyboard, compact/large layouts, Live guard and automatic status retry.");
 }

@@ -7,6 +7,8 @@ temp="$(mktemp -d)"
 trap 'rm -rf -- "$temp"' EXIT
 export HOME="$temp/home" XDG_CONFIG_HOME="$temp/config" XDG_RUNTIME_DIR="$temp/runtime"
 mkdir -m 700 "$HOME" "$XDG_CONFIG_HOME" "$XDG_RUNTIME_DIR"
+export XDG_CACHE_HOME="$temp/cache" XDG_DATA_HOME="$temp/data"
+export DBUS_SESSION_BUS_ADDRESS="unix:path=$temp/no-session-bus" DBUS_SYSTEM_BUS_ADDRESS="unix:path=$temp/no-system-bus"
 export QT_QPA_PLATFORM=offscreen QT_QUICK_BACKEND=software
 cat >"$temp/seven-steam" <<'HELPER'
 #!/bin/sh
@@ -23,7 +25,8 @@ case "$1" in
         touch "$HOME/ready"; echo 'Pronto' ;;
     launch)
         test -f "$HOME/ready"
-        sleep 0.2 ;;
+        sleep 0.2
+        if [ -f "$HOME/launch-error" ]; then echo "Falha ao abrir." >&2; exit 2; fi ;;
     *) exit 3 ;;
 esac
 HELPER

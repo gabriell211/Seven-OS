@@ -2,6 +2,7 @@
 
 #include <QObject>
 #include <QProcess>
+#include <QTimer>
 
 // The GUI can start three predefined operations, never an arbitrary command.
 class Steam final : public QObject
@@ -25,6 +26,9 @@ private:
     void run(const QString &action, const QString &label);
     void update(const QString &state, const QString &message);
     QProcess m_process;
+    QTimer m_retry;
+    int m_retryMs = 30000;
+    QString m_action;
     QString m_state = "idle";
     QString m_message;
     QByteArray m_output;

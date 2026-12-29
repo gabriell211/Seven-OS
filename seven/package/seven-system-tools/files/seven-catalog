@@ -1,6 +1,7 @@
 #!/usr/bin/python3 -I
 # SPDX-License-Identifier: MIT
 """Seven Store for the Debian image. Only the installation worker runs as root."""
+from contextlib import suppress
 from email.utils import parsedate_to_datetime
 import fcntl
 import json
@@ -16,6 +17,7 @@ import subprocess
 import sys
 import threading
 import time
+from urllib.parse import unquote
 
 # Only a key from this table may select a package. Desktop IDs and Wayland
 # integration packages are fixed here, independent of user preferences.
@@ -81,10 +83,131 @@ def app(key):
     return APPS[key]
 
 
+CANCELLED = "Operação cancelada."
+
+
+def downloaded(archives):
+    # APT moves completed files out of partial/. Count each requested version
+    # only once even if a rename races with this read. APT escapes epochs as %3a.
+    measured = {}
+    folder = CACHE / "archives"
+    for directory in (folder / "partial", folder):
+        with suppress(OSError):
+            with os.scandir(directory) as items:
+                for item in items:
+                    name = unquote(item.name)
+                    if name not in archives:
+                        continue
+                    with suppress(OSError):
+                        info = item.stat(follow_symlinks=False)
+                        if stat.S_ISREG(info.st_mode):
+                            measured[name] = min(archives[name], max(info.st_size, measured.get(name, 0)))
+    return sum(measured.values())
+
+
+class Transfer:
+    """One serialized installation. Cancellation and the commit boundary share a lock."""
+
+    def __init__(self):
+        self.lock = threading.Lock()
+        self.stopped = threading.Event()
+        self.key = None
+        self.phase = "idle"
+        self.archives = {}
+
+    def start(self, key):
+        with self.lock:
+            if self.key is not None:
+                raise Problem(BUSY)
+            self.key = key
+            self.phase = "preparing"
+            self.stopped.clear()
+
+    def finish(self):
+        with self.lock:
+            self.key = None
+            self.phase = "idle"
+            self.archives = {}
+            self.stopped.clear()
+
+    def check(self):
+        if self.stopped.is_set():
+            raise Problem(CANCELLED)
+
+    def download(self, archives):
+        with self.lock:
+            self.check()
+            self.phase = "download"
+            self.archives = archives
+
+    def commit(self):
+        with self.lock:
+            self.check()
+            self.phase = "installing"
+
+    def cancel(self, key):
+        with self.lock:
+            if key != self.key:
+                return answer(False, "Não há um download ativo deste aplicativo.")
+            if self.phase == "installing":
+                return answer(False, "A instalação já começou. Aguarde a conclusão.")
+            self.stopped.set()
+            return answer(True, "Cancelamento solicitado.")
+
+    def progress(self, key):
+        with self.lock:
+            phase = self.phase if self.key == key else "idle"
+            archives = self.archives if phase != "idle" else {}
+            allowed = phase in ("preparing", "download") and not self.stopped.is_set()
+        total = sum(archives.values())
+        received = downloaded(archives) if phase == "download" else total
+        return {"ok": True, "id": key, "phase": phase, "received": received,
+                "total": total, "cancellable": allowed}
+
+
+ACTIVE = Transfer()
+CONTEXT = threading.local()
+
+
+def interruptible(argv, timeout, job):
+    # Only the pre-install APT process group is signalled. Keep draining both
+    # pipes during cancellation, then reap the group leader before releasing the job.
+    deadline = time.monotonic() + timeout
+    job.check()
+    with subprocess.Popen(argv, env=ENV, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+                          stderr=subprocess.PIPE, start_new_session=True) as proc:
+        while True:
+            try:
+                out, err = proc.communicate(timeout=0.2)
+                job.check()
+                return subprocess.CompletedProcess(argv, proc.returncode, out, err)
+            except subprocess.TimeoutExpired:
+                if not job.stopped.is_set() and time.monotonic() < deadline:
+                    continue
+                with suppress(ProcessLookupError):
+                    os.killpg(proc.pid, signal.SIGTERM)
+                try:
+                    proc.communicate(timeout=2)
+                except subprocess.TimeoutExpired:
+                    with suppress(ProcessLookupError):
+                        os.killpg(proc.pid, signal.SIGKILL)
+                    proc.communicate()
+                job.check()
+                raise
+
+
 def command(argv, timeout):
+    job = getattr(CONTEXT, "job", ACTIVE)
+    job.check()
     try:
-        p = subprocess.run(argv, env=ENV, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
-                           stderr=subprocess.PIPE, timeout=timeout)
+        if (job.key and timeout is not None and
+                (argv[0] == "/usr/bin/apt-cache" or
+                 (argv[0] == "/usr/bin/apt-get" and
+                  (argv[-1] == "update" or "--simulate" in argv or "--download-only" in argv)))):
+            p = interruptible(argv, timeout, job)
+        else:
+            p = subprocess.run(argv, env=ENV, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+                               stderr=subprocess.PIPE, timeout=timeout)
     except subprocess.TimeoutExpired:
         raise Problem("Tempo de espera esgotado. Confira a conexão e tente novamente.") from None
     if p.returncode:
@@ -343,7 +466,7 @@ def plan(text, key):
     return versions
 
 
-def sizes(versions, text):
+def sizes(versions, text, archives=None):
     # Use the compressed and unpacked sizes from the authenticated package indices,
     # not a catalog estimate or a translated APT summary.
     entries = {}
@@ -359,6 +482,8 @@ def sizes(versions, text):
                 and re.fullmatch("[0-9a-f]{64}", fields.get("SHA256", ""))
                 and size.isdigit() and unpacked.isdigit()):
             entries[name] = int(size), int(unpacked) * 1024
+            if archives is not None:
+                archives[f"{name}_{versions[name]}_{fields['Architecture']}.deb"] = int(size)
     if entries.keys() != versions.keys():
         raise Problem("Não foi possível validar os pacotes do repositório assinado. Tente novamente mais tarde.")
     return sum(a for a, b in entries.values()), sum(b for a, b in entries.values())
@@ -398,6 +523,20 @@ def dpkg_revision():
 
 
 def install(key, updating=False):
+    app(key)
+    ACTIVE.start(key)
+    return run_install(key, updating)
+
+
+def run_install(key, updating=False):
+    try:
+        ACTIVE.check()
+        return transaction(key, updating)
+    finally:
+        ACTIVE.finish()
+
+
+def transaction(key, updating):
     title, _, _, _, *extras = app(key)
     temporary = live()
     note = LIVE_NOTE if temporary else ""
@@ -434,12 +573,15 @@ def install(key, updating=False):
         raise Problem("A versão selecionada mudou. Consulte as atualizações novamente.")
     records = command(["/usr/bin/apt-cache", *options, "show",
                        *(f"{n}={v}" for n, v in versions.items())], 180)
-    download, unpacked = sizes(versions, records)
+    archives = {}
+    download, unpacked = sizes(versions, records, archives)
     check_space(download, unpacked, temporary)
+    ACTIVE.download(archives)
     command([*apt, "--download-only", *requested], 1200)
     check_space(0, unpacked, temporary)
     if dpkg_revision() != before:
         raise Problem("O sistema de pacotes mudou durante o download. Tente novamente.")
+    ACTIVE.commit()
     # The network stage has ended. Never kill dpkg in the middle of a write.
     # Clients have their own deadline and can reopen the store to see completion.
     command([*apt, "--no-download", "-o", "APT::Keep-Downloaded-Packages=false", *requested], None)
@@ -463,6 +605,10 @@ def safe_call(operation, *args):
 
 
 def operation(value):
+    action, _, key = value.partition(" ")
+    if action in ("progress", "cancel"):
+        app(key)
+        return (ACTIVE.progress if action == "progress" else ACTIVE.cancel), (key,)
     if value == "refresh":
         return refresh, ()
     if value.startswith("update "):
@@ -473,8 +619,21 @@ def operation(value):
     return install, (value,)
 
 
+def valid_progress(data, key):
+    if not isinstance(data, dict) or data.get("ok") is not True or data.get("id") != key:
+        return False
+    phase = data.get("phase")
+    total, received = data.get("total"), data.get("received")
+    return (phase in ("preparing", "download", "installing", "idle")
+            and type(total) is int and type(received) is int and 0 <= received and 0 <= total
+            and (not total or received <= total) and type(data.get("cancellable")) is bool
+            and (phase in ("preparing", "download") or not data["cancellable"])
+            and (phase != "idle" or not (received or total)))
+
+
 def request(key):
     operation(key)
+    action, _, target = key.partition(" ")
     with socket.socket(socket.AF_UNIX, socket.SOCK_SEQPACKET) as peer:
         try:
             peer.settimeout(5)
@@ -482,14 +641,21 @@ def request(key):
             if credentials(peer) != 0:
                 raise Problem(UNAVAILABLE)
             peer.sendall(key.encode("ascii"))
-            peer.settimeout(520 if key == "refresh" else 2400)
+            if action not in ("progress", "cancel"):
+                peer.settimeout(520 if key == "refresh" else 2400)
             result = json.loads(peer.recv(8192))
         except socket.timeout:
+            if action in ("progress", "cancel"):
+                raise Problem(UNAVAILABLE) from None
             if key == "refresh":
                 raise Problem("A consulta de atualizações demorou demais. Tente novamente mais tarde.") from None
             raise Problem("A instalação demorou mais que o esperado. Aguarde e consulte a Seven Store novamente.") from None
         except (OSError, ValueError):
             raise Problem(UNAVAILABLE) from None
+    if action == "progress" and isinstance(result, dict) and result.get("ok") is True:
+        if valid_progress(result, target):
+            return result
+        raise Problem(UNAVAILABLE)
     if not isinstance(result, dict) or type(result.get("ok")) is not bool or not isinstance(result.get("message"), str):
         raise Problem(UNAVAILABLE)
     return result
@@ -519,10 +685,52 @@ def send(peer, result):
             pass  # Closing the store does not cancel an installation.
 
 
-def process(peer, key):
-    function, args = operation(key)
-    result = safe_call(function, *args)
-    send(peer, result)
+class Jobs:
+    """Only the socket accept loop submits jobs. Never overlap APT operations."""
+
+    def __init__(self):
+        self.worker = None
+        self.lookup = None
+
+    @staticmethod
+    def run_refresh(peer, lookup):
+        CONTEXT.job = lookup
+        result = safe_call(refresh)
+        if lookup.stopped.is_set():
+            result = answer(True, "Consulta adiada para iniciar a instalação.")
+        send(peer, result)
+
+    @staticmethod
+    def run_package(peer, args, previous):
+        if previous:
+            previous.join()
+        send(peer, safe_call(run_install, *args))
+
+    def submit(self, peer, key):
+        function, args = operation(key)
+        if function not in (install, refresh):
+            # The peer and ID have already been authenticated. Control operations
+            # must remain available even while the installation worker is busy.
+            send(peer, safe_call(function, *args))
+            return
+        busy = self.worker and self.worker.is_alive()
+        if busy and (function is refresh or self.lookup is None):
+            send(peer, answer(False, BUSY))
+            return
+        if function is refresh:
+            self.lookup = Transfer()
+            self.lookup.start("refresh")
+            self.worker = threading.Thread(target=self.run_refresh, args=(peer, self.lookup))
+        else:
+            # Reserve the only installation slot before interrupting an index
+            # lookup. The user can cancel this job even while waiting for that
+            # worker to release the APT locks. Its stop flag is independent.
+            ACTIVE.start(args[0])
+            if busy:
+                self.lookup.cancel("refresh")
+            self.lookup = None
+            self.worker = threading.Thread(target=self.run_package, args=(peer, args, self.worker))
+        self.worker.start()
 
 
 def serve():
@@ -540,7 +748,7 @@ def serve():
         os.chmod(SOCKET, 0o660)
         server.listen(8)
         server.settimeout(1)
-        worker = None
+        jobs = Jobs()
         while not stop.is_set():
             try:
                 peer, _ = server.accept()
@@ -551,26 +759,99 @@ def serve():
             except (Problem, OSError, ValueError):
                 send(peer, answer(False, "Pedido inválido. Escolha um aplicativo na Seven Store."))
                 continue
-            if worker and worker.is_alive():
-                send(peer, answer(False, BUSY))
-                continue
-            worker = threading.Thread(target=process, args=(peer, key))
-            worker.start()
-        if worker:
-            worker.join()
+            jobs.submit(peer, key)
+        if jobs.worker:
+            jobs.worker.join()
+
+
+# The Discord helper operates exclusively in the desktop account. It is not
+# part of APPS or of the privileged socket's command set.
+DISCORD = Path("/usr/libexec/seven-discord")
+DISCORD_TIMEOUT = {"status": 5, "refresh": 45, "install": 420, "update": 420, "launch": 20,
+                   "progress": 5, "cancel": 5}
+
+
+def discord_available():
+    return os.getresuid() == (1000, 1000, 1000) and DISCORD.is_file() and os.access(DISCORD, os.X_OK)
+
+
+def discord(action):
+    if action not in DISCORD_TIMEOUT or not discord_available():
+        return answer(False, "O Discord não está disponível nesta sessão.")
+    try:
+        result = subprocess.run([str(DISCORD), action], stdin=subprocess.DEVNULL,
+                                stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+                                timeout=DISCORD_TIMEOUT[action])
+        data = json.loads(result.stdout)
+        if (not isinstance(data, dict) or type(data.get("ok")) is not bool
+                or result.returncode != (0 if data["ok"] else 1)):
+            raise ValueError()
+        if action == "progress" and data["ok"]:
+            if not valid_progress(data, "discord"):
+                raise ValueError()
+            return data
+        if action == "status" and data["ok"]:
+            if type(data.get("installed")) is not bool or type(data.get("updateAvailable")) is not bool:
+                raise ValueError()
+            return data
+        if not isinstance(data.get("message"), str) or not data["message"].strip():
+            raise ValueError()
+        return answer(data["ok"], data["message"])
+    except subprocess.TimeoutExpired:
+        return answer(False, "O Discord demorou a responder. Tente novamente mais tarde.")
+    except (OSError, ValueError, RecursionError):
+        return answer(False, "Não foi possível confirmar o estado do Discord.")
+
+
+def client_listing():
+    data = listing()
+    if discord_available():
+        state = discord("status")
+        if state["ok"]:
+            data["apps"].append({"id": "discord", "title": "Discord", "category": "Internet",
+                                 "description": "Converse por voz, vídeo e texto com seus amigos.",
+                                 "installed": state["installed"],
+                                 "updateAvailable": state["installed"] and state["updateAvailable"]})
+        else:
+            data["message"] = state["message"]
+    return data
+
+
+def refresh_discord():
+    state = discord("status")
+    if not state["ok"]:
+        return state
+    return discord("refresh") if state["installed"] else None
+
+
+def client_refresh():
+    if not discord_available():
+        return request("refresh")
+    # Neither update source should have to wait for the other to be reachable.
+    from concurrent.futures import ThreadPoolExecutor
+    with ThreadPoolExecutor(max_workers=1) as pool:
+        pending = pool.submit(refresh_discord)
+        regular = safe_call(request, "refresh")
+        extra = pending.result()
+    if extra is None:
+        return regular
+    errors = [result["message"] for result in (regular, extra) if not result["ok"]]
+    return answer(not errors, " ".join(errors) if errors else "Consulta de atualizações concluída.")
 
 
 def main(args):
     if args == ["list"]:
-        return listing()
+        return client_listing()
+    if len(args) == 2 and args[1] == "discord" and args[0] in ("install", "update", "launch", "progress", "cancel"):
+        return discord(args[0])
     if len(args) == 2 and args[0] == "launch":
         return launch(args[1])
     if args == ["refresh"]:
-        return request("refresh")
-    if len(args) == 2 and args[0] in ("install", "update"):
+        return client_refresh()
+    if len(args) == 2 and args[0] in ("install", "update", "progress", "cancel"):
         app(args[1])
-        return request(("update " if args[0] == "update" else "") + args[1])
-    return answer(False, "Use seven-catalog list, refresh, install ID, update ID ou launch ID.")
+        return request(args[1] if args[0] == "install" else " ".join(args))
+    return answer(False, "Use seven-catalog list, refresh, install ID, update ID, progress ID, cancel ID ou launch ID.")
 
 
 if __name__ == "__main__":

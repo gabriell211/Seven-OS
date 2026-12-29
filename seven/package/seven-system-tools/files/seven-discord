@@ -1,0 +1,256 @@
+#!/usr/bin/python3 -I
+# SPDX-License-Identifier: MIT
+"""Manage the official Discord launcher in the desktop account, never as root."""
+import fcntl
+import hashlib
+import json
+import os
+from pathlib import Path
+import re
+import shutil
+import subprocess
+import sys
+import tarfile
+import tempfile
+import time
+import urllib.request as http
+
+BASE = Path.home() / ".local/share/seven/discord"
+LATEST = "https://discord.com/api/downloads/distributions/app/installers/latest?arch=x64&channel=stable&platform=linux&format=tar.gz"
+NUMBER = r"[0-9]{1,6}\.[0-9]{1,6}\.[0-9]{1,6}"
+ARTIFACT = re.compile(r"https://stable\.dl2\.discordapp\.net/distro/app/stable/linux/x64/(" + NUMBER + r")/Discord\.tar\.gz")
+BASELINE = "1.0.177"
+PIN = "25b8b59c2dfd1acd04282ae5bcebfe6ef3adb626126f06e5ac7f90ffbb5c6d74"
+FILES = {"discord": 0o700, "updater_bootstrap": 0o700, "launcher.conf": 0o600, "discord.png": 0o600}
+MAX = 32 * 1024**2
+SCAN = "/usr/bin/seven-scan"
+
+
+class Failure(Exception):
+    pass
+
+
+class Official(http.HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        if req.full_url != LATEST or not ARTIFACT.fullmatch(newurl):
+            raise Failure("O endereço recebido não pertence ao canal oficial do Discord.")
+        return http.Request(newurl, method=req.get_method())
+
+
+def fetch(url, method):
+    client = http.build_opener(Official())
+    client.addheaders = [("User-Agent", "SevenStore/1 (Linux x86_64)")]
+    return client.open(http.Request(url, method=method), timeout=14)
+
+
+def version(value):
+    if not re.fullmatch(NUMBER, value):
+        raise ValueError()
+    return tuple(map(int, value.split(".")))
+
+
+def latest():
+    with fetch(LATEST, "HEAD") as response:
+        match = ARTIFACT.fullmatch(response.url)
+        if not match or response.status != 200 or version(match[1]) < version(BASELINE):
+            raise Failure("Não foi possível validar a versão do Discord.")
+        return match[1], response.url
+
+
+def current():
+    try:
+        name = os.readlink(BASE / "current")
+        version(name)
+        directory = BASE / name
+        if (not directory.is_symlink() and all((directory / k).is_file() and
+                not (directory / k).is_symlink() for k in FILES) and
+                all(os.access(directory / k, os.X_OK) for k in ("discord", "updater_bootstrap"))):
+            return name
+    except (OSError, ValueError):
+        pass
+    return ""
+
+
+def status():
+    installed = current()
+    newer = False
+    if installed:
+        try:
+            file = BASE / "latest"
+            if 0 <= time.time() - file.lstat().st_mtime < 21600 and not file.is_symlink():
+                newer = version(file.read_text()) > version(installed)
+        except (OSError, ValueError):
+            pass
+    return dict(ok=True, installed=bool(installed), updateAvailable=newer)
+
+
+def unpack(archive, directory):
+    # Copy only required regular files. Never extract links or run postinst.sh.
+    found = set()
+    total = 0
+    with tarfile.open(archive, "r|gz") as package:
+        for i, member in enumerate(package):
+            if i > 24:
+                raise ValueError()
+            total += member.size
+            if total > MAX or member.size < 0:
+                raise ValueError()
+            if member.isdir() and member.name == "Discord":
+                continue
+            key = member.name.removeprefix("Discord/")
+            if member.name != "Discord/" + key or not member.isfile() or key in found:
+                raise ValueError()
+            found.add(key)
+            if key in ("discord.desktop", "postinst.sh"):
+                continue
+            if key not in FILES or not member.size:
+                raise ValueError()
+            out = directory / key
+            with package.extractfile(member) as src, out.open("xb") as dst:
+                shutil.copyfileobj(src, dst)
+            if out.stat().st_size != member.size:
+                raise ValueError()
+            out.chmod(FILES[key])
+    if not FILES.keys() <= found:
+        raise ValueError()
+
+
+def progress(action, received=0, total=0):
+    # The short mutex serializes the final cancellation check and commit.
+    idle = dict(ok=True, id="discord", phase="idle", received=0, total=0, cancellable=False)
+    if not BASE.is_dir():
+        if action == "cancel":
+            raise Failure("Não há um download do Discord em andamento.")
+        return idle
+    with (BASE / "display.lock").open("a") as mutex:
+        fcntl.flock(mutex, fcntl.LOCK_EX)
+        path = BASE / "transfer"
+        if action == "done":
+            path.unlink(missing_ok=True)
+            return idle
+        if action in ("progress", "cancel"):
+            state = idle
+            with (BASE / "lock").open("a") as lock:
+                try:
+                    fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                except BlockingIOError:
+                    if path.is_file() and not path.is_symlink():
+                        state = json.loads(path.read_text())
+            if action == "progress":
+                return state
+            if not state.get("cancellable"):
+                raise Failure("O download do Discord já terminou.")
+            state.update(cancellable=False, cancelled=True)
+        else:
+            if action != "preparing" and path.exists() and json.loads(path.read_text()).get("cancelled"):
+                raise Failure("Download do Discord cancelado.")
+            state = dict(ok=True, id="discord", phase=action, received=received, total=total,
+                         cancellable=action in ("preparing", "download"))
+        with tempfile.NamedTemporaryFile(dir=BASE, mode="w", delete=False) as f:
+            json.dump(state, f)
+        os.replace(f.name, path)
+        return dict(ok=True, message="Cancelamento solicitado.")
+
+
+def record_latest(temp):
+    name, url = latest()
+    cache = temp / "latest"
+    cache.write_text(name)
+    cache.replace(BASE / "latest")
+    return name, url
+
+
+def download(temp, name, url):
+    if shutil.disk_usage(temp).free < 2 * MAX:
+        raise Failure("Libere pelo menos 64 MiB para o instalador do Discord.")
+    archive = temp / "Discord.tar.gz"
+    digest = hashlib.sha256()
+    with fetch(url, "GET") as src, archive.open("xb") as dst:
+        if src.url != url or src.status != 200:
+            raise ValueError()
+        total = int(src.headers.get("Content-Length", "0"))
+        if not 0 <= total <= MAX:
+            raise ValueError()
+        progress("download", 0, total)
+        while block := src.read(128 * 1024):
+            if dst.tell() + len(block) > MAX:
+                raise ValueError()
+            digest.update(block)
+            dst.write(block)
+            progress("download", dst.tell(), total)
+        size = dst.tell()
+        if not size or total and total != size:
+            raise ValueError()
+    if name == BASELINE and digest.hexdigest() != PIN:
+        raise Failure("A integridade do instalador do Discord não foi confirmada.")
+    if subprocess.run([SCAN, "--check", archive], timeout=90, stdin=subprocess.DEVNULL,
+                      stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL).returncode:
+        raise Failure("O Seven Guard não liberou o instalador do Discord. Confira a proteção e tente novamente.")
+    progress("installing", size, size)
+    directory = temp / "launcher"
+    directory.mkdir(mode=0o700)
+    unpack(archive, directory)
+    directory.rename(BASE / name)
+    link = temp / "current"
+    link.symlink_to(name)
+    link.replace(BASE / "current")
+
+
+def run(action):
+    if os.getresuid() != (1000, 1000, 1000):
+        raise Failure("Abra a loja na conta do Seven OS.")
+    if action == "status":
+        return status()
+    if action in ("progress", "cancel"):
+        return progress(action)
+    old = current()
+    if action == "launch" and old:
+        directory = BASE / old
+        proc = subprocess.Popen([directory / "discord", "--lang=pt-BR", "--ozone-platform-hint=auto"],
+                                cwd=directory, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                                stderr=subprocess.DEVNULL, start_new_session=True)
+        try:
+            if proc.wait(timeout=1):
+                raise Failure("O Discord não iniciou. Confira sua conexão e tente de novo.")
+        except subprocess.TimeoutExpired:
+            pass
+        return dict(ok=True, message="Abrindo o Discord…")
+    if action not in ("install", "update", "refresh") or (action != "install" and not old):
+        raise Failure("Instale o Discord pela Seven Store.")
+    BASE.mkdir(mode=0o700, parents=True, exist_ok=True)
+    if action == "refresh":
+        with tempfile.TemporaryDirectory(dir=BASE) as stage:
+            record_latest(Path(stage))
+        return dict(ok=True, message="Versão do Discord consultada.")
+    with (BASE / "lock").open("a") as lock:
+        try:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            raise Failure("Já há uma operação do Discord em andamento.") from None
+        old = current()
+        if action == "install" and old:
+            return dict(ok=True, message="O Discord já está instalado.")
+        progress("preparing")
+        try:
+            with tempfile.TemporaryDirectory(dir=BASE) as stage:
+                temp = Path(stage)
+                name, url = record_latest(temp)
+                if old and version(old) >= version(name):
+                    return dict(ok=True, message="O Discord está atualizado.")
+                download(temp, name, url)
+        finally:
+            progress("done")
+    return dict(ok=True, message="Discord atualizado." if old else
+                "Discord instalado. Ao abrir, o lançador baixa os demais componentes.")
+
+
+if __name__ == "__main__":
+    os.umask(0o077)
+    try:
+        result = run(sys.argv[1] if len(sys.argv) == 2 else "")
+    except Failure as error:
+        result = dict(ok=False, message=str(error))
+    except (OSError, ValueError, EOFError, tarfile.TarError, subprocess.SubprocessError):
+        result = dict(ok=False, message="Não foi possível concluir a operação do Discord. Confira a internet e o espaço livre.")
+    print(json.dumps(result, ensure_ascii=False))
+    sys.exit(0 if result["ok"] else 1)

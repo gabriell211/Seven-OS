@@ -20,6 +20,7 @@ bash seven/tests/test-seven-install.sh
 bash seven/tests/test-seven-win.sh
 python3 seven/tests/test-seven-mail.py
 python3 seven/tests/test-seven-catalog.py
+python3 seven/tests/test-seven-discord.py
 python3 seven/tests/test-seven-steam.py
 python3 seven/tests/test-seven-guard.py
 python3 seven/tests/test-guard-av.py
