@@ -77,7 +77,7 @@ guard_check() {
 	printf '%s\n' "Seven Guard está verificando o arquivo…" >&2
 	verdict=0
 	if [ -x /usr/bin/timeout ]; then
-		/usr/bin/timeout -k 5 180 "$scanner" --check "$resolved" >/dev/null || verdict=$?
+		/usr/bin/timeout -k 5 235 "$scanner" --check "$resolved" >/dev/null || verdict=$?
 	else
 		"$scanner" --check "$resolved" >/dev/null || verdict=$?
 	fi

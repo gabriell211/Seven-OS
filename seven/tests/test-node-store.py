@@ -38,6 +38,18 @@ class Manifest(unittest.TestCase):
             return json.dumps(self.versions).encode()
         return b"signature" if url.endswith(".sig") else self.sums
 
+    def test_free_space_on_disk_and_live_ramfs(self):
+        with patch.object(node["shutil"], "disk_usage") as usage:
+            usage.return_value = Mock(total=5 * 1024**3, free=1)
+            with self.assertRaisesRegex(Failure, "Espaço insuficiente"):
+                node["check_space"]()
+            usage.return_value = Mock(total=0, free=0)
+            with patch.object(Path, "read_text", return_value="MemAvailable: 1024 kB"):
+                with self.assertRaisesRegex(Failure, "Memória insuficiente"):
+                    node["check_space"]()
+            with patch.object(Path, "read_text", return_value="MemAvailable: 4194304 kB"):
+                node["check_space"]()
+
     def test_channel_is_one_lts_and_verifies_manifest_first(self):
         name, url, digest = node["latest"](self.stage)
         self.assertEqual(name, "26.16.1")
@@ -78,7 +90,7 @@ class Manifest(unittest.TestCase):
             content = io.BytesIO(b"test")
             content.headers = {"Content-Length": "4"}
             return content
-        with patch.dict(node, fetch=response):
+        with patch.dict(node, fetch=response, check_space=Mock()):
             self.process.return_value.returncode = 1
             for digest in ("0"*64, hashlib.sha256(b"test").hexdigest()):
                 with tempfile.TemporaryDirectory(dir=self.base) as stage:

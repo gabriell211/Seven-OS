@@ -7,7 +7,7 @@ const sections = {
         color: "#2662bb",
         apps: {
             "nodejs": ["", "node js node.js javascript npm gerenciador de pacotes"],
-            "python3-venv": ["", "python 3 interpretador scripts ambientes virtuais venv"],
+            "python-win": ["", "python 3 python3 windows wine interpretador scripts ambientes virtuais venv pip idle"],
             "build-essential": ["", "c++ cpp g++ gcc compilador c mais mais make"],
             "cargo": ["", "rust rustc compilador gerenciador de pacotes"],
             "golang-go": ["Go", "go golang compilador"],
@@ -26,7 +26,6 @@ const sections = {
         apps: {
             "code": ["", "vs code vscode vs-code editor de código ide depurador"],
             "geany": ["", "editor de código ide"],
-            "idle": ["ID", "python 3 editor ide"],
             "vim": ["Vi", "editor de texto vi"],
             "neovim": ["Nv", "editor de texto nvim"],
             "emacs-gtk": ["Em", "editor de texto gnu emacs"],
@@ -41,7 +40,6 @@ const sections = {
         color: "#a3432b",
         apps: {
             "cmake": ["", "compilação projetos c++"],
-            "python3-dev": ["Py", "python 3 desenvolvimento cabeçalhos extensões"],
             "maven": ["Mv", "java mvn compilação"],
             "gradle": ["Gr", "java android compilação"],
             "clang": ["Cl", "compilador llvm c++ cpp"],
@@ -54,7 +52,6 @@ const sections = {
     "Pacotes": {
         color: "#a3346a",
         apps: {
-            "python3-pip": ["pip", "python 3 gerenciador de pacotes"],
             "composer": ["Co", "php gerenciador de pacotes"],
             "yarnpkg": ["Yn", "yarn javascript gerenciador de pacotes"]
         }

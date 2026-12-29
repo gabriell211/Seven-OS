@@ -159,11 +159,11 @@ if [ -x /usr/bin/seven-catalog ]; then
     as_seven /usr/bin/seven-catalog list | /usr/bin/python3 -I -c '
 import json,sys
 data = json.load(sys.stdin)
-assert data["ok"] and len(data["apps"]) >= 25
+assert data["ok"] and len(data["apps"]) == len({a["id"] for a in data["apps"]}) == 74
 assert {"galculator", "vlc", "gimp", "discord", "seven-desk", "anydesk", "teamviewer", "code", "brave-browser", "google-chrome-stable"} <= {a["id"] for a in data["apps"]}
 dev = {a["id"] for a in data["apps"] if a["category"] == "Desenvolvimento"}
-assert len(dev) == 54 and "npm" not in dev
-assert {"geany", "code", "nodejs", "python3-venv", "git", "cargo", "build-essential", "docker.io", "postgresql"} <= dev
+assert len(dev) == 51 and not {"npm", "python3-venv", "python3-pip", "python3-dev", "idle"} & dev
+assert {"geany", "code", "nodejs", "python-win", "git", "cargo", "build-essential", "docker.io", "postgresql"} <= dev
 print("SEVEN_DEV_STORE_OK", len(dev))
 print("SEVEN_STORE_OK", len(data["apps"]))'
 fi

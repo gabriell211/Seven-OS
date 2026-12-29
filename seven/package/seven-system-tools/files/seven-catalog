@@ -50,7 +50,6 @@ APPS = {
 # The package name selects the program. No command or path comes from the client.
 # Entries contain a title, a description, a program in /usr/bin and fixed extras.
 DEV = {
-    "python3-venv": ("Python 3", "Use o interpretador e crie ambientes isolados com venv e pip.", "python3"),
     "git": ("Git", "Gerencie versões, branches e repositórios de código.", "git"),
     "build-essential": ("C e C++", "Compile programas com GCC, G++, Make e bibliotecas de desenvolvimento.", "g++"),
     "cargo": ("Rust e Cargo", "Compile projetos em Rust e gerencie suas dependências com Cargo.", "cargo", "rustc", "gcc", "libc6-dev"),
@@ -59,9 +58,6 @@ DEV = {
     "cmake": ("CMake", "Configure e compile projetos em C e C++ com o kit GCC.", "cmake", "build-essential"),
     "sqlite3": ("SQLite", "Consulte e altere bancos de dados SQL no terminal.", "sqlite3"),
     "sqlitebrowser": ("DB Browser for SQLite", "Explore tabelas e edite bancos SQLite em uma janela.", "sqlitebrowser"),
-    "idle": ("IDLE", "Escreva, execute e depure código Python em uma janela.", "idle"),
-    "python3-pip": ("pip", "Instale bibliotecas nos ambientes virtuais do Python.", "pip3", "python3-venv"),
-    "python3-dev": ("Python • extensões", "Compile extensões nativas com os cabeçalhos do Python.", "python3-config", "build-essential"),
     "golang-go": ("Go", "Crie serviços e programas de linha de comando com Go.", "go"),
     "default-jdk": ("OpenJDK", "Compile e execute programas Java com o JDK.", "javac"),
     "maven": ("Apache Maven", "Organize dependências e a compilação de projetos Java.", "mvn", "default-jdk"),
@@ -103,7 +99,7 @@ DEV = {
     "rustfmt": ("rustfmt", "Formate arquivos de código em Rust.", "rustfmt"),
 }
 DEV_DESKTOP = {
-    "sqlitebrowser": "sqlitebrowser", "idle": "idle", "gitg": "org.gnome.gitg",
+    "sqlitebrowser": "sqlitebrowser", "gitg": "org.gnome.gitg",
     "emacs-gtk": "emacs", "codeblocks": "codeblocks", "qtcreator": "org.qt-project.qtcreator",
     "kdevelop": "org.kde.kdevelop", "gnome-builder": "org.gnome.Builder",
     "jupyter-notebook": "jupyter-notebook",
@@ -554,7 +550,6 @@ def console(key):
         postgres_console()
         return
     interactive = {
-        "python3-venv": ["python3", "-q"],
         "sqlite3": ["sqlite3"], "vim": ["vim"], "neovim": ["nvim"],
         "lua5.4": ["lua5.4"], "r-base": ["R", "--vanilla"], "elixir": ["iex"],
         "php-cli": ["php", "-a"], "ruby-full": ["irb"],
@@ -567,7 +562,6 @@ def console(key):
         "build-essential": "gcc --version   •   g++ --version   •   make --version",
         "cargo": "rustc --version   •   cargo new projeto   •   cargo run",
         "android-sdk": "adb version   •   adb devices",
-        "python3-pip": "python3 -m venv .venv   •   . .venv/bin/activate   •   pip --version",
         "default-jdk": "java -version   •   javac -version",
         "golang-go": "go version   •   go help",
         "redis-server": "redis-cli ping",
@@ -1080,6 +1074,7 @@ def serve():
 
 # User-only packages are never accepted by the administrative socket.
 DISCORD = Path("/usr/libexec/seven-discord")
+PYTHON_WIN = Path("/usr/libexec/seven-python-win")
 NODEJS = Path("/usr/libexec/seven-nodejs")
 SEVEN_DESK = Path("/usr/libexec/seven-desk")
 USER_TIMEOUT = {"status": 25, "refresh": 65, "install": 420, "update": 420,
@@ -1088,6 +1083,7 @@ USER_TIMEOUT = {"status": 25, "refresh": 65, "install": 420, "update": 420,
 
 def user_apps():
     return {"nodejs": (NODEJS, "Node.js", "Execute JavaScript com o Node.js LTS oficial. Inclui npm e npx."),
+            "python-win": (PYTHON_WIN, "Python 3", "Instalador oficial do Windows com pip, venv e IDLE. Usa o Wine."),
             "discord": (DISCORD, "Discord", "Converse por voz, vídeo e texto com seus amigos."),
             "seven-desk": (SEVEN_DESK, "Seven Desk", "Suporte remoto em janela isolada com a edição oficial do Seven Desk.")}
 
@@ -1103,7 +1099,7 @@ def user_app(key, action):
     try:
         result = subprocess.run([str(helper), action], stdin=subprocess.DEVNULL,
                                 stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
-                                timeout=USER_TIMEOUT[action])
+                                timeout=2200 if key == "python-win" and action in ("install", "update") else USER_TIMEOUT[action])
         data = json.loads(result.stdout)
         if (not isinstance(data, dict) or type(data.get("ok")) is not bool
                 or result.returncode != (0 if data["ok"] else 1)):
@@ -1147,7 +1143,7 @@ def client_listing():
         states = {key: pool.submit(user_status, key) for key in present}
         for key, (_, title, description) in present.items():
             state = states[key].result()
-            item = dict(id=key, title=title, category="Desenvolvimento" if key == "nodejs" else "Internet", description=description,
+            item = dict(id=key, title=title, category="Desenvolvimento" if key in ("nodejs", "python-win") else "Internet", description=description,
                         installed=False, updateAvailable=False)
             if state["ok"]:
                 item.update(installed=state["installed"],

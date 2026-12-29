@@ -103,14 +103,20 @@ class Catalog(unittest.TestCase):
                 patch.dict(mod, installed_packages=dict, available=lambda path:True, snapshot=dict,
                            user_app=Mock(side_effect=AssertionError("unexpected subprocess"))):
             data = mod["client_listing"]()
-            self.assertEqual(len(data["apps"]), 77)
+            self.assertEqual(len(data["apps"]), 74)
             self.assertNotIn("npm", {item["id"] for item in data["apps"]})
             nodes = [a for a in data["apps"] if a["id"] == "nodejs"]
             self.assertEqual(len(nodes), 1)
             self.assertEqual(nodes[0]["category"], "Desenvolvimento")
             self.assertIn("npm", nodes[0]["description"])
             self.assertNotIn("nodejs", mod["APPS"])
-            self.assertEqual({a["id"] for a in data["apps"][-3:]}, {"nodejs", "discord", "seven-desk"})
+            python = [a for a in data["apps"] if a["id"] == "python-win"]
+            self.assertEqual(len(python), 1)
+            self.assertEqual(python[0]["category"], "Desenvolvimento")
+            for component in ("pip", "venv", "IDLE"):
+                self.assertIn(component, python[0]["description"])
+            self.assertTrue({"python3-venv", "python3-pip", "python3-dev", "idle"}.isdisjoint(mod["APPS"]))
+            self.assertEqual({a["id"] for a in data["apps"][-4:]}, {"python-win", "nodejs", "discord", "seven-desk"})
             self.assertFalse(any(a["installed"] for a in data["apps"]))
             self.assertNotIn("partial", data)
 
@@ -131,8 +137,8 @@ class Catalog(unittest.TestCase):
     def test_dev_inventory_and_launch_routes(self):
         consoles = set(mod["CONSOLES"])
         desktops = set(mod["DEV_DESKTOP"])
-        self.assertEqual(len(consoles), 42)
-        self.assertEqual(len(desktops), 9)
+        self.assertEqual(len(consoles), 39)
+        self.assertEqual(len(desktops), 8)
         self.assertTrue(consoles.isdisjoint(desktops))
         expected = consoles | desktops | {"geany", "code"}
         self.assertEqual(expected, {k for k, v in mod["APPS"].items() if v[2] == "Desenvolvimento"})
@@ -667,15 +673,15 @@ class DiscordClient(unittest.TestCase):
         return subprocess.CompletedProcess([], 0 if fields["ok"] else 1, stdout=mod["encode"](fields) + b"\n")
 
     def test_local_status_only_and_not_an_authorized_package(self):
-        self.assertEqual(len(mod["APPS"]), 74)
+        self.assertEqual(len(mod["APPS"]), 70)
         self.assertNotIn("discord", mod["APPS"])
-        self.assertEqual(len(mod["listing"]()["apps"]), 74)
+        self.assertEqual(len(mod["listing"]()["apps"]), 70)
         for request in ("discord", "update discord"):
             with self.assertRaises(Problem):
                 mod["operation"](request)
         self.run_helper.side_effect = [self.result(ok=True, installed=True, updateAvailable=True)]
         data = mod["main"](["list"])
-        self.assertEqual(len(data["apps"]), 75)
+        self.assertEqual(len(data["apps"]), 71)
         self.assertEqual(data["apps"][-1], {
             "id": "discord", "title": "Discord", "category": "Internet",
             "description": "Converse por voz, vídeo e texto com seus amigos.",
@@ -687,7 +693,7 @@ class DiscordClient(unittest.TestCase):
     def test_never_root_or_other_account(self):
         for ids in ((0, 0, 0), (0, 1000, 0), (1000, 0, 1000), (1000, 1000, 0), (1001, 1001, 1001)):
             with patch.object(os, "getresuid", return_value=ids):
-                self.assertEqual(len(mod["main"](["list"])["apps"]), 74)
+                self.assertEqual(len(mod["main"](["list"])["apps"]), 70)
                 for action in ("install", "update", "launch", "progress", "cancel"):
                     self.assertFalse(mod["main"]([action, "discord"])["ok"])
                 self.assertTrue(mod["main"](["refresh"])["ok"])
@@ -742,7 +748,7 @@ class DiscordClient(unittest.TestCase):
         for _ in range(3):
             data = mod["main"](["list"])
             self.assertTrue(data["ok"])
-            self.assertEqual(len(data["apps"]), 75)
+            self.assertEqual(len(data["apps"]), 71)
             self.assertTrue(data["partial"])
             self.assertFalse(data["apps"][-1]["available"])
             self.assertIn("Discord", data["message"])

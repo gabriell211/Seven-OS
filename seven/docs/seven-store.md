@@ -1,6 +1,6 @@
 # Seven Store
 
-A página Descobrir apresenta 78 aplicativos em sete categorias. O catálogo e os ícones fazem parte da imagem, por isso a pesquisa funciona sem conexão. A lista é curada. A loja não permite inserir um pacote, URL ou comando personalizado.
+A página Descobrir apresenta 75 aplicativos em sete categorias. O catálogo e os ícones fazem parte da imagem, por isso a pesquisa funciona sem conexão. A lista é curada. A loja não permite inserir um pacote, URL ou comando personalizado.
 
 Para baixar um aplicativo, clique uma vez em **Instalar**. A instalação começa sem uma segunda confirmação. A Seven Store consulta os índices assinados e calcula as dependências e o espaço disponível. A consulta automática mantém o último catálogo disponível quando o espaço é insuficiente. O aviso de memória ou espaço aparece somente se você tentar instalar ou atualizar um aplicativo que não cabe. Aguarde o fim da instalação. Em **Instalados**, selecione **Abrir** para iniciar o aplicativo como usuário comum. No modo Live, o conteúdo baixado é temporário.
 
@@ -20,19 +20,31 @@ O **Visual Studio Code** vem do canal estável da Microsoft. Para navegar, você
 
 ## Desenvolvimento
 
-Escolha **Desenvolvimento** na barra lateral e use o filtro de tipo ou a pesquisa com **Ctrl+F**. A categoria reúne 54 ferramentas. Cada cartão instala o programa selecionado e suas dependências. Os editores gráficos abrem na própria janela. As ferramentas de linha de comando abrem no Seven Terminal com o interpretador ou exemplos de uso.
+Escolha **Desenvolvimento** na barra lateral e use o filtro de tipo ou a pesquisa com **Ctrl+F**. A categoria reúne 51 ferramentas. Cada cartão instala o programa selecionado e suas dependências. Os editores gráficos abrem na própria janela. As ferramentas de linha de comando abrem no Seven Terminal com o interpretador ou exemplos de uso.
 
 | Pesquise por | O que o cartão oferece |
 | --- | --- |
 | Node.js, npm ou npx | A distribuição oficial Node.js LTS para Linux x64, com npm e npx, em um só cartão |
 | GCC ou G++ | O kit C e C++ com os dois compiladores, Make e bibliotecas de desenvolvimento |
 | Rust | O compilador rustc e o Cargo. O formatador rustfmt também está disponível |
-| Python | O interpretador do sistema com suporte a ambientes virtuais. Para criar um, use `python3 -m venv .venv` |
+| Python, pip, venv ou IDLE | Python 3 oficial para Windows x64, com pip, ambientes virtuais, IDLE e cabeçalhos, em um cartão |
 | Git | Cliente de terminal. O gitg oferece o histórico em uma janela |
 | PostgreSQL | Servidor local e console psql |
 | Docker | Docker Engine, cliente, Buildx e Compose |
 
 O Visual Studio Code é o editor oficial da Microsoft. O [Visual Studio 2022 e o Build Tools 2022](https://learn.microsoft.com/pt-br/visualstudio/releases/2022/system-requirements) exigem Windows. Os compiladores oferecidos para o Seven produzem programas nativos para Linux por padrão.
+
+### Python 3 para Windows
+
+A Seven Store baixa o instalador de 64 bits de [python.org](https://www.python.org/downloads/windows/). Ela confere a origem, o tamanho e o SHA-256, depois chama o Seven Wine na conta local. O Seven Guard pode pedir confirmação se não conseguir examinar todo o conteúdo compactado. Cancele se tiver dúvidas sobre a origem.
+
+Use **Abrir** para iniciar o IDLE. No Seven Terminal, `py` e `python` usam o Python para Windows. O comando `pip` gerencia os pacotes desse Python. Para criar um ambiente virtual na pasta do projeto, execute `py -m venv .venv`. Os executáveis ficam na subpasta `.venv/Scripts`. O comando `python3` continua disponível para as ferramentas nativas do Seven OS.
+
+Na edição 3.15.3, o Wine pode causar um erro de formatação de datas na biblioteca `calendar`. A loja verifica o SHA-256 do módulo original e salva `calendar.py.psf` antes de acrescentar uma linha para ativar o tratamento de erro do próprio Python. Se o pip estiver ausente, o comando `ensurepip` usa a cópia incluída no instalador. A loja só ativa a instalação depois de conferir os arquivos, a versão e a importação dos componentes.
+
+A loja consulta as atualizações estáveis da série 3.15. Cada versão usa uma pasta separada do Wine. Guarde projetos fora dela e recrie os ambientes virtuais após a troca de versão. A compatibilidade de extensões nativas depende do Wine e de pacotes para Windows x64. Os cabeçalhos não incluem o compilador da Microsoft.
+
+Python e o [logotipo oficial](https://www.python.org/community/logos/) são marcas da Python Software Foundation. Seu uso identifica o software disponível na loja.
 
 ### Node.js
 

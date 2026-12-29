@@ -161,10 +161,22 @@ def progress(action, received=0, total=0):
         return dict(ok=True, message="Cancelamento solicitado.")
 
 
+def check_space():
+    # On Live ramfs, statvfs reports zero blocks regardless of available memory.
+    needed = 400 * 1024**2
+    usage = shutil.disk_usage(BASE)
+    if not usage.total:
+        free = next((int(line.split()[1]) * 1024 for line in Path("/proc/meminfo").read_text().splitlines()
+                     if line.startswith("MemAvailable:")), 0)
+        if free < needed + 384 * 1024**2:
+            raise Failure("Memória insuficiente na sessão Live para instalar o Node.js.")
+    elif usage.free < needed:
+        raise Failure("Espaço insuficiente para instalar o Node.js.")
+
+
 def download(temp, name, url, expected):
     archive = temp / "node.tar.xz"
-    if shutil.disk_usage(BASE).free < 400 * 1024**2:
-        raise Failure("Espaço insuficiente para instalar o Node.js.")
+    check_space()
     digest = hashlib.sha256()
     size = 0
     with fetch(url) as response, archive.open("xb") as output:

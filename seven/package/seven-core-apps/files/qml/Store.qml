@@ -35,9 +35,9 @@ Window {
     readonly property var storeApps: {
         if (!Catalog.available || !Catalog.apps.length) return []
         const apps = Catalog.apps
-        // Order only entries returned by the service. Node.js includes npm.
+        // Only promote apps that the catalog offers for this session.
         const first = ["discord", "anydesk", "teamviewer", "seven-desk", "code",
-                       "brave-browser", "google-chrome-stable", "nodejs"]
+                       "brave-browser", "google-chrome-stable", "nodejs", "geany", "python-win"]
         const promoted = first.map(id => apps.find(app => app.id === id)).filter(app => !!app)
         return [steamApp].concat(promoted, apps.filter(app => app.id !== "steam" && !first.includes(app.id)))
     }
