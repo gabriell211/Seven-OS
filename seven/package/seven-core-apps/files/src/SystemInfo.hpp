@@ -40,6 +40,7 @@ public:
     Q_INVOKABLE void guardRequest(const QString &operation, const QString &value);
     Q_INVOKABLE void refresh();
     Q_INVOKABLE void refreshInterfaces();
+    Q_INVOKABLE bool openGamepads();
     Q_INVOKABLE bool installWindows(const QUrl &url);
     bool hasWindowsComponents() const;
     int visualCppProgress() const { return m_visualCppProgress; }

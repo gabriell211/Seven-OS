@@ -36,6 +36,7 @@ if [[ -n ${3:-} ]]; then
     install -m644 "$3"/{framework,vc-x86,vc-x64}.exe "$dest/components/"
     install -m644 "$3"/range/bin/{net20,net30,net35,net40,net45,net451,net452,net46}.dll "$dest/components/"
     install -m644 "$3"/range/bin/range-clr{2,4}.exe "$dest/components/"
+    install -m644 "$3"/directx/dx-{x86,x64}.exe "$dest/components/"
 fi
 echo SEVEN_WINE_MONO_STAGED
 

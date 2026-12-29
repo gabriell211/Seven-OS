@@ -1,0 +1,475 @@
+#!/usr/bin/python3 -I
+# SPDX-License-Identifier: MIT
+"""Seven Games: pair individual Bluetooth gamepads using the system BlueZ service."""
+import os
+from pathlib import Path
+import re
+
+import gi
+gi.require_version("Gtk", "3.0")
+gi.require_version("Gdk", "3.0")
+from gi.repository import GLib
+GLib.set_prgname("seven-controles")
+GLib.set_application_name("Controles de jogo")
+from gi.repository import Gdk, Gio, Gtk, Pango
+
+BLUEZ = "org.bluez"
+ADAPTER, DEVICE = BLUEZ + ".Adapter1", BLUEZ + ".Device1"
+MANAGER = BLUEZ + ".AgentManager1"
+OBJECTS = "org.freedesktop.DBus.ObjectManager"
+PROPS = "org.freedesktop.DBus.Properties"
+AGENT = "/seven/controles/agent"
+HID = ("00001124-0000-1000-8000-00805f9b34fb", "00001812-0000-1000-8000-00805f9b34fb")
+ICON = "/usr/share/icons/hicolor/scalable/apps/seven-games.svg"
+AGENT_INFO = Gio.DBusNodeInfo.new_for_xml("""
+<node><interface name="org.bluez.Agent1">
+ <method name="Release"/>
+ <method name="Cancel"/>
+ <method name="RequestAuthorization"><arg type="o" direction="in"/></method>
+ <method name="RequestConfirmation"><arg type="o" direction="in"/><arg type="u" direction="in"/></method>
+ <method name="AuthorizeService"><arg type="o" direction="in"/><arg type="s" direction="in"/></method>
+</interface></node>""")
+
+STYLE = b"""
+window {background: #f4f7fb; color: #162942; font: 14px Cantarell, sans-serif;}
+headerbar {background: #f4f7fb; color: #162942; border: none; box-shadow: none; min-height: 40px;}
+headerbar .title {font-size: 15px; font-weight: bold;}
+label {color: #172b49;}
+.hero {background-image: linear-gradient(112deg, #102953, #144b7a, #107a89); border-radius: 16px; padding: 16px;}
+.hero .title {font-size: 21px; font-weight: bold; color: #ffffff;}
+.hero .hint {color: #d0eeff;}
+.hero image, .hero spinner {color: #9cfff0;}
+.hero button {background: #7bf6e3; color: #092d42;}
+.hero button:hover {background: #a1fff4;}
+.hero button:disabled {background: #456788; color: #e1edfa;}
+.hero button:focus {outline-color: #14304a;}
+.card {background: #ffffff; border: 1px solid #dbe3ef; border-radius: 13px; padding: 12px 14px;}
+.card image {color: #245ea9;}
+.card .ok, .ok {color: #007061;}
+.hint {font-size: 13px; color: #475e79;}
+.notice {font-size: 13px; color: #1c538a;}
+.warn {color: #9d3243;}
+.heading {font-size: 15px; font-weight: bold;}
+.code {font-size: 25px; font-weight: bold; color: #184782; letter-spacing: 3px;}
+.usb {color: #415f7c;}
+.padbutton {background: #e7effc; color: #19477f; font-weight: bold; padding: 8px 14px;
+            text-shadow: none; box-shadow: none; border-radius: 9px; border: none; min-height: 20px;}
+.padbutton label {color: inherit;}
+.padbutton:hover {background: #d8e7fd;}
+.padbutton:disabled {background: #edf1f7; color: #697b92;}
+.padbutton:focus {outline: 2px solid #408bf1; outline-offset: -3px;}
+.padbutton.primary {background: #205ec2; color: white;}
+.padbutton.primary:hover {background: #174d9f;}
+"""
+
+
+def name_of(info):
+    value = info.get("Name") or info.get("Alias") or "Controle Bluetooth"
+    clean = " ".join("".join(c if c.isprintable() else " " for c in value).split())
+    return clean[:70] or "Controle Bluetooth"
+
+
+def gamepad(info):
+    # HID alone also covers mice and keyboards. Prefer specific class/appearance data.
+    icon = info.get("Icon", "")
+    appearance = info.get("Appearance", 0)
+    kind = info.get("Class", 0) & 0x1ffc
+    if (icon in ("input-keyboard", "input-mouse", "input-tablet") or icon.startswith("audio-")
+            or (kind & 0x1f00) == 0x0400 or (kind & 0x1fc0) in (0x0540, 0x0580, 0x05c0)
+            or appearance in (0x03c1, 0x03c2, 0x03c5, 0x03c6, 0x03c7, 0x03c8)):
+        return False
+    if kind in (0x0504, 0x0508) or appearance in (0x03c3, 0x03c4) or icon in ("input-gaming", "input-joystick"):
+        return True
+    name = name_of(info)
+    if re.search(r"\b(headset|headphones?|keyboard|mouse|speaker|fone|teclado)\b", name, re.I):
+        return False
+    return bool(re.search(r"\b(gamepad|game controller|wireless controller|xbox|dualshock|dualsense|"
+                          r"8bitdo|joystick|pro controller|joy-con)\b", name, re.I))
+
+
+def style(widget, kind):
+    widget.get_style_context().add_class(kind)
+    return widget
+
+
+def box(vertical=False, gap=0, pad=0):
+    view = Gtk.Box(orientation=Gtk.Orientation.VERTICAL if vertical else Gtk.Orientation.HORIZONTAL,
+                   spacing=gap)
+    view.set_border_width(pad)
+    return view
+
+
+def add(container, widget, expand=False):
+    container.pack_start(widget, expand, True, 0)
+    return widget
+
+
+def label(text, kind="hint", wrap=False):
+    item = style(Gtk.Label(label=text, xalign=0), kind)
+    if wrap:
+        item.set_line_wrap(True)
+        item.set_line_wrap_mode(Pango.WrapMode.WORD_CHAR)
+        item.set_max_width_chars(36)
+    return item
+
+
+def image(name, size=26):
+    widget = Gtk.Image.new_from_icon_name(name + "-symbolic", Gtk.IconSize.DIALOG)
+    widget.set_pixel_size(size)
+    return widget
+
+
+def button(text, callback):
+    item = style(Gtk.Button(label=text, valign=Gtk.Align.CENTER), "padbutton")
+    item.connect("clicked", lambda *_: callback())
+    return item
+
+
+class Controls:
+    def __init__(self):
+        self.bus = self.owner = self.adapter = self.target = None
+        self.operation = 0
+        self.intent = None
+        self.agent = self.subscription = self.deadline = self.refresh_timer = 0
+        self.power = self.searching = self.busy = self.searched = False
+        self.pending = self.devices = None
+        self.window = Gtk.Window(title="Controles de jogo")
+        self.window.set_default_size(566, 440)
+        self.window.set_size_request(425, 335)
+        self.window.connect("destroy", self.close)
+        self.window.connect("key-press-event", self.key)
+        # This utility is a regular GTK client, outside the compositor's bare app list.
+        header = Gtk.HeaderBar(title="Controles de jogo", show_close_button=True)
+        self.window.set_titlebar(header)
+        if Path(ICON).is_file():
+            self.window.set_icon_from_file(ICON)
+        page = box(True, 12, 16)
+        self.window.add(page)
+        hero = add(page, style(box(gap=12), "hero"))
+        add(hero, image("bluetooth", 32))
+        titles = add(hero, box(True, 3), True)
+        add(titles, label("Bluetooth", "title"))
+        self.state = add(titles, label("Consultando adaptadores…", wrap=True))
+        self.spinner = add(hero, Gtk.Spinner())
+        self.search = add(hero, button("Buscar controles", self.toggle_search))
+        self.hint = add(page, label("", "notice", True))
+        self.stack = add(page, Gtk.Stack(), True)
+        self.scroll = Gtk.ScrolledWindow()
+        self.scroll.set_policy(Gtk.PolicyType.NEVER, Gtk.PolicyType.AUTOMATIC)
+        self.stack.add_named(self.scroll, "devices")
+        self.rows = box(True, 7)
+        self.scroll.add(self.rows)
+        self.prompt = style(box(True, 7), "card")
+        self.stack.add_named(self.prompt, "question")
+        self.question = add(self.prompt, label("", "heading", True))
+        self.detail = add(self.prompt, label("", wrap=True))
+        self.code = add(self.prompt, label("", "code"))
+        controls = add(self.prompt, box(gap=9))
+        self.reject = add(controls, button("Recusar", lambda: self.answer(False)))
+        self.accept = add(controls, style(button("Confirmar", lambda: self.answer(True)), "primary"))
+        usb = add(page, box(gap=9))
+        add(usb, style(image("drive-removable-media", 19), "usb"))
+        add(usb, label("Por USB, conecte o controle com um cabo de dados e abra o jogo.", wrap=True), True)
+        self.window.show_all()
+        self.render()
+        self.watch = Gio.bus_watch_name(Gio.BusType.SYSTEM, BLUEZ, Gio.BusNameWatcherFlags.NONE,
+                                        self.appeared, self.vanished)
+
+    def notice(self, message="", error=False):
+        self.hint.set_text(message)
+        ctx = self.hint.get_style_context()
+        (ctx.add_class if error else ctx.remove_class)("warn")
+        self.hint.set_visible(bool(message))
+
+    def render(self):
+        self.search.set_label("Parar busca" if self.searching else
+                              "Ativar e buscar" if self.adapter and not self.power else "Buscar controles")
+        self.search.set_sensitive(bool(self.adapter) and not self.busy)
+        self.rows.set_sensitive(not self.busy)
+        self.spinner.set_visible(self.busy or self.searching)
+        self.spinner.set_property("active", self.busy or self.searching)
+        if self.pending:
+            message = "Aguardando sua confirmação"
+        elif self.devices is None:
+            message = "Consultando adaptadores…"
+        elif not self.adapter:
+            message = "Nenhum adaptador detectado"
+        elif self.searching:
+            message = "Buscando controles próximos…"
+        elif not self.power:
+            message = "Bluetooth desativado"
+        else:
+            message = "Pronto para buscar controles"
+        self.state.set_text(message)
+        self.hint.set_visible(bool(self.hint.get_text()) and not self.pending)
+
+    def list_devices(self, devices):
+        if devices == self.devices:
+            return
+        self.devices = devices
+        for row in self.rows.get_children():
+            row.destroy()
+        if not devices:
+            card = add(self.rows, style(box(True, 8), "card"))
+            if not self.adapter:
+                add(card, label("Use um adaptador Bluetooth", "heading", True))
+                add(card, label("Conecte um adaptador USB compatível ou confira se o Bluetooth "
+                                "está habilitado no computador.", wrap=True))
+            else:
+                add(card, label("Como parear um controle", "heading", True))
+                add(card, label("PS4  ·  Segure PS e SHARE até a luz piscar.", wrap=True))
+                add(card, label("Xbox  ·  Ligue o controle e segure o botão de pareamento.", wrap=True))
+                add(card, label("Para outros modelos, ative o modo de pareamento e inicie a busca.", wrap=True))
+        for path, (name, paired, connected) in devices.items():
+            row = add(self.rows, style(box(gap=12), "card"))
+            add(row, image("input-gaming", 28))
+            info = add(row, box(True, 3), True)
+            title = add(info, label(name, "heading"))
+            title.set_ellipsize(Pango.EllipsizeMode.END)
+            title.set_max_width_chars(26)
+            title.set_tooltip_text(name)
+            add(info, label("Conectado" if connected else "Pareado" if paired else "Disponível",
+                            "ok" if connected else "hint"))
+            if connected:
+                add(row, style(image("object-select", 22), "ok"))
+            else:
+                action = "Conectar" if paired else "Parear"
+                item = add(row, button(action, lambda p=path: self.start(p)))
+                item.get_accessible().set_name(action + " " + name)
+        self.rows.show_all()
+
+    def call(self, path, interface, method, args=None, callback=None, timeout=10000):
+        owner = self.owner
+        operation = self.operation
+
+        def done(bus, result):
+            try:
+                data, error = bus.call_finish(result).unpack(), None
+            except GLib.Error as exc:
+                data, error = None, Gio.DBusError.get_remote_error(exc) or "error"
+            if callback and self.owner == owner and self.operation == operation:
+                callback(data, error)
+
+        self.bus.call(owner, path, interface, method, args, None, Gio.DBusCallFlags.NO_AUTO_START,
+                      timeout, None, done)
+
+    def appeared(self, bus, name, owner):
+        self.bus, self.owner = bus, owner
+        self.agent = bus.register_object(AGENT, AGENT_INFO.interfaces[0], self.challenge, None, None)
+        self.subscription = bus.signal_subscribe(owner, None, None, None, None,
+                                                Gio.DBusSignalFlags.NONE, self.changed)
+        self.notice()
+        self.refresh()
+
+    def changed(self, bus, sender, path, interface, signal, params):
+        if interface == PROPS:
+            props, changes, invalid = params.unpack()
+            if props not in (ADAPTER, DEVICE) or not (set(changes) | set(invalid)) & {
+                    "Name", "Alias", "Class", "Appearance", "Icon", "Paired", "Connected", "Powered"}:
+                return
+        elif interface != OBJECTS:
+            return
+        if not self.refresh_timer:
+            self.refresh_timer = GLib.timeout_add(250, self.refresh)
+
+    def refresh(self):
+        if self.refresh_timer:
+            GLib.source_remove(self.refresh_timer)
+            self.refresh_timer = 0
+        if self.owner:
+            self.call("/", OBJECTS, "GetManagedObjects", callback=self.inventory)
+        return False
+
+    def inventory(self, reply, error):
+        if error:
+            self.notice("Não foi possível consultar o Bluetooth. Confira o adaptador.", True)
+            return
+        objects = reply[0]
+        adapters = {p: obj[ADAPTER] for p, obj in objects.items() if ADAPTER in obj}
+        selected = self.adapter if self.adapter in adapters else next(
+            (p for p, info in adapters.items() if info.get("Powered")), next(iter(adapters), None))
+        adapter_changed = selected != self.adapter
+        if adapter_changed:
+            self.stop_timer()
+            self.searching = self.searched = False
+            self.adapter, self.devices = selected, None
+            self.notice()
+        self.power = bool(adapters.get(selected, {}).get("Powered"))
+        if not self.power and self.searching:
+            self.stop_timer()
+            self.searching = False
+        pads = {}
+        for path, obj in objects.items():
+            item = obj.get(DEVICE)
+            if not item or not self.power or item.get("Adapter") != selected or not gamepad(item):
+                continue
+            paired, connected = item.get("Paired", False), item.get("Connected", False)
+            if self.searched or paired or connected:
+                pads[path] = (name_of(item), paired, connected)
+        self.list_devices(pads)
+        if self.busy and (adapter_changed or self.target and self.target not in pads):
+            self.finished(None, "missing" if self.target else "scan")
+            return
+        self.render()
+
+    def toggle_search(self):
+        if self.searching:
+            self.stop_search()
+            return
+        self.busy = True
+        self.notice()
+        self.render()
+        if self.power:
+            self.begin_search(None, None)
+        else:
+            args = GLib.Variant("(ssv)", (ADAPTER, "Powered", GLib.Variant("b", True)))
+            self.call(self.adapter, PROPS, "Set", args, self.begin_search)
+
+    def begin_search(self, data, error):
+        if error or not self.adapter:
+            self.finished(None, "power")
+            return
+        self.call(self.adapter, ADAPTER, "StartDiscovery", callback=self.started)
+
+    def started(self, data, error):
+        if error or not self.adapter:
+            self.finished(None, "scan")
+            return
+        self.busy, self.searching, self.searched = False, True, True
+        self.deadline = GLib.timeout_add_seconds(30, self.stop_search)
+        self.render()
+        self.refresh()
+
+    def stop_timer(self):
+        if self.deadline:
+            GLib.source_remove(self.deadline)
+            self.deadline = 0
+
+    def stop_search(self):
+        self.stop_timer()
+        if self.searching:
+            self.call(self.adapter, ADAPTER, "StopDiscovery")
+            self.searching = False
+            if not self.devices:
+                self.notice("Nenhum controle encontrado. Aproxime o controle e tente de novo.")
+            self.render()
+        return False
+
+    def start(self, path):
+        if self.busy or path not in self.devices or self.devices[path][2]:
+            return
+        self.stop_search()
+        self.target = path
+        self.intent = "Connect" if self.devices[path][1] else "Pair"
+        self.busy = True
+        self.notice("Conectando…" if self.intent == "Connect" else "Pareando…")
+        self.render()
+        self.call("/org/bluez", MANAGER, "RegisterAgent",
+                  GLib.Variant("(os)", (AGENT, "DisplayYesNo")), self.registered)
+
+    def registered(self, data, error):
+        if error:
+            self.finished(None, "agent")
+            return
+        if (self.target not in self.devices or self.devices[self.target][2]
+                or self.devices[self.target][1] != (self.intent == "Connect")):
+            self.finished(None, "missing")
+            return
+        self.call(self.target, DEVICE, self.intent, callback=self.finished, timeout=90000)
+
+    def finished(self, data, error):
+        # Ignore delayed replies for a controller or adapter that disappeared.
+        self.operation += 1
+        if self.target:
+            self.answer(False)
+            self.call("/org/bluez", MANAGER, "UnregisterAgent", GLib.Variant("(o)", (AGENT,)))
+        self.busy, self.target, self.intent = False, None, None
+        if error:
+            message = {"agent": "Não foi possível iniciar a confirmação do pareamento.",
+                       "power": "Não foi possível ativar o Bluetooth. Confira o adaptador.",
+                       "scan": "Não foi possível iniciar a busca. Tente de novo.",
+                       "missing": "O controle não está mais disponível."}.get(
+                           error, "Não foi possível concluir. Confira o controle e tente de novo.")
+            self.notice(message, True)
+        else:
+            self.notice()
+        self.render()
+        self.refresh()
+
+    def challenge(self, bus, sender, path, interface, method, params, invocation):
+        args = params.unpack()
+        if sender != self.owner:
+            invocation.return_dbus_error(BLUEZ + ".Error.Rejected", "Unauthorized")
+        elif method in ("Release", "Cancel"):
+            self.answer(False)
+            invocation.return_value(None)
+        elif (not self.target or not args or args[0] != self.target or self.target not in self.devices
+              or self.pending or (method == "AuthorizeService" and args[1].lower() not in HID)):
+            invocation.return_dbus_error(BLUEZ + ".Error.Rejected", "Rejected")
+        else:
+            self.pending = invocation
+            self.question.set_text(self.devices[self.target][0])
+            confirm = method == "RequestConfirmation"
+            self.detail.set_text("O código abaixo corresponde ao do controle?" if confirm else
+                                 "Permitir que este controle se conecte ao computador?")
+            self.code.set_text(f"{args[1]:06d}" if confirm else "")
+            self.code.set_visible(confirm)
+            self.render()
+            self.stack.set_visible_child_name("question")
+            self.reject.grab_focus()
+
+    def answer(self, yes):
+        if self.pending:
+            if yes and self.target in self.devices:
+                self.pending.return_value(None)
+            else:
+                self.pending.return_dbus_error(BLUEZ + ".Error.Rejected", "Rejected")
+            self.pending = None
+            self.code.set_text("")
+            self.stack.set_visible_child_name("devices")
+            self.render()
+
+    def key(self, widget, event):
+        if event.keyval == Gdk.KEY_Escape and self.pending:
+            self.answer(False)
+            return True
+        return False
+
+    def vanished(self, *_):
+        self.operation += 1
+        self.answer(False)
+        self.stop_timer()
+        if self.refresh_timer:
+            GLib.source_remove(self.refresh_timer)
+            self.refresh_timer = 0
+        if self.bus:
+            self.bus.signal_unsubscribe(self.subscription)
+            self.bus.unregister_object(self.agent)
+        self.bus = self.owner = self.target = self.adapter = self.devices = None
+        self.busy = self.searching = self.searched = self.power = False
+        self.notice()
+        self.list_devices({})
+        self.render()
+
+    def close(self, *_):
+        Gio.bus_unwatch_name(self.watch)
+        self.stop_search()
+        self.vanished()
+        Gtk.main_quit()
+
+
+def main():
+    if os.geteuid() == 0:
+        raise SystemExit("Abra Controles de jogo em uma sessão de usuário.")
+    Gtk.init(["seven-controles"])
+    Gdk.set_program_class("seven-controles")
+    provider = Gtk.CssProvider()
+    provider.load_from_data(STYLE)
+    Gtk.StyleContext.add_provider_for_screen(Gdk.Screen.get_default(), provider,
+                                            Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION)
+    controls = Controls()
+    Gtk.main()
+
+
+if __name__ == "__main__":
+    main()

@@ -119,6 +119,11 @@ void SystemInfo::refreshInterfaces()
     }
 }
 
+bool SystemInfo::openGamepads()
+{
+    return startClient(QStringLiteral("/usr/bin/seven-controles"));
+}
+
 bool SystemInfo::hasWindowsComponents() const
 {
     return QFileInfo(QStringLiteral("/usr/bin/seven-visualcpp")).isExecutable()

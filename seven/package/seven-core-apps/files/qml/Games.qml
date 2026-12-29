@@ -102,7 +102,17 @@ Window {
                     font.weight: Font.DemiBold
                     Layout.fillWidth: true
                 }
-                Action { text: "Monitor do Sistema"; onClicked: SevenSystem.launch("seven-monitor") }
+                Action {
+                    text: "Controles"
+                    Accessible.description: "Conectar um controle por Bluetooth ou USB"
+                    onClicked: {
+                        if (!SevenSystem.openGamepads()) {
+                            root.actionError = "Não foi possível abrir os controles."
+                            clearError.restart()
+                        }
+                    }
+                }
+                Action { text: root.compact ? "Monitor" : "Monitor do Sistema"; onClicked: SevenSystem.launch("seven-monitor") }
             }
             Item {
                 Layout.fillWidth: true

@@ -56,6 +56,14 @@ modules=(
     SND_HDA_INTEL SND_HDA_GENERIC SND_HDA_CODEC_REALTEK SND_HDA_CODEC_HDMI SND_USB_AUDIO
 )
 
+while IFS='=' read -r symbol value; do
+    [[ "$symbol" == CONFIG_* ]] || continue
+    case "$value" in
+        y) builtins+=("${symbol#CONFIG_}") ;;
+        m) modules+=("${symbol#CONFIG_}") ;;
+        *) die "Invalid gamepad configuration" ;;
+    esac
+done < "$ROOT_DIR/seven/configs/gamepads.config"
 options=()
 for name in "${builtins[@]}"; do options+=(-e "$name"); done
 for name in "${modules[@]}"; do options+=(-m "$name"); done

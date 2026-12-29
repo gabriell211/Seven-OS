@@ -29,4 +29,6 @@ run_test vc-x64.exe SEVEN_VC140_X64_OK
 run_test framework.exe SEVEN_DOTNET4_OK
 run_test range-clr2.exe SEVEN_NET_CLR2_OK
 run_test range-clr4.exe SEVEN_NET_CLR4_OK
+run_test dx-x86.exe SEVEN_DX_X86_OK
+run_test dx-x64.exe SEVEN_DX_X64_OK
 printf '%s\n' SEVEN_WINDOWS_RUNTIMES_OK

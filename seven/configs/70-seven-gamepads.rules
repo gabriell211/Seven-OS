@@ -1,0 +1,6 @@
+# Let the active seat use selected controllers' HID features without granting
+# blanket access to raw mice, keyboards, uinput or Bluetooth emulation devices.
+SUBSYSTEM!="hidraw", GOTO="seven_controllers_end"
+KERNELS=="000[35]:054C:05C4.*|000[35]:054C:09CC.*|000[35]:054C:0BA0.*|000[35]:054C:0CE6.*|000[35]:054C:0DF2.*", TAG+="uaccess"
+KERNELS=="000[35]:045E:02FD.*|000[35]:045E:0B20.*|000[35]:045E:0B13.*|000[35]:045E:0B05.*|000[35]:045E:0B22.*", TAG+="uaccess"
+LABEL="seven_controllers_end"

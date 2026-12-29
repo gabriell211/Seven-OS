@@ -75,6 +75,13 @@ while True:
     status = json.loads(service.Status())
 require(int(Path('/sys/class/block/nvme0n1p3/size').read_text()) * 512 > 15*1024**3, 'no expansion')
 print('SEVEN_INSTALL_OK')
+if Path('/usr/lib/modules-load.d/seven-controles.conf').is_file():
+    for module in ('joydev', 'xpad', 'hid-playstation', 'hid-microsoft', 'hidp',
+                   'hid-universal-pidff', 'hid-logitech', 'hid-nintendo', 'hid-steam'):
+        subprocess.run(['/usr/sbin/modprobe', module], timeout=25, check=True)
+    print('SEVEN_INPUT_DRIVERS_OK')
+    subprocess.run(['/usr/bin/python3', '-I', '-u', '/usr/libexec/seven-pad-qa'],
+                   check=True, timeout=270)
 require(Path('/run/seven/wayland-0').is_socket(), "missing Wayland socket")
 subprocess.run(["setpriv", "--reuid=seven", "--regid=seven", "--init-groups", "--no-new-privs",
                 "dbus-run-session", "--", "/usr/bin/python3", "-I", "-u", "/usr/libexec/seven-browser-qa"],
@@ -91,6 +98,7 @@ if Path("/usr/bin/seven-scan").exists():
                     "env", "HOME=/home/seven", "/usr/bin/python3", "-I", "-u", "/usr/libexec/seven-av-qa"],
                    check=True, timeout=2200)
 PY
+install -m 0644 "$here/gamepads-guest.py" "$tmp/inject/usr/libexec/seven-pad-qa"
 install -m 0644 "$here/guard-center-guest.py" "$tmp/inject/usr/libexec/seven-center-qa"
 install -m 0644 "$here/guard-av-guest.py" "$tmp/inject/usr/libexec/seven-av-qa"
 install -m 0644 "$here/mail-guest.py" "$tmp/inject/usr/libexec/seven-mail-qa"
