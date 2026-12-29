@@ -5,7 +5,7 @@ export PATH=/bin
 mount -t devtmpfs -o nosuid devtmpfs /dev
 exec </dev/console >/dev/console 2>&1
 fail() {
-    echo "Seven OS • Não foi possível ler a mídia. Confira a ISO e reinicie." >&2
+    echo "Seven OS • Não foi possível ler a mídia. Confira a ISO e reinicie." >/dev/tty1
     sleep 12
     poweroff -f
     while :; do sleep 60; done

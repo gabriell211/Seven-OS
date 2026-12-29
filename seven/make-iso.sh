@@ -38,7 +38,11 @@ if [[ ${SEVEN_AB:-0} == 1 ]]; then
 fi
 sed "s/seven-initramfs[.]cpio[.]gz/$initrd/g" "$SEVEN_DIR/board/seven/grub-live.cfg" >"$staging/root/boot/grub/grub.cfg"
 if [[ ${SEVEN_AB:-0} == 1 ]]; then
-    sed -i 's/seven.recovery=1 systemd.unit=rescue.target/seven.recovery=1 systemd.unit=multi-user.target/' "$staging/root/boot/grub/grub.cfg"
+    # Keep tty1 for the graphical installer. Boot diagnostics stay available
+    # on tty12. Maintenance belongs only to the separate recovery entry.
+    sed -i -e 's/seven.recovery=1 systemd.unit=rescue.target/seven.recovery=1 systemd.unit=multi-user.target/' \
+        -e 's/seven.setup=1 quiet/seven.setup=1 console=tty12 systemd.show_status=false systemd.mask=getty@tty1.service quiet/' \
+        "$staging/root/boot/grub/grub.cfg"
 fi
 # A missing host font should not make locally built media unbootable.
 font=/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf
