@@ -14,7 +14,7 @@ Os contadores de pacotes recomeçam após cada aplicação das regras.
 
 ## Antivírus na edição Aura Cloud
 
-Abra **Seven Guard** no menu de aplicativos. **Verificação rápida** examina as pastas de risco. Use **Pasta pessoal** para revisar tudo em sua conta ou escolha um arquivo ou uma pasta. **Atualizar status** consulta os serviços. **Atualizar base** solicita assinaturas novas. A página **Atividade** explica o resultado das tarefas. O painel **Firewall e rede** abre as regras do Seven Guard em Configurações.
+Abra **Seven Guard** no menu de aplicativos. **Verificação rápida** examina as pastas de risco. Use **Pasta pessoal** para revisar tudo em sua conta ou escolha um arquivo ou uma pasta. O painel acompanha o estado da proteção automaticamente. A tecla **F5** antecipa a próxima consulta. **Atualizar base** solicita assinaturas novas. A página **Atividade** explica o resultado das tarefas. O painel **Firewall e rede** abre as regras do Seven Guard em Configurações.
 
 O ClamAV 1.4.7 LTS funciona em processo separado, sem acesso à rede ou à pasta pessoal. Recebe um descritor do arquivo pelo socket privado. A base assinada inclui indicadores de malware, programas espiões, trojans e ransomware conhecidos. A detecção de programas potencialmente indesejados produz avisos para revisão. Um documento criptografado, uma análise interrompida ou um arquivo acima de 128 MiB fica com resultado inconclusivo. O motor também limita o tempo, a profundidade, o número de entradas e o volume descompactado.
 

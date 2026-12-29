@@ -500,9 +500,6 @@ class Center:
         head.set_margin_end(16)
         self.title = add(head, label("Visão geral", "title"), True)
         self.spinning = add(head, Gtk.Spinner())
-        self.refresh_button = add(head, button("Atualizar status", self.refresh, "subtle", accessible="Atualizar estado da proteção"))
-        glyph(self.refresh_button, "view-refresh")
-        self.refresh_button.set_tooltip_text("Atualizar estado  ·  F5")
         self.stack = add(main, Gtk.Stack(), True)
         self.stack.set_homogeneous(False)
         for key in self.PAGES:
@@ -567,7 +564,6 @@ class Center:
         self.render()
         self.panels.set_orientation(Gtk.Orientation.VERTICAL if compact else Gtk.Orientation.HORIZONTAL)
         self.panels.set_homogeneous(not compact)
-        self.refresh_button.set_label("Atualizar" if compact else "Atualizar status")
         self.full.set_label("Pessoal" if compact else "Pasta pessoal")
         self.file.set_label("Arquivo" if compact else "Escolher arquivo")
         self.folder.set_label("Pasta" if compact else "Escolher pasta")
@@ -786,7 +782,6 @@ class Center:
         if self.refreshing or self.operation:
             return
         self.refreshing = True
-        self.refresh_button.set_sensitive(False)
         self.run("status")
 
     def action(self, action, arg=None):
@@ -834,7 +829,6 @@ class Center:
         data = self.data
         job = text(data.get("job"), 100) if data else ""
         blocked = bool(self.operation or job or not data)
-        self.refresh_button.set_sensitive(not self.refreshing and not self.operation)
         if self.operation or job:
             self.spinning.start()
         else:

@@ -37,11 +37,22 @@ def visible():
     print("SEVEN_CENTER_SHOWN",center.headline.get_text(),flush=True)
     state.append(center.window.get_mapped() and not center.window.get_decorated()
                  and center.hero_picture.get_pixbuf() is not None)
-    GLib.timeout_add_seconds(18, close)
+    # No manual status action is needed. Check the next successful background
+    # refresh, independently of the separate signature update control.
+    assert not hasattr(center, 'refresh_button')
+    assert center.update.get_label() == 'Atualizar base'
+    GLib.timeout_add_seconds(2, refreshed, center.last)
+    return False
+def refreshed(previous):
+    if not center.data or center.last <= previous:
+        return True
+    print("SEVEN_CENTER_AUTO_REFRESH_OK", flush=True)
+    state.append(True)
+    GLib.timeout_add_seconds(8, close)
     return False
 def close():
     center.window.destroy()
     return False
 ui['main']()
-assert state == [True]
+assert state == [True, True]
 print('SEVEN_CENTER_OK',flush=True)
