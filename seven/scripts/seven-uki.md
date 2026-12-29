@@ -75,3 +75,9 @@ bash seven/tests/test-seven-uki.sh "$KERNEL_INSTALL"
 O ensaio cria duas chaves independentes de assinatura, A e B. Uma terceira chave descartável administra a plataforma das VMs de laboratório. Duas cópias privadas do modelo de variáveis recebem, respectivamente, somente A e somente B em `db`. Nenhuma chave do firmware real é lida ou alterada. Os arquivos de ensaio são apagados ao sair.
 
 As duas VMs recebem a mesma ordem de boot, A antes de B. Na segunda, o firmware precisa recusar A e iniciar B. O sistema inicial confere os valores reais `SecureBoot=1` e `SetupMode=0` e compara toda a linha recebida em `/proc/cmdline` com a incorporada ao CPIO. O marcador final `SEVEN_UKI_OVMF_OK` confirma o ensaio com o kernel escolhido e um sistema inicial de teste. A validação de APFS, LUKS e do desktop exige o teste independente da imagem final.
+
+## Testar o desbloqueio e a integridade em uma VM
+
+Com as mesmas dependências, `SEVEN_CRYPT_ROOT` definido e `TMPDIR` em tmpfs, execute `bash seven/tests/protected-boot/run.sh "$KERNEL_INSTALL"`. O teste usa o kernel e o sistema inicial assinados, um APFS pequeno e um volume pessoal criado dentro do convidado. O custo de derivação da senha é reduzido somente no disco descartável. O QEMU fornece as teclas físicas de uma senha sintética com números e pontuação brasileira. O teste exige que uma alteração feita no sistema desapareça ao reiniciar e que o arquivo pessoal continue presente. Também exige falha depois de três senhas incorretas e recusa de uma base alterada antes de qualquer pedido de senha.
+
+O mapa do console é distribuído em `board/seven/apfs/abnt2.bmap`. Para recriá-lo em x86-64 com console-setup, xkb-data e kbd, use `bash seven/scripts/generate-abnt2.sh`. A montagem protegida exige o applet `loadkmap` no BusyBox estático. Para mensagens de autenticação em português, inclua na árvore isolada a localidade pt_BR.UTF-8 do mesmo sistema e o catálogo `usr/share/locale/pt_BR/LC_MESSAGES/cryptsetup.mo`.

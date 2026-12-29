@@ -1,0 +1,58 @@
+#!/bin/sh
+# Minimal final /sbin/init. The production initramfs and kernel cmdline are untouched.
+set -eu
+[ "$$" = 1 ] || exit 2
+export PATH=/usr/bin
+exec </dev/null >/dev/ttyS0 2>&1
+trap 'busybox sync; busybox poweroff -f' EXIT
+base=/run/seven-root
+echo SEVEN_BOOTLAB_STEP mounts
+[ "$(busybox blockdev --getro /dev/vda2)" = 1 ]
+[ "$(busybox blockdev --getro /dev/mapper/seven-system)" = 1 ]
+[ "$(busybox blockdev --getro /dev/mapper/seven-data)" = 0 ]
+busybox grep -q " $base/system apfs ro," /proc/mounts
+busybox grep -q " $base/session tmpfs rw," /proc/mounts
+busybox grep -q " $base/data ext4 rw," /proc/mounts
+busybox grep -q ' / overlay rw,' /proc/mounts
+busybox grep ' /home ext4 rw,' /proc/mounts | busybox grep -q ',nosuid,'
+busybox grep ' /home ext4 rw,' /proc/mounts | busybox grep -q ',nodev,'
+echo SEVEN_BOOTLAB_STEP mapping
+system='' data=''
+for mapper in /sys/block/dm-*/dm; do
+    case "$(busybox cat "$mapper/name")" in
+        seven-system)
+            [ -e "$mapper/../slaves/vda2" ]
+            for hash in "$mapper"/../slaves/loop*; do
+                [ -e "$hash" ] && system=1
+            done ;;
+        seven-data)
+            [ -e "$mapper/../slaves/vda3" ]
+            busybox grep -q '^CRYPT-LUKS2-' "$mapper/uuid"
+            data=1 ;;
+    esac
+done
+[ "$system$data" = 11 ]
+echo SEVEN_BOOTLAB_STEP base
+[ "$(busybox cat "$base/system/etc/marker")" = base ]
+[ "$(busybox cat /etc/marker)" = base ]
+[ "$(busybox cat /home/seven/seed)" = seeded ]
+[ "$(busybox stat -c '%d:%i' /home/seven/seed)" = "$(busybox stat -c '%d:%i' "$base/data/home/seven/seed")" ]
+if [ -f /home/seven/saved ]; then
+    echo SEVEN_BOOTLAB_STEP persistence
+    [ "$(busybox cat /home/seven/saved)" = persisted ]
+    [ "$(busybox cat "$base/data/upper/etc/marker")" = ignored ]
+    [ ! -e "$base/session/upper/etc/marker" ]
+    echo SEVEN_BOOTLAB_REBOOT_OK
+else
+    echo SEVEN_BOOTLAB_STEP changes
+    echo persisted >/home/seven/saved
+    [ "$(busybox cat "$base/data/home/seven/saved")" = persisted ]
+    echo changed >/etc/marker
+    [ "$(busybox cat /etc/marker)" = changed ]
+    [ "$(busybox cat "$base/session/upper/etc/marker")" = changed ]
+    [ "$(busybox cat "$base/system/etc/marker")" = base ]
+    # Simulate a stale or forged upper tree. It cannot replace the boot-time tmpfs.
+    busybox mkdir -p "$base/data/upper/etc"
+    echo ignored >"$base/data/upper/etc/marker"
+    echo SEVEN_BOOTLAB_FIRST_OK
+fi

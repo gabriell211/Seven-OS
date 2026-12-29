@@ -1,0 +1,36 @@
+#!/bin/busybox sh
+# This file runs only as /init in the provisioning guest.
+set -eu
+[ "$$" = 1 ] && [ -f /secret ] && [ -f /clear.ext4 ] || exit 2
+export PATH=/bin:/usr/sbin
+/bin/busybox --install -s /bin
+mount -t devtmpfs devtmpfs /dev
+exec </dev/null >/dev/ttyS0 2>&1
+trap 'sync; poweroff -f' EXIT
+echo SEVEN_LUKS_STEP mounts
+mount -t proc proc /proc
+mount -t sysfs sysfs /sys
+mount -t tmpfs tmpfs /run
+echo SEVEN_LUKS_STEP layout
+for _ in $(seq 1 20); do
+    [ -b /dev/vda3 ] && break
+    sleep 1
+done
+[ "$(blockdev --getsize64 /dev/vda)" = 322961408 ]
+[ "$(blockdev --getsize64 /dev/vda3)" = 67108864 ]
+grep -qx 'PARTUUID=913470cf-3cb8-461c-858e-d5d38b0e869b' /sys/block/vda/vda3/uevent
+# Reduced KDF cost for disposable TCG media only. Never copy this into an installer.
+echo SEVEN_LUKS_STEP format
+cryptsetup luksFormat --batch-mode --type luks2 --cipher aes-xts-plain64 --key-size 512 \
+    --pbkdf argon2id --pbkdf-force-iterations 4 --pbkdf-memory 8192 --pbkdf-parallel 1 \
+    --key-file /secret /dev/vda3
+cryptsetup isLuks --type luks2 /dev/vda3
+echo SEVEN_LUKS_STEP open
+cryptsetup open --type luks2 --disable-external-tokens --key-file /secret /dev/vda3 seven-data
+echo SEVEN_LUKS_STEP write
+[ "$(blockdev --getsize64 /dev/mapper/seven-data)" -ge 41943040 ]
+dd if=/clear.ext4 of=/dev/mapper/seven-data bs=1M
+sync
+echo SEVEN_LUKS_STEP close
+cryptsetup close seven-data
+echo 'SEVEN_LUKS_READY argon2id 8192KiB'
