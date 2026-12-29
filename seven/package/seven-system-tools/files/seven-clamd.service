@@ -1,0 +1,27 @@
+[Unit]
+Description=Seven Guard • ClamAV
+After=local-fs.target systemd-sysusers.service
+StartLimitIntervalSec=0
+
+[Service]
+User=sevenclam
+Group=clamav
+RuntimeDirectory=seven-clamd
+RuntimeDirectoryMode=0750
+ExecStart=/usr/sbin/clamd --config-file=/etc/seven/clamd.conf
+Restart=on-failure
+RestartSec=45
+UMask=0007
+PrivateTmp=yes
+PrivateDevices=yes
+CapabilityBoundingSet=
+NoNewPrivileges=yes
+RestrictAddressFamilies=AF_UNIX
+ProtectKernelModules=yes
+ProtectKernelTunables=yes
+ProtectControlGroups=yes
+ProtectSystem=strict
+ProtectHome=yes
+LimitNOFILE=4096
+MemoryMax=2304M
+TasksMax=32

@@ -2,6 +2,8 @@
 """Seven Terminal on compositors with the basic Wayland data device."""
 import os
 import sys
+import re
+import unicodedata
 import gi
 
 gi.require_version("Gtk", "3.0")
@@ -17,8 +19,62 @@ def color(value):
     return result
 
 
+def paste_risk(text):
+    if len(text) > 8192 or any(c not in '\r\n\t' and unicodedata.category(c) in ('Cc', 'Cf') for c in text):
+        return 'blocked'
+    if ('\n' in text or '\r' in text or '\t' in text or
+        re.search(r'[|`;&<>]|\$\(|\b(?:sudo|su|pkexec|curl|wget|eval|bash|python3?|sh|pwsh|base64)\b', text, re.I)):
+        return 'confirm'
+    return 'plain'
+
+
+def received(clipboard, value, widget):
+    if not value:
+        return
+    risk = paste_risk(value)
+    if risk == 'plain':
+        widget.paste_text(value)
+        return
+    blocked = risk == 'blocked'
+    dialog = Gtk.MessageDialog(transient_for=widget.get_toplevel(), modal=True,
+                               message_type=Gtk.MessageType.WARNING, buttons=Gtk.ButtonsType.NONE,
+                               text='Seven Guard • Colagem bloqueada' if blocked else 'Seven Guard • Revisar antes de colar')
+    if blocked:
+        dialog.format_secondary_text('O texto contém controles ocultos ou excede 8.192 caracteres. Revise-o em um editor.')
+    else:
+        dialog.format_secondary_text('Comandos copiados de páginas e mensagens podem executar ações imediatas. Confira todas as linhas.')
+        view = Gtk.TextView(editable=False, cursor_visible=False, monospace=True)
+        view.set_wrap_mode(Gtk.WrapMode.CHAR)
+        view.get_buffer().set_text(value.replace('\r', '␍').replace('\t', '⇥').replace('\n', '↵\n'))
+        frame = Gtk.ScrolledWindow()
+        frame.set_size_request(440, 160)
+        frame.add(view)
+        dialog.get_content_area().pack_start(frame, True, True, 10)
+    dialog.add_button('Fechar' if blocked else 'Cancelar', Gtk.ResponseType.CANCEL)
+    if not blocked:
+        dialog.add_button('Colar', Gtk.ResponseType.ACCEPT)
+    dialog.set_default_response(Gtk.ResponseType.CANCEL)
+    dialog.show_all()
+    response = dialog.run()
+    dialog.destroy()
+    if not blocked and response == Gtk.ResponseType.ACCEPT:
+        widget.paste_text(value)
+
+
+def paste(widget, selection):
+    Gtk.Clipboard.get(selection).request_text(received, widget)
+    return True
+
+
+def button(widget, event):
+    return event.button == 2 and paste(widget, Gdk.SELECTION_PRIMARY)
+
+
 def shortcut(widget, event):
     masks = Gdk.ModifierType
+    if (event.keyval in (Gdk.KEY_Insert, Gdk.KEY_KP_Insert) and
+        event.state & Gtk.accelerator_get_default_mod_mask() == masks.SHIFT_MASK):
+        return paste(widget, Gdk.SELECTION_CLIPBOARD)
     chord = masks.CONTROL_MASK | masks.SHIFT_MASK
     if event.state & Gtk.accelerator_get_default_mod_mask() != chord:
         return False
@@ -26,7 +82,7 @@ def shortcut(widget, event):
     if key == Gdk.KEY_c:
         widget.copy_clipboard_format(Vte.Format.TEXT)
     elif key == Gdk.KEY_v:
-        widget.paste_clipboard()
+        paste(widget, Gdk.SELECTION_CLIPBOARD)
     elif key == Gdk.KEY_n:
         GLib.spawn_async(["/usr/bin/seven-terminal"])
     else:
@@ -57,6 +113,7 @@ terminal.set_colors(color("#e8f0ff"), color("#0b1327"),
 terminal.set_color_cursor(color("#61c9f8"))
 terminal.set_scrollback_lines(10000)
 terminal.connect("key-press-event", shortcut)
+terminal.connect("button-press-event", button)
 terminal.connect("child-exited", lambda *_: window.destroy())
 style = Gtk.CssProvider()
 style.load_from_data(b"vte-terminal { padding: 14px 16px; }")

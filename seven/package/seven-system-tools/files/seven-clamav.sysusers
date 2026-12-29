@@ -1,0 +1,3 @@
+u clamav - "Seven Guard signature updates" /var/lib/clamav /usr/sbin/nologin
+u sevenclam - "Seven Guard scanning engine" /nonexistent /usr/sbin/nologin
+m sevenclam clamav

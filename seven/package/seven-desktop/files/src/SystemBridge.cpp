@@ -21,6 +21,9 @@
 #include <QTextStream>
 
 #include <algorithm>
+#include <fcntl.h>
+#include <sys/stat.h>
+#include <unistd.h>
 
 namespace {
 const QStringList defaultPins = {"seven-browser", "seven-files", "seven-terminal",
@@ -28,6 +31,7 @@ const QStringList defaultPins = {"seven-browser", "seven-files", "seven-terminal
 const QStringList programs = defaultPins + QStringList{"seven-android", "seven-monitor", "seven-mail"};
 const QString androidPrefix = QStringLiteral("android:");
 const QString setupProgram = QStringLiteral("/usr/bin/seven-setup");
+const QString guardDirectory = QStringLiteral("/run/seven-antivirus");
 const QStringList wallpapers = {"aura", "laguna", "horizonte", "aurora"};
 const QStringList accents = {"#58d6c7", "#73aaff", "#ac94ff", "#ffad7c"};
 
@@ -64,6 +68,28 @@ QByteArray regionalSetting(const QString &key)
     auto value = file.read(17);
     if (value.endsWith('\n')) value.chop(1);
     return value;
+}
+
+QPair<QString, QString> guardPulse()
+{
+    // Only accept the short, root-owned event record. No path, command or
+    // descriptive text from the service is passed through to the desktop.
+    const auto path = QFile::encodeName(guardDirectory + "/pulse");
+    const int fd = ::open(path.constData(), O_RDONLY | O_CLOEXEC | O_NOFOLLOW | O_NONBLOCK);
+    if (fd < 0) return {};
+    struct stat info{};
+    char data[96];
+    ssize_t count = -1;
+    if (::fstat(fd, &info) == 0 && S_ISREG(info.st_mode) && info.st_uid == 0
+        && !(info.st_mode & 0022) && info.st_size > 0 && info.st_size < sizeof(data)) {
+        count = ::read(fd, data, sizeof(data));
+    }
+    ::close(fd);
+    if (count <= 0 || count != info.st_size) return {};
+    static const QRegularExpression record(QRegularExpression::anchoredPattern(
+        QStringLiteral(R"(([a-fA-F0-9]{1,64}) (quarantine|blocked|behavior|warning)\n)")));
+    const auto match = record.match(QString::fromLatin1(data, count));
+    return {match.captured(1), match.captured(2)};
 }
 } // namespace
 
@@ -137,6 +163,27 @@ SystemBridge::SystemBridge(QObject *parent, Session session)
     if (appName == "Seven Desktop") {
         QDBusConnection::sessionBus().connect({}, "/org/seven/Desktop", "org.seven.Desktop",
                                              "AndroidRequested", this, SLOT(handleAndroidRequest()));
+        // An atomic pulse replaces the inode. Watch only its directory, and
+        // reattach after a service restart without subscribing to all of /run.
+        auto *guard = new QFileSystemWatcher(this);
+        auto *pending = new QTimer(guard);
+        pending->setSingleShot(true);
+        pending->setInterval(120);
+        connect(guard, &QFileSystemWatcher::directoryChanged, pending, [pending] {
+            if (!pending->isActive()) pending->start();
+        });
+        connect(pending, &QTimer::timeout, this, [this, guard, previous = guardPulse().first]() mutable {
+            if (guard->directories().isEmpty() && QFileInfo(guardDirectory).isDir())
+                guard->addPath(guardDirectory);
+            const auto [nonce, kind] = guardPulse();
+            if (nonce.isEmpty() || nonce == previous) return;
+            previous = nonce;
+            emit guardAlert(kind);
+        });
+        connect(fallback, &QTimer::timeout, pending, [guard, pending] {
+            if (guard->directories().isEmpty() && !pending->isActive()) pending->start();
+        });
+        pending->start();
     }
     if (appName == "Seven Desktop" || appName == "seven-settings") {
         auto *poll = new QTimer(this);
@@ -461,10 +508,15 @@ QVariantMap SystemBridge::androidApps() const
 
 bool SystemBridge::launch(const QString &program)
 {
-    if (program == "seven-guard") {
-        if (isInstalled("seven-settings") && startClient("/usr/bin/seven-settings", {"--guard"}))
+    if (program == "seven-guard" || program == "seven-guard-center") {
+        if (executableFile(QStringLiteral("/usr/bin/seven-guard-center"))
+            && startClient(QStringLiteral("/usr/bin/seven-guard-center")))
             return true;
-        emit operationFailed(tr("Não foi possível abrir o Seven Guard."));
+        // Older installations can still reach the firewall from the menu.
+        if (program == "seven-guard" && isInstalled("seven-settings")
+            && startClient("/usr/bin/seven-settings", {"--guard"}))
+            return true;
+        emit operationFailed(tr("Não foi possível abrir a Central de Segurança do Seven Guard."));
         return false;
     }
     if (program == "seven-setup") {

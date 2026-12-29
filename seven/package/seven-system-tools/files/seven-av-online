@@ -1,0 +1,24 @@
+#!/usr/bin/python3 -I
+"""Skip scheduled downloads in sessions without a usable default route."""
+from pathlib import Path
+import sys
+
+def online():
+    try:
+        for line in Path('/proc/net/route').read_text().splitlines()[1:]:
+            row = line.split()
+            if row[0] != 'lo' and row[1] == '00000000' and row[7] == '00000000' and (int(row[3], 16) & 1):
+                return True
+    except (OSError, IndexError, ValueError):
+        pass
+    try:
+        for line in Path('/proc/net/ipv6_route').read_text().splitlines():
+            row = line.split()
+            if (row[-1] != 'lo' and row[0] == '0' * 32 and row[1] == '00' and (int(row[8], 16) & 1)):
+                return True
+    except (OSError, ValueError, IndexError):
+        pass
+    return False
+
+if __name__ == '__main__':
+    sys.exit(0 if online() else 1)

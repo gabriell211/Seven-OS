@@ -17,6 +17,11 @@ relógio e atalhos. A atualização preserva as preferências salvas.
 
 ## Seven Guard
 
+Na edição Aura Cloud, abra **Seven Guard** no menu para verificar arquivos
+com ClamAV, revisar a quarentena ou recuperar versões de documentos. A
+[Central de Segurança](docs/seven-guard.md) mostra as pastas monitoradas,
+a disponibilidade do bloqueio antes da execução e a data da base oficial.
+
 Abra **Configurações → Seven Guard** para gerenciar as conexões IPv4 e
 IPv6, as portas e os perfis Padrão, Web e Offline. Use **Ctrl + Shift + G**
 no navegador para controlar rastreadores, HTTPS e domínios. Veja o

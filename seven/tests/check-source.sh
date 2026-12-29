@@ -21,5 +21,6 @@ bash seven/tests/test-seven-win.sh
 python3 seven/tests/test-seven-mail.py
 python3 seven/tests/test-seven-steam.py
 python3 seven/tests/test-seven-guard.py
+python3 seven/tests/test-guard-av.py
 bash seven/tests/test-boot-checks.sh
 bash seven/tests/test-runtime-data.sh

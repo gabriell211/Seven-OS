@@ -37,6 +37,68 @@ has_x11() {
 	[ -x /usr/libexec/seven-win-x11 ]
 }
 
+guard_warning() {
+	if [ "$1" = 1 ]; then
+		message="O Seven Guard bloqueou este arquivo. O Wine não foi iniciado."
+	else
+		message="O Seven Guard não concluiu a verificação. Abra o arquivo somente se confiar na origem."
+	fi
+	printf '%s\n' "$message" >&2
+	if [ -n "${WAYLAND_DISPLAY:-}${DISPLAY:-}" ] && [ -x /usr/bin/python3 ]; then
+		/usr/bin/python3 -I - "$1" "$message" "$resolved" <<'PY'
+import sys
+import gi
+gi.require_version("Gtk", "3.0")
+from gi.repository import Gtk
+
+blocked = sys.argv[1] == "1"
+box = Gtk.MessageDialog(message_type=Gtk.MessageType.WARNING, text=sys.argv[2])
+box.set_title("Seven Guard")
+box.format_secondary_text(sys.argv[3])
+box.add_button("Fechar" if blocked else "Cancelar", Gtk.ResponseType.CANCEL)
+if not blocked:
+    box.add_button("Abrir mesmo assim", Gtk.ResponseType.OK)
+box.set_default_response(Gtk.ResponseType.CANCEL)
+response = box.run()
+box.destroy()
+sys.exit(0 if not blocked and response == Gtk.ResponseType.OK else 1)
+PY
+		return $?
+	fi
+	[ "$1" != 1 ] && [ -t 0 ] || return 1
+	printf 'Abrir mesmo assim? [s/N] ' >&2
+	IFS= read -r answer && { [ "$answer" = s ] || [ "$answer" = S ]; }
+}
+
+guard_check() {
+	scanner="/usr/bin/seven-scan"
+	[ -e "$scanner" ] || [ -L "$scanner" ] || return 0
+	before="$(stat -Lc '%d:%i:%s:%y:%z' -- "$resolved")" || exit 1
+	printf '%s\n' "Seven Guard está verificando o arquivo…" >&2
+	verdict=0
+	if [ -x /usr/bin/timeout ]; then
+		/usr/bin/timeout -k 5 180 "$scanner" --check "$resolved" >/dev/null || verdict=$?
+	else
+		"$scanner" --check "$resolved" >/dev/null || verdict=$?
+	fi
+	case "$verdict" in
+		0) ;;
+		1) guard_warning 1 || :; exit 1 ;;
+		*)
+			case "$resolved" in
+				/usr/*)
+					if [ ! -w "$resolved" ] && [ "$(stat -Lc %u -- "$resolved")" = 0 ]; then
+						printf '%s\n' "Seven Guard indisponível. Arquivo do sistema não verificado." >&2
+					else
+						guard_warning 2 || exit 2
+					fi ;;
+				*) guard_warning 2 || exit 2 ;;
+			esac ;;
+	esac
+	after="$(stat -Lc '%d:%i:%s:%y:%z' -- "$resolved")" || exit 1
+	[ "$before" = "$after" ] || die "O arquivo mudou durante a verificação. Abra-o novamente."
+}
+
 status() {
 	printf 'Seven WinExec: 0.2.0\n'
 
@@ -160,6 +222,7 @@ command -v "$SEVEN_WINDOWS_WINE_BINARY" >/dev/null 2>&1 || {
 	die "Wine runtime is not installed. Install the Seven Windows Runtime first."
 }
 
+guard_check
 (umask 077; mkdir -p -- "$prefix")
 
 export WINEPREFIX="$prefix"

@@ -298,9 +298,10 @@ Window {
                 }
                 Copy {
                     width: parent.width
-                    color: root.foreign ? root.amber : root.muted
+                    color: root.foreign || Phone.package.unverified ? root.amber : root.muted
                     text: root.newerAndroid ? "Este aplicativo exige uma versão mais recente do Android."
                         : root.foreign ? "Este APK exige outra arquitetura. Escolha uma versão x86_64 ou universal."
+                        : Phone.package.unverified ? "O Seven Guard não conseguiu verificar o APK. Continue somente se confiar na origem."
                                        : "Confirme apenas se você confiar na origem deste APK."
                 }
             }

@@ -15,7 +15,7 @@ FocusScope {
     readonly property int floorY: bar.y - gap
     readonly property var locale: Qt.locale(SevenSystem.regionalLocale)
     readonly property var catalog: ({
-        "seven-guard": ["Seven Guard", "firewall rede segurança privacidade proteção bloquear endereço ip"],
+        "seven-guard": ["Seven Guard", "central de segurança antivírus vírus malware quarentena verificação restaurar arquivos firewall rede privacidade proteção bloquear endereço ip"],
         "seven-games": ["Jogos", "steam valve proton jogos games biblioteca"],
         "seven-android": ["Android", "seven android apk celular smartphone aplicativos móveis"],
         "seven-files": ["Arquivos", "pastas documentos pessoal downloads"],
@@ -176,6 +176,10 @@ FocusScope {
         function onOperationFailed(reason) {
             desk.message = reason
             noticeTimer.restart()
+        }
+        function onGuardAlert(kind) {
+            guardNotice.kind = kind
+            guardTimer.restart()
         }
     }
     Timer { interval: 1000; running: true; repeat: true; onTriggered: desk.now = new Date() }
@@ -467,6 +471,64 @@ FocusScope {
                 }
             }
         }
+    }
+    GlassPanel {
+        id: guardNotice
+        objectName: "guardNotice"
+        property string kind
+        width: Math.min(358, desk.width - 2 * desk.gap)
+        height: openGuard.y + openGuard.height + 13
+        x: desk.width - width - desk.gap
+        y: desk.floorY - height
+        radius: 18
+        opacity: guardTimer.running ? 1 : 0
+        enabled: guardTimer.running
+        Accessible.role: Accessible.AlertMessage
+        Accessible.name: "Seven Guard. " + guardText.text
+        Image {
+            x: 15; y: 15; width: 32; height: width
+            source: desk.icon("seven-guard")
+            sourceSize: Qt.size(64, 64)
+        }
+        Text {
+            x: 58; y: 13
+            text: "Seven Guard"
+            font.pixelSize: 15; font.weight: Font.DemiBold
+            color: desk.ink
+        }
+        Text {
+            id: guardText
+            x: 58; y: 37
+            width: parent.width - x - 20
+            text: guardNotice.kind === "quarantine" ? "Arquivo isolado na quarentena."
+                : guardNotice.kind === "blocked" ? "Ameaça detectada sem isolamento."
+                : guardNotice.kind === "behavior" ? "Alterações em massa detectadas."
+                : "A proteção requer atenção."
+            textFormat: Text.PlainText
+            wrapMode: Text.WordWrap
+            font.pixelSize: 14
+            color: desk.muted
+        }
+        SidebarButton {
+            id: openGuard
+            x: 58; y: guardText.y + guardText.height + 12
+            height: 31
+            text: "Abrir Central"
+            solid: true
+            focusPolicy: Qt.TabFocus
+            onClicked: {
+                guardTimer.stop()
+                desk.launch("seven-guard-center")
+            }
+        }
+        SidebarButton {
+            x: parent.width - width - 7; y: 4
+            glyph: "close"; hint: "Fechar alerta do Seven Guard"
+            iconSize: 15
+            focusPolicy: Qt.TabFocus
+            onClicked: guardTimer.stop()
+        }
+        Timer { id: guardTimer; interval: 11000 }
     }
     GlassPanel {
         width: Math.min(desk.width - 32, 470, feedback.implicitWidth + 48)

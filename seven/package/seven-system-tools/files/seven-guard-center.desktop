@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=Seven Guard
+Comment=Antivírus, quarentena, recuperação e firewall
+Exec=/usr/bin/seven-guard-center
+Icon=seven-guard
+Categories=System;Security;
+Terminal=false
+StartupWMClass=seven-guard

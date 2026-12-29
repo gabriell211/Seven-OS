@@ -29,7 +29,7 @@ Type=oneshot
 StandardOutput=tty
 StandardError=tty
 TTYPath=/dev/ttyS0
-TimeoutStartSec=35min
+TimeoutStartSec=75min
 ExecStart=/usr/bin/python3 -I -u /usr/libexec/seven-qa
 ExecStopPost=/usr/bin/systemctl --no-block poweroff
 UNIT
@@ -77,7 +77,17 @@ subprocess.run(["setpriv", "--reuid=seven", "--regid=seven", "--init-groups", "-
 subprocess.run(["setpriv", "--reuid=seven", "--regid=seven", "--init-groups", "--no-new-privs",
                 "dbus-run-session", "--", "/usr/bin/python3", "-I", "-u", "/usr/libexec/seven-mail-qa"],
                check=True, timeout=360)
+if Path("/usr/bin/seven-scan").exists():
+    print("SEVEN_AV_QA_START", flush=True)
+    subprocess.run(["setpriv", "--reuid=seven", "--regid=seven", "--init-groups", "--no-new-privs",
+                    "dbus-run-session", "--", "/usr/bin/python3", "-I", "-u", "/usr/libexec/seven-center-qa"],
+                   check=True, timeout=1650)
+    subprocess.run(["setpriv", "--reuid=seven", "--regid=seven", "--init-groups", "--no-new-privs",
+                    "env", "HOME=/home/seven", "/usr/bin/python3", "-I", "-u", "/usr/libexec/seven-av-qa"],
+                   check=True, timeout=2200)
 PY
+install -m 0644 "$here/guard-center-guest.py" "$tmp/inject/usr/libexec/seven-center-qa"
+install -m 0644 "$here/guard-av-guest.py" "$tmp/inject/usr/libexec/seven-av-qa"
 install -m 0644 "$here/mail-guest.py" "$tmp/inject/usr/libexec/seven-mail-qa"
 install -m 0644 "$here/guard-browser-guest.py" "$tmp/inject/usr/libexec/seven-browser-qa"
 cp "$images/seven-initramfs.cpio.gz" "$tmp/installer.gz"
@@ -87,7 +97,7 @@ truncate -s 24G "$tmp/images/seven-os.img"
 log="$build/logs/installation.log"
 accel=(-accel tcg -cpu Nehalem -smp 1)
 if [[ -r /dev/kvm && -w /dev/kvm ]]; then accel=(-accel kvm -accel tcg -cpu Nehalem -smp 2); fi
-timeout --kill-after=15s 2400s qemu-system-x86_64 "${accel[@]}" -machine q35 -m 6144 -display none \
+timeout --kill-after=15s 4800s qemu-system-x86_64 "${accel[@]}" -machine q35 -m 6144 -display none \
     -nic none -monitor none -serial stdio -no-reboot -vga none -device virtio-vga \
     -device virtio-keyboard-pci -device virtio-tablet-pci \
     -smbios type=1,product=SevenOS-Disposable \
@@ -98,6 +108,7 @@ timeout --kill-after=15s 2400s qemu-system-x86_64 "${accel[@]}" -machine q35 -m 
     -device nvme,drive=empty,serial=SEVENQAEMPTY | tr -d '\r' | tee "$log"
 grep -Fxq 'SEVEN_INSTALL_OK' "$log"
 browser=0
+if grep -q "^SEVEN_AV_" "$log"; then grep -Fxq SEVEN_GUARD_AV_OK "$log" || browser=1; fi
 grep -Fxq 'SEVEN_MAIL_OK EML' "$log" || browser=1
 grep -Fxq 'SEVEN_GUARD_BROWSER_OK' "$log" || browser=1
 # Boot through the installed EFI loader and exercise the same desktop checks.

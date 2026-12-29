@@ -207,18 +207,75 @@ void Browser::downloads() {
     if (transfers.empty()) pack(area,detail("Os downloads desta janela aparecerão aqui."));
     for (const auto &file : transfers) {
         pack(area,detail(file->name));
-        pack(area,label(file->status,"muted",0));
+        auto *status = detail(file->status);
+        g_weak_ref_set(&file->indicator,status);
+        pack(area,status);
         pack(area,line());
     }
     gtk_widget_show_all(pop);
+}
+
+void Transfer::update(const string &text) {
+    status = text;
+    if (auto *w = g_weak_ref_get(&indicator)) {
+        setText(GTK_WIDGET(w),status);
+        g_object_unref(w);
+    }
+}
+
+void Browser::finishDownload(std::shared_ptr<Transfer> item) {
+    if (item->failed) return;
+    auto file = std::move(item->file);
+    if (!file) return;
+    item->update("Verificando com o Seven Guard…");
+    auto *application = g_application_get_default();
+    g_application_hold(application);
+    file->scan([item,file,application](Download::Result result) {
+        auto *w = g_weak_ref_get(&item->parent);
+        auto owner = [w] {
+            return w ? static_cast<Browser*>(g_object_get_data(G_OBJECT(w),"browser")) : nullptr;
+        };
+        if (result == Download::Result::Blocked) {
+            item->update("Download bloqueado pelo Seven Guard.");
+        } else if (result == Download::Result::Removed) {
+            item->update("Arquivo removido durante o download. Confira a quarentena do Seven Guard.");
+        } else {
+            bool save = result != Download::Result::Unverified;
+            if (!save && owner()) {
+                auto *dialog = gtk_message_dialog_new(GTK_WINDOW(w),GTK_DIALOG_MODAL,GTK_MESSAGE_WARNING,
+                    GTK_BUTTONS_NONE,"Verificação inconclusiva");
+                gtk_message_dialog_format_secondary_text(GTK_MESSAGE_DIALOG(dialog),
+                    "O Seven Guard não conseguiu verificar “%s”. Salve somente se confiar na origem.",item->name.c_str());
+                gtk_dialog_add_buttons(GTK_DIALOG(dialog),"Cancelar",GTK_RESPONSE_CANCEL,
+                    "Salvar mesmo assim",GTK_RESPONSE_ACCEPT,nullptr);
+                gtk_dialog_set_default_response(GTK_DIALOG(dialog),GTK_RESPONSE_CANCEL);
+                save = gtk_dialog_run(GTK_DIALOG(dialog)) == GTK_RESPONSE_ACCEPT;
+                gtk_widget_destroy(dialog);
+            }
+            if (!save) item->update("Download cancelado. A verificação foi inconclusiva.");
+            else if (!file->publish()) item->update("Não foi possível salvar o download.");
+            else if (result == Download::Result::Unverified) item->update("Salvo sem verificação.");
+            else item->update("Download concluído.");
+        }
+        if (owner()) owner()->message(item->status);
+        if (w) g_object_unref(w);
+        g_application_release(application);
+    });
 }
 
 void Browser::watchDownloads() {
     g_signal_connect(context,"download-started",G_CALLBACK(+[](WebKitWebContext*, WebKitDownload *d,gpointer p) {
         auto *b = static_cast<Browser*>(p);
         auto *v = webkit_download_get_web_view(d);
-        if (!v || gtk_widget_get_toplevel(GTK_WIDGET(v)) != b->window) return;
-        g_signal_connect_object(d,"decide-destination",G_CALLBACK(+[](WebKitDownload *download,const char *name,gpointer parent)->gboolean {
+        auto *window = v ? gtk_widget_get_toplevel(GTK_WIDGET(v)) : nullptr;
+        if (!window || !g_object_get_data(G_OBJECT(window),"browser")) {
+            webkit_download_cancel(d);
+            return;
+        }
+        if (window != b->window) return;
+        // Keep the handler even if the window closes before the request returns.
+        // Otherwise WebKit can fall back to writing to Downloads directly.
+        g_signal_connect_data(d,"decide-destination",G_CALLBACK(+[](WebKitDownload *download,const char *name,gpointer parent)->gboolean {
             auto *owner = static_cast<Browser*>(g_object_get_data(G_OBJECT(parent),"browser"));
             if (!owner) { webkit_download_cancel(download); return TRUE; }
             auto *dialog = gtk_file_chooser_native_new("Salvar arquivo",GTK_WINDOW(parent),GTK_FILE_CHOOSER_ACTION_SAVE,"Salvar","Cancelar");
@@ -230,15 +287,26 @@ void Browser::watchDownloads() {
             if (folder && g_file_test(folder,G_FILE_TEST_IS_DIR)) gtk_file_chooser_set_current_folder(chooser,folder);
             gtk_file_chooser_set_do_overwrite_confirmation(chooser,TRUE);
             int response = gtk_native_dialog_run(GTK_NATIVE_DIALOG(dialog));
-            gchar *uri = response == GTK_RESPONSE_ACCEPT ? gtk_file_chooser_get_uri(chooser) : nullptr;
+            gchar *destination = response == GTK_RESPONSE_ACCEPT ? gtk_file_chooser_get_filename(chooser) : nullptr;
             g_object_unref(dialog);
-            if (!uri || !g_object_get_data(G_OBJECT(parent),"browser")) {
-                g_free(uri);
+            if (!destination || !g_object_get_data(G_OBJECT(parent),"browser")) {
+                g_free(destination);
                 webkit_download_cancel(download);
                 return TRUE;
             }
-            auto transfer = std::make_shared<Transfer>();
-            transfer->name = name ? name : "Download";
+            auto transfer = std::make_shared<Transfer>(GTK_WIDGET(parent));
+            transfer->file = std::make_shared<Download>();
+            gchar *displayName = g_filename_display_basename(destination);
+            transfer->name = displayName;
+            g_free(displayName);
+            gchar *uri = transfer->file->prepare(destination)
+                ? g_filename_to_uri(transfer->file->path().c_str(),nullptr,nullptr) : nullptr;
+            g_free(destination);
+            if (!uri) {
+                owner->message("Não foi possível preparar o download nessa pasta.");
+                webkit_download_cancel(download);
+                return TRUE;
+            }
             transfer->status = "Em andamento";
             owner->transfers.insert(owner->transfers.begin(),transfer);
             auto *hold = new std::shared_ptr<Transfer>(transfer);
@@ -246,18 +314,18 @@ void Browser::watchDownloads() {
             g_signal_connect(download,"failed",G_CALLBACK(+[](WebKitDownload*,GError*,gpointer f){
                 auto *item = static_cast<Transfer*>(f);
                 item->failed = true;
-                item->status = "Interrompido";
+                item->file.reset();
+                item->update("Interrompido");
             }),transfer.get());
             g_signal_connect(download,"finished",G_CALLBACK(+[](WebKitDownload*,gpointer f){
-                auto *item = static_cast<Transfer*>(f);
-                if (!item->failed) item->status = "Concluído";
-            }),transfer.get());
+                Browser::finishDownload(*static_cast<std::shared_ptr<Transfer>*>(f));
+            }),hold);
             webkit_download_set_allow_overwrite(download,TRUE);
             webkit_download_set_destination(download,uri);
             g_free(uri);
             owner->message("Download iniciado");
             return TRUE;
-        }), b->window,GConnectFlags(0));
+        }),g_object_ref(window),+[](gpointer w,GClosure*) { g_object_unref(w); },GConnectFlags(0));
     }),this);
 }
 

@@ -11,7 +11,7 @@ die() { echo "[Seven ISO] $*" >&2; exit 1; }
 
 # Buildroot configures host-grub2 with --with-platform=none. For the ISO we
 # also need GRUB's x86_64 EFI modules, supplied by grub-efi-amd64-bin.
-for tool in grub-mkrescue xorriso mformat mcopy sha256sum; do
+for tool in dd grub-mkrescue xorriso mformat mcopy sha256sum; do
     command -v "$tool" >/dev/null || die "Missing command: $tool"
 done
 for module in modinfo.sh linux.mod iso9660.mod normal.mod; do
@@ -56,7 +56,8 @@ fi
 (cd "$staging/root/seven" && sha256sum -c seven-os.img.sha256)
 
 grub-mkrescue -d "$GRUB_DIR" --fonts="" --themes="" --locales="" \
-    -o "$staging/live.iso" -volid SEVEN_OS -iso-level 3 "$staging/root"
+    -o - -volid SEVEN_OS -iso-level 3 "$staging/root" |
+    dd of="$staging/live.iso" conv=sparse bs=64K iflag=fullblock status=none
 report="$(xorriso -indev "$staging/live.iso" -report_el_torito plain 2>&1)"
 grep -Eq 'El Torito boot img.*UEFI' <<< "$report" || die "ISO has no UEFI boot entry."
 mv -f "$staging/live.iso" "$OUTPUT"

@@ -1,0 +1,27 @@
+[Unit]
+Description=Seven Guard • Atualizar assinaturas do ClamAV
+After=network-online.target seven-clamd.service systemd-sysusers.service
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+User=clamav
+Group=clamav
+StateDirectory=clamav
+StateDirectoryMode=0750
+ExecCondition=/usr/libexec/seven-av-online
+ExecStart=/usr/bin/freshclam --config-file=/etc/seven/freshclam.conf --stdout
+TimeoutStartSec=20min
+UMask=0027
+Nice=12
+PrivateTmp=yes
+PrivateDevices=yes
+CapabilityBoundingSet=
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX AF_NETLINK
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+ProtectControlGroups=yes
+ProtectKernelModules=yes
+ProtectKernelTunables=yes
+MemoryMax=2048M

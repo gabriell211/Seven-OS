@@ -12,6 +12,50 @@ nas duas famílias de endereços. Se outra ferramenta alterar essas cadeias,
 o indicador muda para **Proteção incompleta**. Selecione **Restaurar**.
 Os contadores de pacotes recomeçam após cada aplicação das regras.
 
+## Antivírus na edição Aura Cloud
+
+Abra **Seven Guard** no menu de aplicativos. **Verificação rápida** examina as pastas de risco. Use **Pasta pessoal** para revisar tudo em sua conta ou escolha um arquivo ou uma pasta. **Atualizar status** consulta os serviços. **Atualizar base** solicita assinaturas novas. A página **Atividade** explica o resultado das tarefas. O painel **Firewall e rede** abre as regras do Seven Guard em Configurações.
+
+O ClamAV 1.4.7 LTS funciona em processo separado, sem acesso à rede ou à pasta pessoal. Recebe um descritor do arquivo pelo socket privado. A base assinada inclui indicadores de malware, programas espiões, trojans e ransomware conhecidos. A detecção de programas potencialmente indesejados produz avisos para revisão. Um documento criptografado, uma análise interrompida ou um arquivo acima de 128 MiB fica com resultado inconclusivo. O motor também limita o tempo, a profundidade, o número de entradas e o volume descompactado.
+
+A mídia inclui as bases oficiais main e daily. O cabeçalho das bases informa quantas assinaturas elas contêm. A quantidade que o mecanismo carrega pode variar conforme a versão, as categorias e as duplicatas. O serviço FreshClam busca as atualizações e o complemento bytecode com validação de assinatura. A primeira tentativa ocorre entre quatro e nove minutos após iniciar, seguida de tentativas a cada duas horas com um pequeno atraso variável. A base aparece como desatualizada após sete dias. O conteúdo da sessão Live se perde ao reiniciar. Instale o Seven para preservar a quarentena, as atualizações e as versões de documentos.
+
+### O que acontece em tempo real
+
+| Camada | Ação e limites |
+|---|---|
+| Downloads, Documentos, Área de Trabalho, Imagens e equivalentes em inglês | O inotify detecta o fechamento após gravação e a entrada de arquivos por movimentação, inclusive em subpastas. Também são observados os locais de inicialização automática, atalhos do usuário e dados do Seven Mail. Há uma janela de registro quando novas pastas são criadas. |
+| Execução direta | O kernel usa fanotify com permissão de execução em Downloads, Documentos e Área de Trabalho. Nega o início de um executável nessas pastas quando não recebe um veredito limpo do verificador ativo. O escudo indica cobertura parcial quando o serviço de execução está indisponível. Um interpretador lendo um script como dado e um programa iniciado por outro caminho podem ficar fora desse controle. |
+| Seven Browser, Seven Mail, Wine e Android | Os aplicativos consultam o verificador antes de publicar o download, salvar o anexo, abrir EXE ou MSI e instalar APK. Um resultado positivo impede a operação. Análises inconclusivas podem exigir a decisão do usuário. Um APK aprovado não garante que o programa seja seguro em execução. |
+| Atalhos e programas | Há verificações de executáveis disfarçados e atalhos de execução remota. O monitor procura combinações suspeitas de transferência e interpretação entre os processos do usuário. É uma observação periódica que pode perder processos breves. Os argumentos completos não são gravados no histórico. |
+| Seven Terminal | A colagem pelos atalhos e botão do meio no terminal VTE exibe uma prévia para comandos sensíveis e várias linhas. A confirmação começa em Cancelar. Caracteres ocultos de controle e textos com mais de 8.192 caracteres são bloqueados. A proteção vale para essas formas de colagem. |
+| Alerta | O desktop recebe somente um identificador e a categoria do aviso. A Central guarda o histórico local com o resultado e o nome do arquivo. |
+
+### Quarentena e documentos
+
+Um arquivo detectado na pasta pessoal é movido para um diretório privativo do sistema. A remoção da localização de origem exige o proprietário esperado, correspondência de identidade e ausência de outros links físicos. A movimentação atômica requer que a pasta pessoal e o cofre usem o mesmo sistema de arquivos, como na instalação padrão. O Guard mantém até 95 itens na quarentena. Se o isolamento falhar, a detecção permanece bloqueante nas integrações e o histórico indica a falha. O arquivo original pode continuar no local de origem.
+
+**Reverificar e restaurar** exige análise limpa e devolve uma cópia sem permissão de execução em **Recuperados**, com o sufixo .recuperado. Um arquivo ainda detectado continua isolado. **Excluir** pede confirmação e remove o item definitivamente. A recuperação de documentos também usa **Recuperados**. A Central evita sobrescrever arquivos já existentes.
+
+A proteção contra ransomware combina assinaturas e recuperação. O serviço guarda, após análise limpa, até três versões de documentos e imagens de até 8 MiB em Documentos e na Área de Trabalho. São elegíveis arquivos de texto, Markdown, PDF, RTF, CSV, documentos do Office e OpenDocument, JPEG, PNG e WebP. Há limite de 500 versões e 256 MiB no total. Arquivos ocultos, vazios ou com múltiplos links ficam de fora. Doze documentos protegidos distintos alterados, removidos ou renomeados em dez segundos suspendem a rotação por 30 minutos após a última sequência. Alterações legítimas em lote também podem acionar o alerta.
+
+Em caso de alerta inesperado, desconecte a rede e os dispositivos de backup, investigue a atividade e restaure apenas depois de conter o incidente. O monitor preserva versões anteriores e avisa o usuário. Não encerra processos pelo nome nem assegura que toda criptografia seja impedida. Mantenha backups independentes e offline. Danos ao disco, acesso de administrador e falta de espaço podem inutilizar cópias locais.
+
+### Referências de defesa
+
+* O [alerta da CISA sobre SafePay](https://www.cisa.gov/news-events/cybersecurity-advisories/aa26-293a) orientou a retenção de versões e a recomendação de cópias offline.
+* A pesquisa da Microsoft sobre [falsos utilitários e roubo de dados](https://www.microsoft.com/en-us/security/blog/2026/05/06/clickfix-campaign-uses-fake-macos-utilities-lures-deliver-infostealers/) e [fraude com comandos colados](https://www.microsoft.com/en-us/security/blog/2026/08/28/terminalfix-campaign-deploys-reverse-tunnel-through-multistage-intrusion/) motivou os avisos de atalhos, nomes enganosos e colagens. Os relatos descrevem outras plataformas e inspiram medidas preventivas. Os testes usam arquivos inertes e o padrão EICAR.
+* O [boletim de segurança da versão LTS](https://blog.clamav.net/2026/11/clamav-155-147-security-patch-release.html) e o [manual de atualização de assinaturas](https://docs.clamav.net/manual/Usage/SignatureManagement.html) orientam a manutenção. O FreshClam atualiza assinaturas. A manutenção do mecanismo exige também novas versões dos pacotes.
+* As telas públicas de [Bitdefender](https://www.bitdefender.com/consumer/support/answer/137953/) e [Avast One](https://support.avast.com/avast/en/ww/home/current/solutions/run-avast-one-scan) serviram de referência para a navegação e o destaque da ação principal. A arte da Central é própria do Seven.
+
+### Empacotamento e validação
+
+A Cloud Preview usa a base de desktop Debian amd64 com GTK 3, PyGObject, VTE, SQLite, systemd e a conta seven com UID 1000. O perfil mínimo do Buildroot precisa desses componentes para executar a Central. Para preparar o sistema de arquivos offline, use o script seven/scripts/stage-clamav.py com a opção --sysroot apontada para a árvore de destino. As versões e somas SHA-256 são fixadas. O arquivo de fontes da edição contém os índices assinados e o material de verificação. Use os arquivos oficiais main.cvd e daily.cvd obtidos com FreshClam e verificados com sigtool. Instale as bases com modo 0644 em /var/lib/clamav e os avisos de licença em /usr/share/doc/seven-av. Nenhum identificador do FreshClam da máquina de compilação deve acompanhar a mídia. Execute seven/package/seven-system-tools/install-antivirus.sh com o diretório de destino, inclua o desktop e os aplicativos recompilados e use o kernel, o módulo APFS e os módulos de dispositivo da mesma compilação.
+
+A interface local aceita **seven-scan --json status** e **seven-scan --check arquivo**. O retorno 0 significa ausência de detecção na análise, 1 indica detecção e 2 indica análise inconclusiva. O serviço privilegiado aceita somente a conta seven e o administrador. O painel não permite desativação silenciosa ou exclusões globais.
+
+Use python3 seven/tests/test-guard-av.py para a validação isolada. O teste de instalação seven/tests/test-live-install.sh injeta guard-av-guest.py somente em uma VM descartável. Ele exige verificação de arquivos limpos e EICAR, ZIP, permissões de execução do kernel, quarentena, recuperação sem sobrescrita, retenção e proteção em lote. Os testes verificam o caminho de decisão e os componentes. Eles não medem a taxa de detecção frente a novas ameaças.
+
 ## Escolha do perfil
 
 | Perfil | Quando usar | Política |

@@ -46,7 +46,7 @@ Window {
         { name: "Privacidade", icon: "user", details: "Histórico de aplicativos recentes, conta, pasta pessoal e navegação privada", view: privacyView },
         { name: "Atualizações", icon: "download", details: "Versão instalada e atualizações do sistema", view: updatesView },
         { name: "Sobre", icon: "info", details: "Computador, arquitetura, kernel e tempo ligado", view: aboutView },
-        { name: "Seven Guard", icon: "seven-guard", details: "Firewall, privacidade, rede, portas, regras, bloqueio de IP e proteção no navegador", terms: "conexões automático exceções temporárias perfil atividade histórico auditoria UID", view: guardView }
+        { name: "Seven Guard", icon: "seven-guard", details: "Central de Segurança, antivírus, quarentena, firewall, rede, portas e regras", terms: "vírus malware privacidade proteção bloquear IP navegador conexões automático exceções temporárias perfil atividade histórico auditoria UID", view: guardView }
     ]
     property int page: Qt.application.arguments.includes("--guard") ? 9 : 0
     readonly property string query: normalize(search.text)
@@ -374,6 +374,14 @@ Window {
             Heading {
                 text: root.query ? "Resultados da busca" : root.sections[root.page].name
                 font.pixelSize: root.narrow ? 22 : 26
+            }
+            Action {
+                text: root.narrow ? "Central" : "Central de Segurança"
+                objectName: "openGuardCenter"
+                Accessible.name: "Abrir Central de Segurança e antivírus"
+                visible: !root.query && root.page === 9
+                primary: true
+                onClicked: SevenSystem.launch("seven-guard-center")
             }
             Action {
                 text: "Atualizar"

@@ -1,0 +1,24 @@
+[Unit]
+Description=Seven Guard • Proteção de arquivos, quarentena e recuperação
+After=local-fs.target systemd-sysusers.service seven-clamd.service
+Wants=seven-clamd.service
+[Service]
+ExecStart=/usr/bin/python3 -I -B /usr/libexec/seven-antivirus
+RuntimeDirectory=seven-antivirus
+RuntimeDirectoryMode=0755
+Restart=always
+RestartSec=3
+UMask=0077
+NoNewPrivileges=yes
+CapabilityBoundingSet=CAP_CHOWN CAP_DAC_OVERRIDE CAP_FOWNER
+ProtectSystem=strict
+ReadWritePaths=/home
+PrivateDevices=yes
+ProtectControlGroups=yes
+ProtectKernelModules=yes
+ProtectKernelTunables=yes
+RestrictAddressFamilies=AF_UNIX AF_NETLINK
+MemoryMax=640M
+TasksMax=36
+[Install]
+WantedBy=multi-user.target

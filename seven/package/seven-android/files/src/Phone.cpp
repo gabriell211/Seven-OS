@@ -3,6 +3,7 @@
 
 #include <QCryptographicHash>
 #include <QDir>
+#include <QElapsedTimer>
 #include <QFile>
 #include <QFileInfo>
 #include <QLocale>
@@ -17,6 +18,29 @@
 
 namespace {
 constexpr qint64 maxPackage = 2LL * 1024 * 1024 * 1024;
+
+// This runs on the APK reader thread, before parsing the private copy that
+// will be submitted to Android. Keep Cancel responsive during a database load.
+int checkApk(const QString &path)
+{
+    QProcess scan;
+    scan.setStandardOutputFile(QProcess::nullDevice());
+    scan.setStandardErrorFile(QProcess::nullDevice());
+    scan.start("/usr/bin/seven-scan", {"--check", path});
+    if (!scan.waitForStarted(5000)) return 2;
+    scan.closeWriteChannel();
+    QElapsedTimer elapsed;
+    elapsed.start();
+    while (!scan.waitForFinished(200)) {
+        if (scan.state() == QProcess::NotRunning) break;
+        if (elapsed.hasExpired(180000) || QThread::currentThread()->isInterruptionRequested()) {
+            scan.kill();
+            scan.waitForFinished();
+            return 2;
+        }
+    }
+    return scan.exitStatus() == QProcess::NormalExit ? scan.exitCode() : 2;
+}
 
 QString snapshot(const QString &path, const QString &destination, QVariantMap &details)
 {
@@ -50,13 +74,18 @@ QString snapshot(const QString &path, const QString &destination, QVariantMap &d
     if (!target.flush() || count != stat.st_size) return "O APK mudou durante a leitura.";
     target.close();
 
+    const QFileInfo scanner("/usr/bin/seven-scan");
+    const int verdict = scanner.exists() || scanner.isSymLink() ? checkApk(destination) : 0;
+    if (verdict == 1)
+        return "O Seven Guard bloqueou o APK. O aplicativo não foi instalado.";
+    if (QThread::currentThread()->isInterruptionRequested()) return "Verificação cancelada.";
     ApkInfo info;
     QString error;
     if (!inspectApk(destination, info, error)) return error;
     const QString digest = QString::fromLatin1(hash.result().toHex());
     const auto version = info.versionName.isEmpty() ? info.versionCode : info.versionName;
     details = {{"name", input.fileName()}, {"id", info.packageName}, {"version", version}, {"versionCode", info.versionCode},
-               {"minSdk", info.minSdk}, {"newerAndroid", info.minSdk > 33},
+               {"minSdk", info.minSdk}, {"newerAndroid", info.minSdk > 33}, {"unverified", verdict != 0},
                {"size", QLocale(QLocale::Portuguese, QLocale::Brazil).formattedDataSize(info.size)},
                {"digest", digest}, {"architecture", info.abis.isEmpty() ? "Sem bibliotecas nativas" : info.abis.join(", ")},
                {"foreign", !info.abis.isEmpty() && !info.abis.contains("x86_64") && !info.abis.contains("x86")}};
@@ -185,7 +214,8 @@ void Phone::reviewLocal(const QUrl &url, bool services)
     }
     const auto path = m_staging->filePath("package.apk");
     auto details = std::make_shared<QVariantMap>();
-    show("busy", "Lendo o pacote Android…");
+    show("busy", QFileInfo::exists("/usr/bin/seven-scan") ? "Lendo o APK e verificando com o Seven Guard…"
+                                                          : "Lendo o pacote Android…");
     run([url, path, details] { return snapshot(url.toLocalFile(), path, *details); },
         [this, details, services] {
         if (services && details->value("id").toString() != "com.google.android.gms") {
@@ -198,7 +228,8 @@ void Phone::reviewLocal(const QUrl &url, bool services)
         QSettings catalog(m_directory + "/native-apps.ini", QSettings::IniFormat);
         const bool known = m_ready && catalog.value(key) == m_package.value("digest");
         m_package["known"] = known;
-        if (known && !m_package.value("newerAndroid").toBool() && !m_package.value("foreign").toBool()) launch();
+        if (known && !m_package.value("unverified").toBool()
+            && !m_package.value("newerAndroid").toBool() && !m_package.value("foreign").toBool()) launch();
         else show("review");
     });
 }

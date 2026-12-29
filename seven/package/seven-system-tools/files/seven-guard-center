@@ -1,0 +1,919 @@
+#!/usr/bin/python3 -I
+# SPDX-License-Identifier: MIT
+"""Seven Guard, unprivileged GTK 3 client. All security decisions stay in seven-scan."""
+import json
+from pathlib import Path
+import subprocess
+import sys
+import threading
+import time
+import unicodedata
+from functools import lru_cache
+
+import gi
+gi.require_version("Gtk", "3.0")
+gi.require_version("Gdk", "3.0")
+from gi.repository import GLib
+
+GLib.set_prgname("seven-guard")
+GLib.set_application_name("Seven Guard")
+from gi.repository import Gdk, Gtk, Pango, GdkPixbuf
+
+SCAN = "/usr/bin/seven-scan"
+SETTINGS = "/usr/bin/seven-settings"
+ICONS = ("/usr/share/icons/hicolor/128x128/apps/seven-guard.png",
+         "/usr/share/icons/hicolor/scalable/apps/seven-guard.svg")
+JOBS = {
+    "quick": "Verificação rápida", "full": "Verificação da pasta pessoal",
+    "scan": "Verificação personalizada", "update": "Atualização de assinaturas",
+}
+PROGRESS = {
+    "quick": "Iniciando verificação rápida…", "full": "Iniciando verificação da pasta pessoal…",
+    "scan": "Iniciando verificação personalizada…", "update": "Solicitando novas assinaturas…",
+    "delete": "Excluindo arquivo da quarentena…", "restore": "Restaurando arquivo…",
+    "recover": "Recuperando versão do documento…",
+}
+DATABASE = {
+    "official": ("Base oficial", "ok"), "local": ("Base local limitada", "warn"),
+    "stale": ("Base desatualizada", "warn"), "missing": ("Base ausente", "warn")
+}
+EVENTS = {
+    "error": "Erro", "alert": "Alerta", "warning": "Aviso", "info": "Informação",
+    "realtime": "Monitoramento", "behavior": "Atividade em massa", "delete": "Exclusão",
+    "backup": "Cópia de documento", "recover": "Recuperação", "restore": "Restauração",
+    "quarantine": "Quarentena", "scan": "Verificação", "update": "Assinaturas",
+    "threat": "Detecção", "blocked": "Bloqueio", "detection": "Detecção",
+}
+
+ART = Path("/usr/share/seven-guard/art")
+
+STYLE = b"""
+window {background: #f4f7fb; color: #162942; font: 14px Cantarell, sans-serif;}
+label {color: #172b49;}
+.rail {background-image: linear-gradient(to bottom, #0b1d36, #102949);}
+.brand {font-size: 20px; font-weight: bold; color: #f7fbff;}
+.railnote {color: #acbed8; font-size: 12px;}
+.railheading {color: #91aace; font-size: 11px; font-weight: bold; letter-spacing: 1px;}
+.railline {background: #253951; min-height: 1px;}
+.bar {background: #f4f7fb;}
+.title {font-size: 24px; font-weight: bold; color: #122540;}
+.card {background: #ffffff; border: 1px solid #dbe3ef; border-radius: 14px;}
+ .hero {background-image: linear-gradient(112deg, #102754, #144376, #146d82); border-radius: 19px;}
+.hero.ok {background-image: linear-gradient(112deg, #102953, #144b7a, #107a89);}
+.hero.warn {background-image: linear-gradient(112deg, #272742, #4a3656, #895040);}
+.hero.fail {background-image: linear-gradient(112deg, #232b40, #364562, #465976);}
+.hero .headline {font-size: 28px; font-weight: bold; color: #ffffff; letter-spacing: -0.5px;}
+.hero .hint {font-size: 14px; color: #d0eeff;}
+.hero.warn .hint {color: #ffeaca;}
+.hero .status {font-size: 11px; color: #81fff1; font-weight: bold; letter-spacing: 1.4px;}
+.hero.warn .status {color: #ffce88;}
+.hero.fail .status {color: #e2e6f9;}
+.hero button.main {background: #7bf6e3; color: #092d42; border-radius: 10px; padding: 9px 19px;}
+.hero button.main:hover {background: #a1fff4;}
+.hero button.main:active {background: #4bddcf;}
+.hero button.main:disabled {background: #465e7b; color: #c9d8eb;}
+.hero.warn button.main {background: #ffdb9d; color: #44290a;}
+.hero button:focus {outline-color: #102d50;}
+button.secondaryaction {background: #ffffff; border: 1px solid #dbe3ef; border-radius: 13px;
+                         color: #17385c; padding: 13px 8px;}
+button.secondaryaction:hover {background: #eaf3ff; border-color: #95bdf6;}
+button.secondaryaction:disabled {color: #7788a0; background: #eef3f8;}
+button.secondaryaction image {color: #1868c1; margin-right: 6px;}
+button.subtle image, button.main image {margin-right: 5px;}
+button.subtle {background: transparent; color: #285e98; padding: 6px 10px;}
+button.subtle:hover {background: #e0ebfa;}
+.engine {background: #e9f0f9; border-radius: 15px;}
+.compact .hero .headline {font-size: 21px;}
+.compact .hero .hint {font-size: 13px;}
+.compact .hero .status {font-size: 10px;}
+.compact button.secondaryaction {padding: 10px 4px;}
+.compact .navcount {font-size: 11px;}
+.alert {color: #982e43; font-weight: bold;}
+.heading {font-size: 16px; font-weight: bold;}
+.bold {font-weight: bold;}
+.secondary {color: #475e79; font-size: 13px;}
+.small {color: #546984; font-size: 12px;}
+.value {color: #1e497b; font-size: 18px; font-weight: bold;}
+.value.warn {color: #994800;}
+.value.fail {color: #a12a3b;}
+.tag {color: #194b88; background: #e8f1fe; font-size: 12px; font-weight: bold;
+      padding: 4px 9px; border-radius: 8px;}
+.tag.ok {color: #006759; background: #dbf6f0;}
+.tag.warn {color: #894300; background: #fff0ce;}
+.tag.fail {color: #a42738; background: #ffe5e8;}
+.rule {background: #e3eaf2; min-height: 1px;}
+button {background: #e7effc; color: #19477f; font-weight: bold; padding: 7px 13px;
+        text-shadow: none; box-shadow: none; border-radius: 9px; border: 1px solid transparent;
+        min-height: 19px;}
+button label {color: inherit;}
+button:hover {background: #d8e7fd;}
+button:active {background: #cadff8;}
+button:disabled {background: #edf1f7; color: #78899f;}
+button:focus, entry:focus {outline: 2px solid #408bf1; outline-offset: -3px;}
+button.main {background: #205ec2; color: white;}
+button.main:hover {background: #174d9f;}
+button.main:disabled {background: #dde7f7; color: #647c9c;}
+button.danger {background: #fee8eb; color: #a01d33;}
+button.danger:hover {background: #ffd5db;}
+button.go {background: transparent; color: #255d91; min-height: 15px; padding: 0 3px;}\nbutton.go:hover {background: #dceafe;}\nbutton.nav {background: transparent; color: #dae7f8; padding: 10px 11px; border-radius: 9px;}
+button.nav:hover {background: #1b324f;}
+button.nav:checked {background: #165074; color: #eaffff; border-color: #196182;}
+button.nav:focus {outline-color: #75e7df;}
+.navcount {font-size: 12px; font-weight: bold; padding: 0 6px; border-radius: 6px;
+           color: #142638; background: #8af1dd;}
+entry {background: #ffffff; color: #172944; border: 1px solid #ccd8e8;
+       padding: 5px 10px; border-radius: 8px; min-height: 26px;}
+entry selection, label selection {background: #b7d6ff; color: #182b48;}
+.notice {background: #e3efff; border-top: 1px solid #cedff5;}
+.notice.fail {background: #ffeced; border-color: #f1c5cb;}
+.notice label {color: #244f86;}
+.notice.fail label {color: #8e2434;}
+.compact .title {font-size: 19px;}
+
+.compact .heading {font-size: 15px;}
+.compact .brand {font-size: 17px;}
+.compact .value {font-size: 20px;}
+.compact button {font-size: 13px; padding: 6px 9px;}
+.compact button.nav {padding: 9px 7px;}
+.compact .tag {padding: 3px 6px;}
+"""
+
+
+def text(value, limit=800):
+    """Widget content is plain text, including paths and engine diagnostics."""
+    value = str(value or "").encode("utf-8", "replace").decode("utf-8")
+    safe = "".join(c if c.isprintable() else " " for c in value)
+    return safe if len(safe) <= limit else safe[:limit - 1] + "…"
+
+
+def normalized(value):
+    return "".join(c for c in unicodedata.normalize("NFD", value.casefold()) if not unicodedata.combining(c))
+
+
+def amount(n):
+    return format(n, ",").replace(",", ".")
+
+
+def date(epoch):
+    if type(epoch) in (int, float) and 0 < epoch < 10**11:
+        return time.strftime("%d/%m/%Y às %H:%M", time.localtime(epoch))
+    return "Sem data registrada"
+
+
+def size(value):
+    if type(value) is not int or value < 0:
+        return "Tamanho desconhecido"
+    for unit in ("B", "KiB", "MiB", "GiB"):
+        if value < 1024 or unit == "GiB":
+            return (f"{value:.1f}" if unit != "B" else str(value)).replace(".", ",") + " " + unit
+        value /= 1024
+
+
+def request(action, arg=None):
+    args = [SCAN, "--json", action]
+    if arg is not None:
+        args.append(arg)
+    try:
+        result = subprocess.run(args, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+                                stderr=subprocess.DEVNULL, timeout=8 if action == "status" else 95)
+        response = json.loads(result.stdout)
+        if not isinstance(response, dict) or type(response.get("ok")) is not bool:
+            raise ValueError()
+        if result.returncode and response["ok"]:
+            raise ValueError()
+        if action == "status" and response["ok"]:
+            for key in ("engine", "realtime", "behavior"):
+                if type(response.get(key)) is not bool:
+                    raise ValueError()
+            for key in ("gate", "frozen"):
+                if key in response and type(response[key]) is not bool:
+                    raise ValueError()
+            for key in ("watched", "signatures", "scanned", "blocked", "errors", "updated"):
+                if type(response.get(key)) is not int or response[key] < 0:
+                    raise ValueError()
+            for key in ("quarantine", "backups", "events"):
+                if not isinstance(response.get(key), list) or not all(isinstance(x, dict) for x in response[key]):
+                    raise ValueError()
+            if not isinstance(response.get("database"), str) or not isinstance(response.get("job"), str):
+                raise ValueError()
+        return response
+    except FileNotFoundError:
+        message = "O componente seven-scan não está instalado."
+    except subprocess.TimeoutExpired:
+        message = "O serviço demorou a responder. Confira a atividade antes de repetir a ação."
+    except (OSError, ValueError, RecursionError):
+        message = "Não foi possível confirmar o estado do serviço. Tente atualizar novamente."
+    return {"ok": False, "message": message}
+
+
+def css(widget, *classes):
+    for name in classes:
+        if name:
+            widget.get_style_context().add_class(name)
+    return widget
+
+
+def set_state(widget, name):
+    context = widget.get_style_context()
+    for kind in ("ok", "warn", "fail"):
+        if name == kind:
+            context.add_class(kind)
+        else:
+            context.remove_class(kind)
+
+
+def box(vertical=True, spacing=0, pad=0, style=None):
+    widget = Gtk.Box(orientation=Gtk.Orientation.VERTICAL if vertical else Gtk.Orientation.HORIZONTAL,
+                     spacing=spacing)
+    widget.set_border_width(pad)
+    return css(widget, style)
+
+
+def add(parent, widget, expand=False):
+    parent.pack_start(widget, expand, True, 0)
+    return widget
+
+
+def card(parent, spacing=10, pad=16, style="card", expand=False):
+    return add(add(parent, box(style=style), expand), box(spacing=spacing, pad=pad), True)
+
+
+def label(value="", style=None, wrap=False, center=False):
+    widget = Gtk.Label(label=value, xalign=.5 if center else 0)
+    if wrap:
+        widget.set_line_wrap(True)
+        widget.set_line_wrap_mode(Pango.WrapMode.WORD_CHAR)
+        widget.set_max_width_chars(40)
+    else:
+        widget.set_ellipsize(Pango.EllipsizeMode.END)
+    return css(widget, style)
+
+
+def button(value, handler, style=None, accessible=None):
+    widget = Gtk.Button(label=value)
+    widget.connect("clicked", lambda _: handler())
+    widget.get_accessible().set_name(accessible or value)
+    return css(widget, style)
+
+
+def tag(parent, value=""):
+    item = add(parent, label(value, "tag", center=True))
+    item.set_valign(Gtk.Align.CENTER)
+    return item
+
+
+def line(parent):
+    add(parent, box(style="rule"))
+
+
+def shield(pixels):
+    for filename in ICONS:
+        if Path(filename).is_file():
+            try:
+                return GdkPixbuf.Pixbuf.new_from_file_at_scale(filename, pixels, pixels, True)
+            except GLib.Error:
+                pass
+    return None
+
+
+@lru_cache(maxsize=28)
+def picture(name, width):
+    try:
+        return GdkPixbuf.Pixbuf.new_from_file_at_scale(str(ART / (name + ".svg")), width, -1, True)
+    except GLib.Error:
+        return None
+
+
+def nav_icon(name):
+    return Gtk.Image.new_from_pixbuf(picture(name, 19))
+
+
+def glyph(control, name):
+    control.set_image(Gtk.Image.new_from_icon_name(name + "-symbolic", Gtk.IconSize.BUTTON))
+    control.set_always_show_image(True)
+    return control
+
+
+def summary(data):
+    if not data["engine"] or data["database"] == "missing":
+        return ("fail", "Antivírus indisponível",
+                "Confira o mecanismo e atualize as assinaturas antes de iniciar uma verificação.")
+    if data["database"] != "official":
+        if data["database"] == "local":
+            return ("warn", "Proteção limitada à base local",
+                    "A cobertura é reduzida. Atualize as assinaturas para obter a base oficial.")
+        return ("warn", "Atualize as assinaturas",
+                "A base de detecção está desatualizada ou sua origem não foi confirmada.")
+    if not data["realtime"] or not data["behavior"] or not data["watched"] or data.get("gate") is False:
+        return ("warn", "Monitoramento parcial",
+                "Confira os componentes abaixo. As verificações manuais continuam disponíveis.")
+    if data["errors"]:
+        return ("warn", "Há erros de verificação", "Abra Atividade para conferir o que o serviço não conseguiu analisar.")
+    if data["quarantine"]:
+        return ("warn", "Há arquivos em quarentena",
+                "Confira o motivo de cada detecção antes de decidir se deseja restaurar algum arquivo.")
+    count = data["watched"]
+    scope = "uma pasta" if count == 1 else f"{amount(count)} pastas"
+    return ("ok", "Proteção ativa", f"Seus arquivos são verificados em tempo real em {scope}.")
+
+
+class Records:
+    """A bounded page of the current snapshot. Never select actions by a row index."""
+    PAGE = 12
+
+    def __init__(self, center, key, content, description):
+        self.center, self.key = center, key
+        self.data = None
+        self.offset = 0
+        add(content, label(description, "secondary", wrap=True))
+        controls = add(content, box(False, 8))
+        self.search = add(controls, Gtk.SearchEntry(), True)
+        prompt = "Pesquisar atividade" if key == "events" else "Pesquisar arquivo ou pasta"
+        self.search.set_placeholder_text(prompt)
+        self.search.get_accessible().set_name(prompt)
+        self.search.connect("search-changed", self.filter)
+        self.total = tag(controls)
+        self.list = add(content, box(spacing=10))
+        self.pages = add(content, box(False, 8))
+        self.prev = add(self.pages, button("Anterior", lambda: self.move(-self.PAGE)))
+        self.position = add(self.pages, label("", "secondary", center=True), True)
+        self.next = add(self.pages, button("Próxima", lambda: self.move(self.PAGE)))
+
+    def filter(self, *_):
+        self.offset = 0
+        self.render()
+
+    def move(self, change):
+        self.offset += change
+        self.render()
+        self.center.top()
+
+    def update(self, data, blocked):
+        if data != self.data or blocked != getattr(self, "blocked", None):
+            self.data = data
+            self.blocked = blocked
+            self.render()
+
+    def render(self):
+        for item in self.list.get_children():
+            item.destroy()
+        query = normalized(self.search.get_text().strip())
+        records = self.data or []
+        if query:
+            records = [row for row in records if query in normalized(" ".join(
+                text(row.get(key), 4096) for key in ("path", "reason", "kind", "message")))]
+        total = len(records)
+        self.total.set_text("Na lista  " + amount(total) if self.data is not None else "Indisponível")
+        self.offset = max(0, min(self.offset, (total - 1) // self.PAGE * self.PAGE))
+        end = min(total, self.offset + self.PAGE)
+        if not total:
+            if self.data is None:
+                reason = "Aguardando informações do serviço."
+            elif query:
+                reason = "Nenhum resultado para essa pesquisa."
+            else:
+                reason = {"events": "Ainda não há atividade registrada.",
+                          "quarantine": "Nenhum arquivo em quarentena.",
+                          "backups": "Nenhuma versão disponível para recuperação."}[self.key]
+            empty = card(self.list, pad=28)
+            if self.key == "quarantine" and not query and self.data is not None:
+                add(empty, Gtk.Image.new_from_pixbuf(shield(56)))
+            add(empty, label(reason, "heading", True, True))
+        for record in records[self.offset:end]:
+            self.render_row(record)
+        self.list.show_all()
+        self.pages.set_visible(total > self.PAGE)
+        self.prev.set_sensitive(self.offset > 0)
+        self.next.set_sensitive(end < total)
+        self.position.set_text(f"{self.offset + 1} a {end} de {total}")
+
+    def render_row(self, item):
+        panel = card(self.list, spacing=6, pad=13)
+        when = date(item.get("time"))
+        if self.key == "events":
+            row = add(panel, box(False, 8))
+            kind = text(item.get("kind"), 50)
+            title = EVENTS.get(kind, kind.capitalize() or "Atividade")
+            add(row, label(title, "bold"), True)
+            add(row, label(when, "small"))
+            details = add(panel, label(text(item.get("message"), 2048), "secondary", True))
+            details.set_selectable(True)
+            return
+        path = text(item.get("path"), 4096)
+        name = Path(path).name or "Arquivo"
+        head = add(panel, box(False, 12))
+        add(head, label(name, "heading"), True)
+        isolated = self.key == "quarantine"
+        badge = tag(head, "Isolado" if isolated else "Versão salva")
+        set_state(badge, "warn" if isolated else "ok")
+        details = add(panel, label(path, "secondary", True))
+        details.set_lines(2)
+        details.set_ellipsize(Pango.EllipsizeMode.MIDDLE)
+        details.set_tooltip_text(path)
+        details.set_selectable(True)
+        add(panel, label(when + "  ·  " + size(item.get("size")), "small"))
+        if self.key == "quarantine":
+            reason = text(item.get("reason")) or "Detecção sem descrição"
+            add(panel, label(reason, "alert", True))
+        buttons = add(panel, box(False, 8))
+        buttons.set_sensitive(not self.blocked and bool(item.get("id")))
+        if self.key == "quarantine":
+            add(buttons, button("Reverificar e restaurar", lambda: self.center.confirm("restore", item),
+                                accessible="Restaurar da quarentena " + name))
+            add(buttons, button("Excluir", lambda: self.center.confirm("delete", item), "danger",
+                                "Excluir da quarentena " + name))
+        else:
+            add(buttons, button("Recuperar cópia", lambda: self.center.confirm("recover", item),
+                                accessible="Recuperar " + name + " de " + when))
+
+
+class Center:
+    PAGES = {
+        "overview": "Visão geral", "quarantine": "Quarentena", "backups": "Recuperação",
+        "events": "Atividade", "help": "Como funciona",
+    }
+
+    def __init__(self):
+        self.data = None
+        self.compact = self.closed = self.refreshing = self.skip_status = False
+        self.operation = ""
+        self.records, self.nav, self.counts, self.scrolls = {}, {}, {}, {}
+        self.window = Gtk.Window(title="Seven Guard")
+        self.window.set_default_size(1000, 661)
+        self.window.set_size_request(620, 395)
+        self.window.connect("destroy", self.quit)
+        self.window.connect("key-press-event", self.shortcuts)
+        icon = shield(64)
+        if icon:
+            self.window.set_icon(icon)
+        root = box(False)
+        self.window.add(root)
+        rail = add(root, box(style="rail"))
+        self.sidebar = add(rail, box(spacing=5, pad=15), True)
+        self.sidebar.set_size_request(213, -1)
+        identity = add(self.sidebar, box(False, 9))
+        logo = shield(39)
+        if logo:
+            add(identity, Gtk.Image.new_from_pixbuf(logo))
+        brand = add(identity, box(spacing=2), True)
+        add(brand, label("Seven Guard", "brand"))
+        self.subtitle = add(brand, label("Central de Segurança", "railnote"))
+        self.rail_heading = add(self.sidebar, label("PROTEÇÃO", "railheading"))
+        self.rail_heading.set_margin_top(22)
+        self.rail_heading.set_margin_bottom(4)
+        self.group = None
+        for i, (key, title) in enumerate(self.PAGES.items()):
+            if key == "help":
+                self.firewall_button = add(self.sidebar, button("Firewall e rede", self.firewall, "nav",
+                                                                 "Abrir painel do firewall em Configurações"))
+                firewall_label = self.firewall_button.get_child()
+                self.firewall_button.remove(firewall_label)
+                firewall_row = box(False, 10)
+                self.firewall_button.add(firewall_row)
+                add(firewall_row, nav_icon("network"))
+                add(firewall_row, label("Firewall e rede"), True)
+                add(self.sidebar, box(), True)
+                add(self.sidebar, box(style="railline")).set_margin_bottom(5)
+            pick = add(self.sidebar, css(Gtk.RadioButton.new_from_widget(self.group), "nav"))
+            if self.group is None:
+                self.group = pick
+            pick.set_mode(False)
+            row = box(False, 9)
+            pick.add(row)
+            add(row, nav_icon(("home", "vault", "history", "activity", "help")[i]))
+            add(row, label(title), True)
+            if key in ("quarantine", "backups"):
+                self.counts[key] = add(row, label("", "navcount", center=True))
+            pick.get_accessible().set_name(title)
+            pick.set_tooltip_text(title + "  ·  Ctrl+" + str(i + 1))
+            pick.connect("toggled", self.select, key)
+            self.nav[key] = pick
+
+        main = add(root, box(), True)
+        head = add(add(main, box(style="bar")), box(False, 10, 0), True)
+        head.set_margin_top(14)
+        head.set_margin_start(22)
+        head.set_margin_end(16)
+        self.title = add(head, label("Visão geral", "title"), True)
+        self.spinning = add(head, Gtk.Spinner())
+        self.refresh_button = add(head, button("Atualizar status", self.refresh, "subtle", accessible="Atualizar estado da proteção"))
+        glyph(self.refresh_button, "view-refresh")
+        self.refresh_button.set_tooltip_text("Atualizar estado  ·  F5")
+        self.stack = add(main, Gtk.Stack(), True)
+        self.stack.set_homogeneous(False)
+        for key in self.PAGES:
+            scroller = Gtk.ScrolledWindow()
+            scroller.set_policy(Gtk.PolicyType.NEVER, Gtk.PolicyType.AUTOMATIC)
+            content = box(spacing=12, pad=18)
+            scroller.add(content)
+            self.stack.add_named(scroller, key)
+            self.scrolls[key] = (scroller, content)
+            if key == "overview":
+                self.overview(content)
+            elif key == "help":
+                self.help(content)
+            else:
+                description = {
+                    "quarantine": "Os arquivos ficam isolados. Para restaurar uma cópia, ela precisa passar em uma nova verificação.",
+                    "backups": "Versões salvas de arquivos em Documentos e na Área de Trabalho. A recuperação cria uma cópia e preserva o arquivo atual.",
+                    "events": "Confira verificações, atualizações e ações recentes do Seven Guard.",
+                }
+                self.records[key] = Records(self, key, content, description[key])
+
+        self.notice = add(main, box(style="notice"))
+        footer = add(self.notice, box(False, 8, 10))
+        self.message = add(footer, label("", "secondary", True), True)
+        self.dismiss = add(footer, button("Fechar", self.dismiss_notice, accessible="Fechar aviso"))
+        self.window.connect("size-allocate", self.resize)
+        self.window.show_all()
+        self.stack.set_visible_child_name("overview")
+        self.notice.hide()
+        self.render()
+        self.refresh()
+        GLib.timeout_add_seconds(3, self.poll)
+
+    def resize(self, window, allocation):
+        compact = allocation.width < 810 or allocation.height < 500
+        if self.compact == compact:
+            return
+        self.compact = compact
+        # A resize queued during size-allocate can be discarded by GTK 3.
+        GLib.idle_add(self.apply_layout)
+
+    def apply_layout(self):
+        if self.closed:
+            return False
+        window, compact = self.window, self.compact
+        if compact:
+            css(window, "compact")
+        else:
+            window.get_style_context().remove_class("compact")
+        self.sidebar.set_size_request(175 if compact else 213, -1)
+        self.sidebar.set_border_width(9 if compact else 15)
+        self.rail_heading.set_margin_top(9 if compact else 22)
+        self.subtitle.set_visible(not compact)
+        for _, content in self.scrolls.values():
+            content.set_border_width(10 if compact else 18)
+            content.set_spacing(9 if compact else 12)
+        self.quick.set_always_show_image(not compact)
+        for action in (self.full, self.file, self.folder):
+            action.set_always_show_image(not compact)
+        self.hero_text.set_border_width(15 if compact else 22)
+        self.hero_picture.set_margin_end(5 if compact else 16)
+        self.render()
+        self.panels.set_orientation(Gtk.Orientation.VERTICAL if compact else Gtk.Orientation.HORIZONTAL)
+        self.panels.set_homogeneous(not compact)
+        self.refresh_button.set_label("Atualizar" if compact else "Atualizar status")
+        self.full.set_label("Pessoal" if compact else "Pasta pessoal")
+        self.file.set_label("Arquivo" if compact else "Escolher arquivo")
+        self.folder.set_label("Pasta" if compact else "Escolher pasta")
+        return False
+
+    def quit(self, *_):
+        self.closed = True
+        Gtk.main_quit()
+
+    def shortcuts(self, _, event):
+        if event.keyval == Gdk.KEY_F5:
+            self.refresh()
+            return True
+        if event.state & Gdk.ModifierType.CONTROL_MASK:
+            key = (Gdk.keyval_name(event.keyval) or "").lower()
+            if key in ("1", "2", "3", "4", "5"):
+                self.nav[list(self.PAGES)[int(key) - 1]].set_active(True)
+                return True
+            if key == "f":
+                visible = self.stack.get_visible_child_name()
+                if visible in self.records:
+                    self.records[visible].search.grab_focus()
+                    self.top()
+                    return True
+        return False
+
+    def select(self, pick, key):
+        if pick.get_active():
+            self.title.set_text(self.PAGES[key])
+            self.stack.set_visible_child_name(key)
+            self.top()
+
+    def top(self):
+        scroll = self.scrolls[self.stack.get_visible_child_name()][0]
+        scroll.get_vadjustment().set_value(0)
+
+    def overview(self, content):
+        self.hero = add(content, box(style="hero"))
+        inside = add(self.hero, box(False))
+        self.hero_text = hero = add(inside, box(spacing=7, pad=22), True)
+        self.kicker = add(hero, label("ANTIVÍRUS", "status"))
+        self.headline = add(hero, label("", "headline", True))
+        self.detail = add(hero, label("", "hint", True))
+        self.quick = add(hero, button("Verificação rápida", lambda: self.action("quick"), "main"))
+        self.quick.set_halign(Gtk.Align.START)
+        self.quick.set_margin_top(9)
+        glyph(self.quick, "media-playback-start")
+        self.quick.set_tooltip_text("Verificar as pastas pessoais de maior risco")
+        self.hero_picture = add(inside, Gtk.Image())
+        self.hero_picture.set_margin_end(16)
+        self.progress = add(content, label("", "bold", True))
+        options = add(content, box(False, 10))
+        options.set_homogeneous(True)
+        self.full = add(options, button("Pasta pessoal", lambda: self.action("full"), "secondaryaction",
+                                        "Verificar pasta pessoal"), True)
+        self.full.set_tooltip_text("Verificar toda a sua pasta pessoal")
+        self.file = add(options, button("Escolher arquivo", lambda: self.choose(False), "secondaryaction"), True)
+        self.folder = add(options, button("Escolher pasta", lambda: self.choose(True), "secondaryaction"), True)
+        glyph(self.full, "user-home")
+        glyph(self.file, "text-x-generic")
+        glyph(self.folder, "folder-open")
+
+        self.panels = add(content, box(False, 12))
+        self.panels.set_homogeneous(True)
+        settings = card(self.panels, spacing=11, pad=16, expand=True)
+        add(settings, label("Camadas de proteção", "heading"))
+        line(settings)
+        self.items = {}
+        for key, title in (("realtime", "Tempo real"), ("gate", "Antes da execução"),
+                           ("behavior", "Alterações em massa")):
+            row = add(settings, box(False, 8))
+            title_label = add(row, label(title, "secondary", True), True)
+            self.items[key] = (title_label, tag(row))
+
+        counters = card(self.panels, spacing=11, pad=16, expand=True)
+        counter_header = add(counters, box(False, 4))
+        add(counter_header, label("Nesta sessão", "heading"), True)
+        events_link = add(counter_header, Gtk.Button())
+        events_link.set_relief(Gtk.ReliefStyle.NONE)
+        events_link.add(Gtk.Image.new_from_icon_name("go-next-symbolic", Gtk.IconSize.SMALL_TOOLBAR))
+        events_link.connect("clicked", lambda _: self.nav["events"].set_active(True))
+        events_link.set_tooltip_text("Abrir atividade")
+        events_link.get_accessible().set_name("Abrir atividade")
+        css(events_link, "go")
+        line(counters)
+        self.metrics = {}
+        for key, title in (("scanned", "Verificações"), ("blocked", "Detecções"), ("errors", "Erros")):
+            row = add(counters, box(False, 8))
+            add(row, label(title, "secondary"), True)
+            self.metrics[key] = add(row, label("—", "value"))
+
+        engine = card(content, spacing=9, pad=15, style="engine")
+        info = add(engine, box(False, 8))
+        for key, title in (("engine", "ClamAV"), ("database", "Assinaturas")):
+            caption = add(info, label(title, "bold"))
+            if key == "database":
+                caption.set_no_show_all(True)
+                caption.hide()
+            self.items[key] = (caption, tag(info))
+        row = add(engine, box(False, 12))
+        self.db_info = add(row, label("", "secondary", True), True)
+        self.update = add(row, button("Atualizar base", lambda: self.action("update"), "subtle",
+                                      "Atualizar base de assinaturas"))
+        self.update.set_valign(Gtk.Align.CENTER)
+
+    def help(self, content):
+        for title, description in (
+            ("Proteção de arquivos",
+             "A verificação rápida analisa pastas pessoais de risco. A verificação da pasta pessoal pode levar "
+             "mais tempo e não abrange todos os arquivos do sistema. O monitor reage à criação, alteração ou "
+             "mudança de nome de arquivos nas pastas vigiadas. Ele não impede toda execução de programas."),
+            ("Antes de executar",
+             "Quando ativa, a verificação antes da execução analisa programas iniciados diretamente em Downloads, "
+             "Documentos e na Área de Trabalho. Se o antivírus não responder, a execução é negada nessas pastas. "
+             "Scripts passados a um interpretador e programas em outras pastas podem ficar fora dessa análise."),
+            ("Assinaturas e detecções",
+             "Uma base local oferece cobertura limitada. Atualize a base oficial quando houver rede disponível. "
+             "Nenhuma verificação identifica todas as ameaças. Confira a origem dos arquivos antes de restaurá-los."),
+            ("Recuperação de documentos",
+             "O serviço pode guardar até três versões de cada arquivo de até 8 MiB em Documentos e na Área de Trabalho. "
+             "O limite total é de 256 MiB ou 500 cópias. O monitor de alterações em massa pode pausar a rotação "
+             "dessas versões. A Central mostra os registros mais recentes. Mantenha também um backup em outro dispositivo."),
+            ("Terminal e rede",
+             "Confira comandos copiados de sites antes de colar no terminal. Para configurar perfis de rede, "
+             "portas e bloqueios de IP, abra Firewall e rede."),
+            ("Atalhos",
+             "Use Ctrl+1 a Ctrl+5 para alternar entre as páginas, Ctrl+F para pesquisar nas listas e F5 para consultar o serviço."),
+        ):
+            panel = card(content, pad=14)
+            add(panel, label(title, "heading", True))
+            add(panel, label(description, "secondary", True))
+
+    def note(self, message, error=False):
+        self.message.set_text(text(message, 900))
+        set_state(self.notice, "fail" if error else "")
+        self.notice.set_visible(bool(message))
+        self.dismiss.set_visible(not self.operation)
+
+    def dismiss_notice(self):
+        self.notice.hide()
+
+    def firewall(self):
+        try:
+            subprocess.Popen([SETTINGS, "--guard"], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                             stderr=subprocess.DEVNULL, start_new_session=True)
+        except OSError:
+            self.note("Não foi possível abrir o painel do firewall em Configurações.", True)
+
+    def choose(self, folder):
+        mode = Gtk.FileChooserAction.SELECT_FOLDER if folder else Gtk.FileChooserAction.OPEN
+        dialog = Gtk.FileChooserDialog(title="Escolher pasta" if folder else "Escolher arquivo",
+                                       transient_for=self.window, modal=True, action=mode)
+        dialog.set_local_only(True)
+        dialog.set_select_multiple(False)
+        dialog.set_current_folder(str(Path.home()))
+        dialog.add_button("Cancelar", Gtk.ResponseType.CANCEL)
+        dialog.add_button("Verificar", Gtk.ResponseType.OK)
+        try:
+            if dialog.run() != Gtk.ResponseType.OK:
+                return
+            path = Path(dialog.get_filename() or "")
+            if (not path.is_absolute() or path.is_symlink() or
+                    not path.resolve(strict=True).is_relative_to(Path.home().resolve())
+                    or not (path.is_dir() if folder else path.is_file())):
+                self.note("Escolha um arquivo ou pasta local dentro da pasta pessoal, sem atalhos.", True)
+                return
+        except (OSError, ValueError, RuntimeError):
+            self.note("Não foi possível abrir o item selecionado.", True)
+            return
+        finally:
+            dialog.destroy()
+        self.action("scan", str(path))
+
+    def confirm(self, action, item):
+        title, warning, verb = {
+            "restore": ("Restaurar da quarentena?", "O arquivo pode ser perigoso. Restaure apenas se confirmar "
+                        "que se trata de um falso positivo.", "Restaurar"),
+            "delete": ("Excluir da quarentena?", "A cópia isolada será excluída permanentemente. "
+                       "Essa ação não pode ser desfeita.", "Excluir permanentemente"),
+            "recover": ("Recuperar esta versão?", "Será criada uma cópia sem substituir o arquivo atual.", "Recuperar cópia"),
+        }[action]
+        key = "backups" if action == "recover" else "quarantine"
+        if not self.data or item not in self.data[key]:
+            self.note("A lista mudou. Atualize e confira a seleção.", True)
+            return
+        details = text(item.get("path"), 1024) + "\n" + date(item.get("time"))
+        if item.get("reason"):
+            details += "\n" + text(item["reason"], 240)
+        dialog = Gtk.MessageDialog(transient_for=self.window, modal=True, destroy_with_parent=True,
+                                   message_type=Gtk.MessageType.WARNING, buttons=Gtk.ButtonsType.NONE, text=title)
+        dialog.format_secondary_text(details + "\n\n" + warning)
+        dialog.add_button("Cancelar", Gtk.ResponseType.CANCEL)
+        submit = dialog.add_button(verb, Gtk.ResponseType.OK)
+        if action == "delete":
+            css(submit, "danger")
+        dialog.set_default_response(Gtk.ResponseType.CANCEL)
+        try:
+            if dialog.run() != Gtk.ResponseType.OK:
+                return
+        finally:
+            dialog.destroy()
+        if not self.data or item not in self.data[key]:
+            self.note("O registro mudou. Confira a seleção antes de continuar.", True)
+            return
+        self.action(action, str(item["id"]))
+
+    def poll(self):
+        if self.closed:
+            return False
+        if not self.operation and not self.refreshing and (not self.data or self.data["job"]
+                or time.monotonic() - self.last >= 12):
+            self.refresh()
+        return True
+
+    def refresh(self):
+        if self.refreshing or self.operation:
+            return
+        self.refreshing = True
+        self.refresh_button.set_sensitive(False)
+        self.run("status")
+
+    def action(self, action, arg=None):
+        if self.operation or not self.data or self.data["job"]:
+            self.note("Aguarde a conclusão da tarefa atual.", True)
+            return
+        self.operation = action
+        self.skip_status = self.refreshing
+        self.note(PROGRESS[action])
+        self.render()
+        self.run(action, arg)
+
+    def run(self, action, arg=None):
+        def worker():
+            response = request(action, arg)
+            GLib.idle_add(self.finish, action, response)
+
+        threading.Thread(target=worker, daemon=True).start()
+
+    def finish(self, action, response):
+        if self.closed:
+            return False
+        if action == "status":
+            self.refreshing = False
+            if self.skip_status:
+                self.skip_status = False
+                self.refresh()
+                return False
+            self.last = time.monotonic()
+            if response["ok"]:
+                self.data = response
+                self.failure = ""
+            else:
+                self.data = None
+                self.failure = text(response.get("message")) or "Não foi possível consultar o antivírus."
+            self.render()
+        else:
+            self.operation = ""
+            self.note(response.get("message") or ("Solicitação recebida." if response["ok"]
+                                                  else "A ação não foi concluída."), not response["ok"])
+            self.refresh()
+        return False
+
+    def render(self):
+        data = self.data
+        job = text(data.get("job"), 100) if data else ""
+        blocked = bool(self.operation or job or not data)
+        self.refresh_button.set_sensitive(not self.refreshing and not self.operation)
+        if self.operation or job:
+            self.spinning.start()
+        else:
+            self.spinning.stop()
+        self.progress.set_visible(bool(job and data and summary(data)[0] != "ok"))
+        self.progress.set_text("Em andamento  ·  " + JOBS.get(job, job))
+        self.update.set_sensitive(not blocked)
+        for control in (self.quick, self.full, self.file, self.folder):
+            control.set_sensitive(not blocked and data["engine"] and data["database"] != "missing")
+
+        for key, records in self.records.items():
+            records.update(data[key] if data else None, blocked)
+        for key, badge in self.counts.items():
+            n = len(data[key]) if data else 0
+            badge.set_visible(bool(n))
+            badge.set_text(amount(n))
+        for key, widget in self.metrics.items():
+            widget.set_text(amount(data[key]) if data else "—")
+            set_state(widget, "fail" if key == "errors" and data and data[key] else "")
+
+        if data:
+            state, headline, detail = summary(data)
+        elif hasattr(self, "failure"):
+            state, headline, detail = "fail", "Estado indisponível", self.failure
+        else:
+            state, headline, detail = "", "Consultando o serviço…", "Aguardando confirmação do antivírus."
+        set_state(self.hero, state)
+        if data and state != "fail" and data.get("frozen"):
+            state, headline = "warn", "Alterações em massa"
+            detail = "Rotação das cópias pausada. Confira as versões salvas em Recuperação."
+            set_state(self.hero, state)
+        image = {"ok": "hero", "warn": "hero-warn", "fail": "hero-off"}.get(state, "hero-scan")
+        if job and state == "ok":
+            image = "hero-scan"
+            headline = JOBS.get(job, job)
+            detail = "Você pode continuar usando o Seven OS enquanto a tarefa é concluída."
+        self.hero_picture.set_from_pixbuf(picture(image, 116 if self.compact else 223))
+        self.kicker.set_text("ANTIVÍRUS" if state == "ok" else "SEVEN GUARD")
+        self.headline.set_text(headline)
+        self.detail.set_text(detail)
+
+        for key, (title, badge) in self.items.items():
+            value, color = "Sem dados", ""
+            if data and key in data:
+                if key == "database":
+                    value, color = DATABASE.get(data[key], ("Não confirmada", "warn"))
+                elif key == "engine":
+                    value, color = ("Disponível", "ok") if data[key] else ("Indisponível", "fail")
+                elif key == "realtime":
+                    value, color = ("Ativo", "ok") if data[key] and data["watched"] else ("Inativo", "warn")
+                else:
+                    value, color = ("Ativo", "ok") if data[key] else ("Inativo", "warn")
+            badge.set_text(value)
+            badge.get_accessible().set_name(title.get_text() + " · " + value)
+            set_state(badge, color)
+        if data:
+            version = text(data.get("version"), 80)
+            if version and not version.startswith("ClamAV"):
+                version = "ClamAV " + version
+            self.items["engine"][0].set_text(version or "ClamAV")
+            info = ""
+            info += amount(data["signatures"]) + " assinaturas\n" + date(data["updated"])
+            count = data["watched"]
+            info += f"  ·  {count} " + ("pasta monitorada" if count == 1 else "pastas monitoradas")
+            self.db_info.set_text(info)
+        else:
+            self.items["engine"][0].set_text("ClamAV")
+            self.db_info.set_text("Aguardando dados do mecanismo.")
+
+
+def main():
+    Gtk.init(["seven-guard"])
+    Gdk.set_program_class("seven-guard")
+    provider = Gtk.CssProvider()
+    provider.load_from_data(STYLE)
+    Gtk.StyleContext.add_provider_for_screen(Gdk.Screen.get_default(), provider,
+                                            Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION)
+    center = Center()
+    Gtk.main()
+
+
+if __name__ == "__main__":
+    if sys.argv[1:] == ["--version"]:
+        print("Seven Guard · Central de Segurança")
+    else:
+        main()

@@ -1,5 +1,6 @@
 #pragma once
 #include "navigation.hpp"
+#include "download.hpp"
 #include "widgets.hpp"
 #include <webkit2/webkit2.h>
 #include <memory>
@@ -17,6 +18,17 @@ struct Tab {
 struct Transfer {
     string name, status;
     bool failed = false;
+    GWeakRef parent, indicator;
+    std::shared_ptr<Download> file;
+    explicit Transfer(Widget window) {
+        g_weak_ref_init(&parent,window);
+        g_weak_ref_init(&indicator,nullptr);
+    }
+    ~Transfer() {
+        g_weak_ref_clear(&parent);
+        g_weak_ref_clear(&indicator);
+    }
+    void update(const string &text);
 };
 class Browser {
 public:
@@ -58,6 +70,7 @@ private:
     void mark();
     void downloads();
     void watchDownloads();
+    static void finishDownload(std::shared_ptr<Transfer> item);
     void searchPage();
     void siteDetails();
     void guardPanel();

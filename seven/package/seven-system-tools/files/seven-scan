@@ -1,0 +1,51 @@
+#!/usr/bin/python3 -I
+# SPDX-License-Identifier: MIT
+"""Seven Guard client. Pass the open file, never ask root to follow a user path."""
+import array
+import json
+import os
+import socket
+import stat
+import sys
+import zlib
+
+def main(args):
+    machine = args[:1] == ['--json']
+    if machine:
+        args = args[1:]
+    action = args[0] if args else 'status'
+    arg = args[1] if len(args) == 2 else ''
+    fd = None
+    try:
+        if action == '--check':
+            action = 'check'
+        fds = []
+        if action == 'check':
+            fd = os.open(arg, os.O_RDONLY | os.O_CLOEXEC | os.O_NONBLOCK | os.O_NOFOLLOW)
+            if not stat.S_ISREG(os.fstat(fd).st_mode):
+                raise ValueError('Selecione um arquivo comum.')
+            fds = [(socket.SOL_SOCKET, socket.SCM_RIGHTS, array.array('i', [fd]))]
+            arg = ''
+        if action == 'scan' and arg:
+            arg = os.path.abspath(arg)
+        with socket.socket(socket.AF_UNIX, socket.SOCK_SEQPACKET) as sock:
+            sock.settimeout(85 if action in ('check', 'restore', 'recover') else 24)
+            sock.connect('/run/seven-antivirus/control.sock')
+            sock.sendmsg([json.dumps({'action': action, 'arg': arg}).encode()], fds)
+            data, _, flags, _ = sock.recvmsg(196608)
+            if flags & socket.MSG_TRUNC:
+                raise ValueError()
+            answer = json.loads(zlib.decompress(data[4:]) if data.startswith(b'SGZ1') else data)
+    except (OSError, ValueError, TypeError, zlib.error):
+        answer = dict(ok=False, message='Não foi possível verificar. Confira o arquivo e o serviço Seven Guard.', code=2)
+    finally:
+        if fd is not None:
+            os.close(fd)
+    if machine or action == 'status':
+        print(json.dumps(answer, ensure_ascii=False))
+    else:
+        print(answer['message'])
+    return answer.get('code', 0 if answer['ok'] else 2)
+
+if __name__ == '__main__':
+    sys.exit(main(sys.argv[1:]))

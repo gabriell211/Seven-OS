@@ -1,0 +1,776 @@
+#!/usr/bin/python3 -I
+# SPDX-License-Identifier: MIT
+"""Seven Guard broker. The parser runs in a separate, unprivileged ClamAV service."""
+import array
+import collections
+import contextlib
+import ctypes
+import errno
+import fcntl
+import hashlib
+import json
+import os
+from pathlib import Path
+import queue
+import re
+import secrets
+import shutil
+import socket
+import sqlite3
+import stat
+import struct
+import subprocess
+import sys
+import threading
+import time
+import unicodedata
+import zlib
+
+HOME = Path('/home/seven')
+USER = 1000
+STATE = Path("/home/.seven-antivirus")
+DB = Path('/var/lib/clamav')
+CONTROL = '/run/seven-antivirus/control.sock'
+CLAMD = '/run/seven-clamd/clamd.sock'
+DOCS = ('Documentos', 'Documents', 'Área de Trabalho', 'Desktop')
+ROOTS = DOCS + ('Downloads', 'Pictures', 'Imagens', '.config/autostart',
+                '.local/share/applications', '.local/share/seven-mail')
+DOCUMENT = {'.doc', '.docx', '.odt', '.ods', '.odp', '.txt', '.rtf', '.md', '.csv',
+            '.pdf', '.ppt', '.pptx', '.xls', '.xlsx', '.jpg', '.jpeg', '.png', '.webp'}
+MIB = 1024 ** 2
+READ = os.O_RDONLY | os.O_CLOEXEC | os.O_NOFOLLOW | os.O_NONBLOCK
+libc = ctypes.CDLL(None, use_errno=True)
+lock = threading.RLock()
+jobs = queue.Queue(2048)
+stats = dict(engine=False, version='', signatures=0, updated=0, database='missing',
+             realtime=False, behavior=False, watched=0, scanned=0, blocked=0,
+             errors=0, job='', gate=False, frozen=False)
+changes = {}
+engine_up = threading.Event()
+rescan = threading.Event()
+last_update = -99999
+frozen_until = 0
+local_alert = 0
+
+def result(message, code=0):
+    return dict(ok=code == 0, message=message, code=code)
+
+def setup():
+    global conn, frozen_until
+    STATE.mkdir(mode=0o700, parents=True, exist_ok=True)
+    if STATE.is_symlink() or STATE.stat().st_uid != os.getuid():
+        raise PermissionError("Diretório de segurança inválido.")
+    os.chmod(STATE, 0o700)
+    conn = sqlite3.connect(STATE / 'index.db', check_same_thread=False, isolation_level=None)
+    conn.row_factory = sqlite3.Row
+    conn.executescript('''
+        CREATE TABLE IF NOT EXISTS items(id TEXT PRIMARY KEY, kind TEXT, path TEXT,
+            reason TEXT, time INTEGER, size INTEGER, digest TEXT);
+        CREATE TABLE IF NOT EXISTS events(time INTEGER, kind TEXT, message TEXT);
+        CREATE TABLE IF NOT EXISTS settings(name TEXT PRIMARY KEY, value INTEGER);
+    ''')
+    row = conn.execute("SELECT value FROM settings WHERE name='freeze'").fetchone()
+    frozen_until = row[0] if row else 0
+    # These staging files have never been visible in the user's home.
+    for path in STATE.glob('restore-*'):
+        if path.is_file():
+            path.unlink()
+        elif path.is_dir():
+            with contextlib.suppress(OSError):
+                path.rmdir()
+    # Preserve interrupted quarantine operations, including their metadata.
+    for row in conn.execute("SELECT * FROM items WHERE kind='pending'").fetchall():
+        if (STATE / row['id']).is_file():
+            conn.execute("UPDATE items SET kind='quarantine' WHERE id=?", (row['id'],))
+        else:
+            conn.execute("DELETE FROM items WHERE id=?", (row['id'],))
+
+def label(s):
+    return ''.join(c if c.isprintable() else '�' for c in str(s))[:290]
+
+def pulse(kind):
+    if kind not in ('quarantine','blocked','behavior','warning','alert'):
+        return
+    target = Path(CONTROL).with_name('pulse')
+    staged = target.with_suffix('.tmp')
+    with contextlib.suppress(OSError):
+        staged.write_text(f"{secrets.token_hex(8)} {kind if kind != 'alert' else 'warning'}\n")
+        staged.chmod(0o644)
+        staged.replace(target)
+
+
+def event(kind, message):
+    with lock:
+        if kind == 'error':
+            stats['errors'] += 1
+        pulse(kind)
+        try:
+            conn.execute('INSERT INTO events VALUES(?,?,?)', (int(time.time()), kind, label(message)))
+            conn.execute('DELETE FROM events WHERE rowid <= (SELECT max(rowid)-250 FROM events)')
+        except (sqlite3.Error, OSError):
+            stats['errors'] += 1
+            print('Falha ao gravar o histórico de segurança.', file=sys.stderr)
+
+def status():
+    with lock:
+        data = dict(stats)
+        if rescan.is_set() or stats.get('rechecking'):
+            data['realtime'] = False
+        data.update(result('Estado da proteção'))
+        data['frozen'] = time.time() < frozen_until
+        for group in ('quarantine', 'backups'):
+            rows = conn.execute('SELECT id,path,reason,time,size FROM items WHERE kind=? ORDER BY rowid DESC LIMIT 500', (group,))
+            data[group] = [dict(item, path=label(item['path'])[:200]) for item in rows]
+        data['events'] = list(map(dict, conn.execute('SELECT * FROM events ORDER BY rowid DESC LIMIT 45')))
+        return data
+
+def engine(command, fd=None):
+    with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as sock:
+        sock.settimeout(52 if fd is not None else 4)
+        sock.connect(CLAMD)
+        sock.sendall(b'z' + command + b'\0')
+        if fd is not None:
+            sock.sendmsg([b'\0'], [(socket.SOL_SOCKET, socket.SCM_RIGHTS, array.array('i', [fd]))])
+        answer = bytearray()
+        while len(answer) < 4096:
+            part = sock.recv(4096)
+            if not part:
+                break
+            answer.extend(part)
+            if b'\0' in answer:
+                return bytes(answer).split(b'\0', 1)[0].decode('utf8', 'replace')
+        raise OSError('Resposta incompleta do ClamAV')
+
+def heartbeat():
+    while True:
+        current = dict(engine=False, database='missing', updated=0, signatures=0, version='',
+                       gate=Path('/run/seven-execguard/ready').is_file())
+        try:
+            version = engine(b'VERSION').split('/')
+            if version[0].startswith('ClamAV '):
+                current.update(engine=True, version=version[0].split(' ')[1], database='local')
+                count = stamp = 0
+                for name in ('main', 'bytecode', 'daily'):
+                    if name == 'bytecode' and not any((DB / ('bytecode.' + ext)).is_file() for ext in ('cld','cvd')):
+                        continue
+                    path = next(p for p in (DB / (name + '.cld'), DB / (name + '.cvd')) if p.is_file())
+                    with path.open('rb') as f:
+                        fields = f.read(512).strip().split(b':')
+                    count += int(fields[3])
+                    if name == 'daily' and int(version[1]) == int(fields[2]):
+                        stamp = int(fields[8])
+                if stamp:
+                    current.update(signatures=count, updated=stamp,
+                                   database='official' if -86400 < time.time()-stamp < 7*86400 else 'stale')
+        except (StopIteration, IndexError, ValueError, OSError):
+            pass
+        with lock:
+            if current['engine'] != stats['engine']:
+                event('info' if current['engine'] else 'warning',
+                      'ClamAV conectado.' if current['engine'] else 'ClamAV indisponível. Verificações pendentes.')
+            stats.update(current)
+            (engine_up.set if current['engine'] else engine_up.clear)()
+        time.sleep(6)
+
+def allowed(path):
+    return path.is_absolute() and path.is_relative_to(HOME) and '..' not in path.parts and len(str(path).encode()) < 4000
+
+@contextlib.contextmanager
+def folder(path):
+    if not allowed(path):
+        raise ValueError('Caminho inválido.')
+    descriptor = os.open(HOME, READ | os.O_DIRECTORY)
+    try:
+        for name in path.relative_to(HOME).parts:
+            child = os.open(name, READ | os.O_DIRECTORY, dir_fd=descriptor)
+            os.close(descriptor)
+            descriptor = child
+        yield descriptor
+    finally:
+        os.close(descriptor)
+
+def identity(s):
+    return s.st_dev, s.st_ino, s.st_size, s.st_ctime_ns, s.st_mtime_ns, s.st_uid
+
+def matches(fd, path):
+    return os.readlink('/proc/self/fd/%d' % fd) == str(path)
+
+def readfile(fd, limit):
+    blocks = []
+    offset = 0
+    while offset <= limit:
+        block = os.pread(fd, min(262144, limit + 1 - offset), offset)
+        if not block:
+            return b''.join(blocks)
+        blocks.append(block)
+        offset += len(block)
+    raise ValueError('Tamanho excedido.')
+
+def inspect(fd, path):
+    if os.fstat(fd).st_size > 128*MIB:
+        return 2, 'Arquivo acima do limite de 128 MiB.'
+    try:
+        # Reopen through procfs to avoid sharing the caller's file offset.
+        with open('/proc/self/fd/%d' % fd, 'rb') as source:
+            answer = engine(b'FILDES', source.fileno())
+    except OSError:
+        return 2, 'ClamAV indisponível ou tempo de verificação excedido.'
+    if answer.endswith(' FOUND'):
+        verdict = answer.split(': ', 1)[-1][:-6]
+        if verdict.startswith(('Heuristics.Limits.Exceeded', 'Heuristics.Encrypted')):
+            return 2, 'Conteúdo criptografado ou limite de análise atingido.'
+        if verdict.startswith('PUA.'):
+            event('alert', 'Aplicativo potencialmente indesejado • ' + label(verdict)[:90])
+            return 2, 'Aplicativo potencialmente indesejado. Confira a procedência.'
+        return 1, label(verdict)[:90]
+    if not answer.endswith(': OK'):
+        return 2, 'O mecanismo não concluiu a análise.'
+    # Additional high-confidence desktop lures. Never execute or source the input.
+    suffix = path.suffix.lower()
+    sample = os.pread(fd, 8192, 0)
+    disguised = re.search(r'\.(?:pdf|docx?|xlsx?|png|jpg|txt|zip)\.(?:desktop|exe|scr|sh|msi|js)$', path.name, re.I)
+    if (disguised or any(unicodedata.bidirectional(c) in ('RLO','LRO','RLE','LRE') for c in path.name)) and (
+            sample.startswith((b'MZ', b'\x7fELF', b'#!')) or b'[Desktop Entry]' in sample):
+        return 1, 'Seven Guard · executável disfarçado'
+    if suffix == '.desktop' and re.search(br'(?im)^Exec=.*\b(?:curl|wget)\b[^\n]*\|\s*(?:ba|da|z)?sh\b', sample):
+        return 1, 'Seven Guard · atalho com execução remota'
+    return 0, 'Nenhuma ameaça detectada.'
+
+def isolate(fd, path, before, reason):
+    if not allowed(path) or before.st_uid != USER or before.st_nlink != 1:
+        return False
+    with folder(path.parent) as parent, lock:
+        if conn.execute("SELECT count(*) FROM items WHERE kind='quarantine'").fetchone()[0] >= 95:
+            event('warning', 'Quarentena cheia. Revise os itens isolados.')
+            return False
+        check = os.stat(path.name, dir_fd=parent, follow_symlinks=False)
+        if not matches(fd, path) or identity(before) != identity(check):
+            return False
+        item = secrets.token_hex(16)
+        target = STATE / item
+        conn.execute('INSERT INTO items VALUES(?,?,?,?,?,?,?)',
+                     (item, 'pending', str(path), reason, int(time.time()), before.st_size, ''))
+        try:
+            os.rename(path.name, target, src_dir_fd=parent)
+        except OSError as ex:
+            print("Falha ao mover ao cofre, errno", ex.errno, file=sys.stderr)
+            if ex.errno == errno.EXDEV:
+                event('warning', 'A quarentena exige a mesma partição que o arquivo.')
+            conn.execute('DELETE FROM items WHERE id=?', (item,))
+            return False
+        if not os.path.samestat(before, target.lstat()):
+            # A concurrent replacement must never be deleted or followed.
+            if libc.renameat2(-100, os.fsencode(target), parent, os.fsencode(path.name), 1) == 0:
+                conn.execute('DELETE FROM items WHERE id=?', (item,))
+            event('error', 'O arquivo mudou durante o isolamento. Revisão necessária.')
+            return False
+        os.fchmod(fd, 0o600)
+        os.fchown(fd, os.getuid(), os.getgid())
+        conn.execute("UPDATE items SET kind='quarantine' WHERE id=?", (item,))
+        event('quarantine', f'{path.name} • {reason}')
+        return True
+
+def protected(path):
+    if not allowed(path):
+        return False
+    parts = path.relative_to(HOME).parts
+    return (len(parts) > 1 and parts[0] in DOCS and path.suffix.lower() in DOCUMENT
+            and not any(p.startswith('.') for p in parts))
+
+def burst(path):
+    global frozen_until
+    if not protected(path):
+        return
+    now = time.time()
+    with lock:
+        if not conn.execute("SELECT 1 FROM items WHERE kind='backups' AND path=?", (str(path),)).fetchone():
+            return
+        for old in list(changes):
+            if changes[old] < now - 10:
+                changes.pop(old)
+        changes[path] = now
+        if len(changes) >= 12:
+            if now >= frozen_until:
+                event('behavior', 'Alterações em massa. Versões anteriores protegidas por 30 minutos após a última sequência.')
+            if frozen_until < now + 1795:
+                frozen_until = int(now + 1800)
+                conn.execute("REPLACE INTO settings VALUES('freeze',?)", (frozen_until,))
+
+def enough_space(size):
+    usage = shutil.disk_usage(STATE)
+    if usage.total:
+        return usage.free >= 96*MIB + size
+    # The Live ISO runs in ramfs, whose statfs reports zero for all blocks.
+    # Reserve memory for the desktop and the next engine operation.
+    for line in Path('/proc/meminfo').read_text().splitlines():
+        if line.startswith('MemAvailable:'):
+            return int(line.split()[1])*1024 >= 320*MIB + size
+    return False
+
+
+def backup(fd, path, before):
+    if not protected(path) or before.st_size > 8*MIB or before.st_nlink != 1 or not before.st_size:
+        return
+    if time.time() < frozen_until:
+        return
+    content = readfile(fd, 8*MIB)
+    digest = hashlib.sha256(content).hexdigest()
+    with lock:
+        if time.time() < frozen_until or identity(before) != identity(os.fstat(fd)):
+            return
+        prior = conn.execute("SELECT id,digest FROM items WHERE path=? AND kind='backups' ORDER BY rowid DESC",
+                             (str(path),)).fetchall()
+        if prior and prior[0]['digest'] == digest:
+            return
+        if not enough_space(len(content)):
+            event('warning', 'Pouco espaço para proteger novas versões.')
+            return
+        item = secrets.token_hex(16)
+        with (STATE / item).open('xb') as f:
+            os.fchmod(f.fileno(), 0o600)
+            f.write(content)
+            f.flush()
+            os.fsync(f.fileno())
+        conn.execute('INSERT INTO items VALUES(?,?,?,?,?,?,?)',
+                     (item, 'backups', str(path), '', int(time.time()), len(content), digest))
+        for row in prior[2:]:
+            remove(row['id'])
+        while True:
+            total, count = conn.execute("SELECT sum(size),count(*) FROM items WHERE kind='backups'").fetchone()
+            if total <= 256*MIB and count <= 500:
+                break
+            remove(conn.execute("SELECT id FROM items WHERE kind='backups' ORDER BY rowid LIMIT 1").fetchone()[0])
+
+def remove(item):
+    (STATE / item).unlink(missing_ok=True)
+    conn.execute('DELETE FROM items WHERE id=?', (item,))
+
+def restore(action, item):
+    if not re.fullmatch('[a-f0-9]{32}', item):
+        return result('Identificador inválido.', 2)
+    kind = 'backups' if action == 'recover' else 'quarantine'
+    with lock:
+        row = conn.execute('SELECT * FROM items WHERE id=? AND kind=?', (item, kind)).fetchone()
+        if not row:
+            return result('Item não localizado.', 2)
+        if action == 'delete':
+            remove(item)
+            event('delete', 'Item da quarentena excluído.')
+            return result('Excluído da quarentena.')
+        fd = os.open(STATE / item, READ)
+    try:
+        path = Path(row['path'])
+        before = os.fstat(fd)
+        if not stat.S_ISREG(before.st_mode) or before.st_size != row['size']:
+            return result('Falha de integridade.', 2)
+        code, reason = inspect(fd, path)
+        if code:
+            return result('Restauração recusada. ' + reason, code)
+        target = HOME / 'Recuperados'
+        if not target.exists():
+            temporary = STATE / ('restore-' + secrets.token_hex(16))
+            temporary.mkdir(mode=0o700)
+            try:
+                os.chown(temporary, USER, USER)
+                with folder(HOME) as homefd:
+                    if libc.renameat2(-100, os.fsencode(temporary), homefd, b'Recuperados', 1) != 0:
+                        return result('Não foi possível criar Recuperados.', 2)
+            finally:
+                if temporary.exists():
+                    temporary.rmdir()
+        with folder(target) as directory, lock:
+            if not conn.execute('SELECT 1 FROM items WHERE id=?', (item,)).fetchone():
+                return result('Item não disponível.', 2)
+            if os.fstat(directory).st_uid != USER or identity(before) != identity(os.fstat(fd)):
+                return result('Destino ou arquivo alterado.', 2)
+            # Never overwrite, restore executable permissions or write back to autostart.
+            name = item[:10] + '-' + os.fsencode(path.name)[:180].decode('utf-8','ignore')
+            if action == 'restore':
+                name += '.recuperado'
+            # Publish only complete copies. Keep quarantine intact on any failure.
+            staged = STATE / ('restore-' + secrets.token_hex(16))
+            try:
+                digest = hashlib.sha256()
+                with staged.open('xb') as dest:
+                    for offset in range(0, before.st_size, MIB):
+                        chunk = os.pread(fd, MIB, offset)
+                        digest.update(chunk)
+                        dest.write(chunk)
+                    dest.flush()
+                    if (dest.tell() != before.st_size or identity(before) != identity(os.fstat(fd))
+                            or (row['digest'] and digest.hexdigest() != row['digest'])):
+                        return result('Falha de integridade. A versão original foi preservada.', 2)
+                    os.fchmod(dest.fileno(), 0o600)
+                    os.fchown(dest.fileno(), USER, USER)
+                    os.fsync(dest.fileno())
+                if libc.renameat2(-100, os.fsencode(staged), directory, os.fsencode(name), 1) != 0:
+                    if ctypes.get_errno() == errno.EEXIST:
+                        return result('Já existe uma cópia em Recuperados.', 2)
+                    return result('Destino indisponível ou em outra partição. A versão foi mantida.', 2)
+                os.fsync(directory)
+            finally:
+                staged.unlink(missing_ok=True)
+            if action == 'restore':
+                remove(item)
+            note = 'Cópia salva em Recuperados/' + name
+            event(action, note)
+            return result(label(note))
+    finally:
+        os.close(fd)
+
+def check(fd, save=False):
+    before = os.fstat(fd)
+    mode = fcntl.fcntl(fd, fcntl.F_GETFL)
+    if not stat.S_ISREG(before.st_mode) or mode & os.O_PATH or (mode & os.O_ACCMODE) == os.O_WRONLY:
+        return result('Arquivo inválido.', 2)
+    path = Path(os.readlink('/proc/self/fd/%d' % fd))
+    code, reason = inspect(fd, path)
+    if code != 1 and (identity(os.fstat(fd)) != identity(before) or not matches(fd, path)):
+        return result('Arquivo alterado durante a análise.', 2)
+    with lock:
+        stats['scanned'] += 1
+    if code == 1:
+        with lock:
+            stats['blocked'] += 1
+        try:
+            isolated = isolate(fd, path, before, reason)
+        except (OSError, ValueError, sqlite3.Error):
+            isolated = False
+        if not isolated:
+            # Never downgrade a positive verdict to "inconclusive" on storage failure.
+            with contextlib.suppress(sqlite3.Error, OSError, ValueError):
+                event('blocked', f'{path.name} • {reason} • não isolado')
+        return result(('Em quarentena. ' if isolated else 'Ameaça detectada, sem isolamento. ') + reason, 1)
+    if code == 2:
+        event('error', f'{path.name} • {reason}')
+    elif save and before.st_uid == USER:
+        backup(fd, path, before)
+    return result(reason, code)
+
+def visit(path):
+    if not allowed(path) or path == HOME:
+        return 2
+    with folder(path.parent) as directory:
+        before = os.stat(path.name, dir_fd=directory, follow_symlinks=False)
+        if not stat.S_ISREG(before.st_mode) or before.st_uid != USER:
+            return 2
+        fd = os.open(path.name, READ, dir_fd=directory)
+    try:
+        if identity(before) != identity(os.fstat(fd)) or not matches(fd, path):
+            return 2
+        return check(fd, True)['code']
+    finally:
+        os.close(fd)
+
+def children(path):
+    with folder(path) as directory, os.scandir(directory) as entries:
+        for entry in entries:
+            if entry.is_dir(follow_symlinks=False):
+                yield path / entry.name, True
+            elif entry.is_file(follow_symlinks=False):
+                yield path / entry.name, False
+
+def manual(action, start):
+    total = [0, 0, 0]
+    try:
+        todo = [HOME / name for name in ROOTS] if action == 'quick' else [start]
+        while todo:
+            path = todo.pop()
+            try:
+                try:
+                    for child, directory in children(path):
+                        if directory:
+                            todo.append(child)
+                        else:
+                            try:
+                                total[visit(child)] += 1
+                            except (ValueError, OSError):
+                                total[2] += 1
+                except NotADirectoryError:
+                    total[visit(path)] += 1
+            except FileNotFoundError:
+                if action != 'quick':
+                    total[2] += 1
+            except (OSError, ValueError):
+                total[2] += 1
+        event('scan', 'Verificação concluída • %d sem detecção, %d alertas, %d inconclusivos.' % tuple(total))
+    finally:
+        with lock:
+            stats['job'] = ''
+
+def update():
+    try:
+        if subprocess.run(['/usr/libexec/seven-av-online'], timeout=5).returncode:
+            event('warning', 'Sem rota de rede. Conecte o Seven à internet para atualizar a base.')
+            return
+        completed = subprocess.run(['/usr/bin/systemctl', 'start', 'seven-freshclam.service'],
+                                   capture_output=True, timeout=1250)
+        if completed.returncode:
+            raise OSError()
+        event('update', 'Verificação de assinaturas concluída.')
+    except (OSError, subprocess.TimeoutExpired):
+        event('error', 'Falha na atualização. Confira a conexão e tente mais tarde.')
+    finally:
+        with lock:
+            stats['job'] = ''
+
+def dispatch(action, arg, fds):
+    global last_update
+    if action == 'status':
+        return status()
+    if action == 'check' and len(fds) == 1:
+        if not engine_up.wait(8):
+            return result('O mecanismo está iniciando ou indisponível.', 2)
+        return check(fds[0])
+    if action in ('restore', 'recover', 'delete'):
+        return restore(action, arg)
+    tasks = {'quick':'Verificação rápida', 'full':'Verificação completa',
+             'scan':'Verificação personalizada', 'update':'Atualizando assinaturas'}
+    if action not in tasks:
+        return result('Comando inválido.', 2)
+    with lock:
+        if stats['job']:
+            return result('Já há uma tarefa em execução.', 2)
+        if action == 'update':
+            if time.monotonic()-last_update < 900:
+                return result('Aguarde 15 minutos entre consultas manuais.', 2)
+            last_update = time.monotonic()
+            worker = threading.Thread(target=update, daemon=True)
+        else:
+            if not stats['engine']:
+                return result('Aguarde o ClamAV iniciar.', 2)
+            start = Path(arg) if action == 'scan' else HOME
+            if not allowed(start):
+                return result('Selecione um caminho da sua pasta pessoal.', 2)
+            worker = threading.Thread(target=manual, args=(action, start), daemon=True)
+        stats['job'] = tasks[action]
+        worker.start()
+    return result(tasks[action] + ' em andamento.')
+
+def consume():
+    while True:
+        path = jobs.get()
+        engine_up.wait()
+        try:
+            visit(path)
+        except (FileNotFoundError, NotADirectoryError):
+            pass
+        except (OSError, ValueError, sqlite3.Error):
+            event('error', 'Não foi possível analisar ' + label(path.name))
+        finally:
+            jobs.task_done()
+
+def enqueue(path):
+    global local_alert
+    try:
+        jobs.put_nowait(path)
+    except queue.Full:
+        rescan.set()
+        if time.monotonic() > local_alert:
+            event('warning', 'Fila cheia. As pastas serão verificadas novamente.')
+            local_alert = time.monotonic()+60
+
+def reconcile():
+    while True:
+        rescan.wait()
+        engine_up.wait()
+        jobs.join()
+        # Keep status partial until a pass completes without another overflow.
+        with lock:
+            stats['rechecking'] = True
+            rescan.clear()
+        todo = [HOME / name for name in ROOTS]
+        while todo:
+            try:
+                for path, nested in children(todo.pop()):
+                    if nested:
+                        todo.append(path)
+                    else:
+                        jobs.put(path)
+            except (OSError, ValueError):
+                continue
+        jobs.join()
+        with lock:
+            stats['rechecking'] = False
+        event('scan', 'Revisão das pastas monitoradas concluída.')
+
+
+def watch():
+    close_write, moved_in, created = 8, 128, 256
+    moved_out, deleted, self_event = 64, 512, 1024 | 2048
+    directory, ignored, overflow = 0x40000000, 0x8000, 0x4000
+    mask = close_write | moved_in | created | moved_out | deleted | self_event
+    fd = libc.inotify_init1(os.O_CLOEXEC)
+    if fd < 0:
+        raise OSError('inotify')
+    paths = {}
+    roots = tuple(HOME / name for name in ROOTS)
+    def scope(path):
+        return any(path.is_relative_to(root) for root in roots)
+    def attach(path, scan):
+        todo = [path]
+        while todo:
+            p = todo.pop()
+            try:
+                with folder(p) as d:
+                    wd = libc.inotify_add_watch(fd, os.fsencode('/proc/self/fd/%d' % d), mask)
+                    if wd < 0 or len(paths) > 8192:
+                        raise RuntimeError('Limite de monitoramento')
+                    paths[wd] = p
+                if not scope(p):
+                    todo.extend({p / root.relative_to(p).parts[0] for root in roots if root.is_relative_to(p)})
+                    continue
+                for child, is_dir in children(p):
+                    if is_dir:
+                        todo.append(child)
+                    elif scan:
+                        enqueue(child)
+            except (OSError, ValueError):
+                continue
+    def refresh():
+        with lock:
+            stats['watched'] = sum(scope(path) for path in paths.values())
+            stats['realtime'] = HOME in paths.values()
+            stats['behavior'] = stats['realtime']
+    try:
+        attach(HOME, True)
+        refresh()
+        if not paths:
+            raise RuntimeError('home')
+        while True:
+            data = os.read(fd, 65536)
+            pos = 0
+            while pos < len(data):
+                wd, flags, cookie, size = struct.unpack_from('iIII', data, pos)
+                pos += 16
+                name = os.fsdecode(data[pos:pos+size].split(b'\0')[0])
+                pos += size
+                if flags & overflow:
+                    event('warning', 'Limite de eventos. Recadastrando pastas e arquivos.')
+                    return
+                base = paths.get(wd)
+                if base is None:
+                    continue
+                if flags & (ignored | self_event):
+                    paths.pop(wd, None)
+                    if not flags & ignored:
+                        libc.inotify_rm_watch(fd, wd)
+                    refresh()
+                    if base == HOME:
+                        return
+                    continue
+                path = base / name
+                if flags & directory:
+                    if flags & (moved_out | deleted):
+                        for key, old in list(paths.items()):
+                            if old.is_relative_to(path):
+                                paths.pop(key, None)
+                                libc.inotify_rm_watch(fd, key)
+                    if flags & (created | moved_in) and (scope(path) or any(root.is_relative_to(path) for root in roots)):
+                        attach(path, True)
+                    refresh()
+                elif scope(path) and name:
+                    if flags & (close_write | moved_in | moved_out | deleted):
+                        burst(path)
+                    if flags & (close_write | moved_in):
+                        enqueue(path)
+    finally:
+        os.close(fd)
+
+def monitor():
+    while True:
+        try:
+            watch()
+        except (OSError, RuntimeError, ValueError, sqlite3.Error):
+            event('error', 'Monitoramento interrompido. Nova tentativa em instantes.')
+        with lock:
+            stats.update(realtime=False, behavior=False, watched=0)
+        time.sleep(4)
+
+def processes():
+    """Best-effort telemetry. Do not retain arguments or kill by name."""
+    seen = set()
+    while True:
+        current = set()
+        for proc in Path('/proc').iterdir():
+            if not proc.name.isdigit():
+                continue
+            try:
+                if proc.stat().st_uid != USER:
+                    continue
+                with (proc / 'cmdline').open('rb') as f:
+                    args = f.read(4096)
+                if not args:
+                    continue
+                # The broker needs no ptrace capability. argv[0] is advisory only.
+                exe = Path(os.fsdecode(args.split(b'\0', 1)[0]))
+                key = (proc.name, exe)
+                current.add(key)
+                if key in seen:
+                    continue
+                if allowed(exe) and any(exe.is_relative_to(HOME / root) for root in ROOTS):
+                    event('info', f'Execução em pasta monitorada • {exe.name}')
+                    enqueue(exe)
+                if exe.name in ('bash','sh','dash','zsh','python3','python3.13'):
+                    if re.search(br'\b(?:curl|wget)\b.*\|\s*(?:ba|da|z)?sh\b', args.replace(b'\0', b' ')):
+                        event('alert', 'Processo suspeito • download conectado a um interpretador.')
+            except (ValueError, OSError):
+                continue
+        seen = current
+        time.sleep(3)
+
+clients = threading.BoundedSemaphore(10)
+def serve(peer):
+    fds = array.array('i')
+    try:
+        peer.settimeout(4)
+        _, uid, _ = struct.unpack('3i', peer.getsockopt(socket.SOL_SOCKET, socket.SO_PEERCRED, 12))
+        if uid not in (0, USER):
+            return
+        data, ancillary, flags, _ = peer.recvmsg(16384, socket.CMSG_SPACE(16), socket.MSG_CMSG_CLOEXEC)
+        for level, kind, body in ancillary:
+            if level == socket.SOL_SOCKET and kind == socket.SCM_RIGHTS:
+                fds.frombytes(body)
+        if flags & (socket.MSG_TRUNC | socket.MSG_CTRUNC):
+            raise ValueError()
+        req = json.loads(data)
+        if not isinstance(req, dict) or not isinstance(req.get('action'), str) or not isinstance(req.get('arg',''), str):
+            raise ValueError()
+        answer = dispatch(req['action'], req.get('arg',''), fds)
+        encoded = json.dumps(answer, ensure_ascii=False).encode('utf-8','replace')
+        if len(encoded) > 165000:
+            encoded = b'SGZ1' + zlib.compress(encoded, 3)
+        peer.sendall(encoded)
+    except (OSError, ValueError, sqlite3.Error, RecursionError):
+        with contextlib.suppress(OSError):
+            peer.sendall(json.dumps(result('Operação não concluída.', 2)).encode())
+    finally:
+        for fd in fds:
+            os.close(fd)
+        peer.close()
+        clients.release()
+
+def main():
+    os.umask(0o077)
+    setup()
+    def essential(target):
+        try:
+            target()
+        except Exception as error:
+            print(f"Falha no serviço ({type(error).__name__}). Reiniciando.", file=sys.stderr)
+            os._exit(1)
+    for target in (heartbeat, consume, consume, monitor, processes, reconcile):
+        threading.Thread(target=essential, args=(target,), daemon=True).start()
+    with socket.socket(socket.AF_UNIX, socket.SOCK_SEQPACKET) as server:
+        Path(CONTROL).unlink(missing_ok=True)
+        server.bind(CONTROL)
+        os.chown(CONTROL, os.getuid(), USER)
+        os.chmod(CONTROL, 0o660)
+        server.listen(24)
+        while True:
+            clients.acquire()
+            peer, _ = server.accept()
+            threading.Thread(target=serve, args=(peer,), daemon=True).start()
+
+if __name__ == '__main__':
+    main()

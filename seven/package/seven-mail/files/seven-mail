@@ -17,6 +17,7 @@ import re
 import smtplib
 import ssl
 import stat
+import subprocess
 import sys
 import tempfile
 import threading
@@ -214,6 +215,30 @@ class PlainHTML(HTMLParser):
 
 def safe_name(name):
     return re.sub(r"[^\w .()+-]", "_", clean(name, 96)).strip(". ") or "anexo"
+
+
+def check_attachment(name, data):
+    """Scan a private copy. The final file is always made from the same immutable bytes."""
+    scanner = "/usr/bin/seven-scan"
+    if not os.path.lexists(scanner):
+        return None
+    with tempfile.TemporaryDirectory(prefix=".seven-mail-", dir=Path.home()) as folder:
+        sample = Path(folder) / safe_name(name)
+        write_attachment(sample, data)
+        try:
+            result = subprocess.run([scanner, "--check", sample], stdin=subprocess.DEVNULL,
+                                    stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=180)
+        except (OSError, subprocess.TimeoutExpired):
+            return 2
+        if result.returncode == 1:
+            raise MailError("O Seven Guard bloqueou este anexo. Nenhuma cópia foi salva.")
+        return 0 if result.returncode == 0 else 2
+
+
+def write_attachment(path, data):
+    fd = os.open(path, os.O_CREAT | os.O_EXCL | os.O_WRONLY | os.O_NOFOLLOW, 0o600)
+    with os.fdopen(fd, "wb") as out:
+        out.write(data)
 
 
 def parse_letter(data, summary=False):
@@ -645,7 +670,7 @@ class MailWindow:
         self.identity.set_vexpand(not attached)
         self.identity.set_valign(Gtk.Align.END)
 
-    def task(self, operation, done, progress, sending=False):
+    def task(self, operation, done, progress, sending=False, finish_on_close=False):
         if self.busy:
             return
         self.busy = True
@@ -678,7 +703,7 @@ class MailWindow:
             else:
                 GLib.idle_add(finish, result, "")
 
-        threading.Thread(target=worker, daemon=True).start()
+        threading.Thread(target=worker, daemon=not finish_on_close).start()
 
     def page(self, title):
         for item in self.pane.get_children():
@@ -882,13 +907,23 @@ class MailWindow:
             dialog.destroy()
         path = choose(self.window, name + ".anexo")
         if path:
-            try:
-                fd = os.open(path, os.O_CREAT | os.O_EXCL | os.O_WRONLY | os.O_NOFOLLOW, 0o600)
-                with os.fdopen(fd, "wb") as out:
-                    out.write(data)
-                self.note("Cópia salva em " + str(path))
-            except OSError as error:
-                self.note(error_message(error), True)
+            self.save_checked_attachment(path, name, data)
+
+    def save_checked_attachment(self, path, name, data):
+        def checked(verdict):
+            if verdict == 2 and not confirm(self.window, "Verificação inconclusiva",
+                    "O Seven Guard não conseguiu verificar o anexo. Salve somente se confiar na origem.",
+                    "Salvar mesmo assim"):
+                self.note("Anexo não salvo.")
+                return
+            self.task(lambda: write_attachment(path, data),
+                      lambda _: self.note(("Cópia não verificada salva em " if verdict == 2 else
+                                           "Cópia salva em ") + str(path), verdict == 2), "Salvando anexo…",
+                      finish_on_close=True)
+
+        # Let the worker clean up its private copy if the window closes during a scan.
+        self.task(lambda: check_attachment(name, data), checked, "Seven Guard está verificando o anexo…",
+                  finish_on_close=True)
 
     def reply(self):
         if not self.current or not self.current.reply:

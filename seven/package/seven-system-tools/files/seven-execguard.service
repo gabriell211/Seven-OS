@@ -1,0 +1,30 @@
+[Unit]
+Description=Seven Guard • Verificação antes da execução em pastas pessoais
+After=local-fs.target seven-antivirus.service
+Wants=seven-antivirus.service
+
+[Service]
+ExecStart=/usr/bin/python3 -I -B /usr/libexec/seven-execguard
+Restart=always
+RestartSec=3
+RuntimeDirectory=seven-execguard
+RuntimeDirectoryMode=0755
+UMask=0077
+NoNewPrivileges=yes
+CapabilityBoundingSet=CAP_SYS_ADMIN CAP_DAC_READ_SEARCH
+ProtectSystem=strict
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+PrivateDevices=yes
+PrivateTmp=yes
+RestrictAddressFamilies=AF_UNIX
+RestrictNamespaces=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+LimitNOFILE=12288
+TasksMax=12
+MemoryMax=128M
+
+[Install]
+WantedBy=multi-user.target

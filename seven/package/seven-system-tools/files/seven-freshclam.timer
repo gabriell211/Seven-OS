@@ -1,0 +1,8 @@
+[Unit]
+Description=Seven Guard • Verificar novas assinaturas a cada duas horas
+[Timer]
+OnBootSec=4min
+OnUnitActiveSec=2h
+RandomizedDelaySec=5min
+[Install]
+WantedBy=timers.target

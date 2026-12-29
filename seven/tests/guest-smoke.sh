@@ -10,6 +10,7 @@ failure() {
     echo "SEVEN_BOOT_FAILED $mode"
     journalctl -b --no-pager -u seven-desktop.service -n 60 || true
     journalctl -b --no-pager -u seven-guard.service -u seven-guard-control.service -n 30 || true
+    journalctl -b --no-pager -u seven-antivirus -u seven-execguard -u seven-clamd -n 40 || true
     systemctl --failed --no-pager || true
     systemctl poweroff --no-block || true
 }
@@ -189,6 +190,26 @@ as_seven /bin/sh /usr/libexec/seven-check-apps
 ready
 [ "$(systemctl show -p InvocationID --value seven-desktop.service)" = "$session" ]
 echo "SEVEN_DESKTOP_OK $mode"
+if [ -x /usr/bin/seven-scan ]; then
+    # On TCG the first database load can outlast the rest of the desktop boot.
+    as_seven /usr/bin/python3 -I -u - <<'PY'
+import json, subprocess, time
+deadline = time.monotonic() + 1600
+while time.monotonic() < deadline:
+    state = json.loads(subprocess.run(["seven-scan","--json","status"],capture_output=True).stdout)
+    if (state.get("engine") and state.get("realtime") and state.get("gate")
+            and state.get("behavior") and state.get("signatures",0) > 3000000
+            and state.get("database") in ("official","stale")):
+        print("SEVEN_AV_READY",state["version"],state["signatures"],state["watched"])
+        break
+    time.sleep(8)
+else:
+    raise RuntimeError("Seven Guard did not become ready")
+PY
+    as_seven /usr/bin/seven-scan --check /usr/bin/true
+    systemctl is-active --quiet seven-freshclam.timer
+    echo "SEVEN_AV_BOOT_OK $mode"
+fi
 if [ "$mode" = disk ]; then
     [ -c /dev/ntsync ]
     [ -f /proc/sys/fs/binfmt_misc/seven-pe ]

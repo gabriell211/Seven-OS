@@ -42,6 +42,25 @@ check_file /usr/bin/seven-files "Seven Files"
 check_file /usr/bin/seven-settings "Seven Settings"
 check_file /usr/bin/seven-store "Seven Store"
 check_file /usr/bin/seven-guard "Seven Guard"
+if [ -x /usr/bin/seven-scan ]; then
+    for component in seven-antivirus.service seven-clamd.service seven-execguard.service seven-freshclam.timer; do
+        if systemctl is-active --quiet "$component"; then
+            ok "$component"
+        else
+            warning "$component indisponível"
+        fi
+    done
+    if /usr/bin/seven-scan --json status | /usr/bin/python3 -I -c '
+import json, sys
+s=json.load(sys.stdin)
+print("Seven Guard • ClamAV",s.get("version") or "iniciando", "•", s.get("watched",0),"pastas")
+sys.exit(0 if all(s.get(k) for k in ("engine","realtime","behavior","gate")) and s.get("database") == "official" else 1)
+'; then
+        ok "Antivírus e monitoramento"
+    else
+        warning "Consulte o estado da proteção na Central do Seven Guard"
+    fi
+fi
 if systemctl is-active --quiet seven-guard.service && systemctl is-active --quiet seven-guard-control.service; then
 	ok "Seven Guard services"
 else

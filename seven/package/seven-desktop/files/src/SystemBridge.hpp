@@ -93,6 +93,7 @@ public:
 
 signals:
     void androidRequested();
+    void guardAlert(const QString &kind);
     void metricsChanged();
     void operationFailed(const QString &message);
     void powerPendingChanged();
