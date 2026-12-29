@@ -18,6 +18,8 @@ class SystemInfo final : public SystemBridge
     Q_PROPERTY(QVariantList networkInterfaces READ networkInterfaces NOTIFY networkInterfacesChanged)
     Q_PROPERTY(QString platform READ platform CONSTANT)
     Q_PROPERTY(QString account READ account CONSTANT)
+    Q_PROPERTY(bool hasWindowsComponents READ hasWindowsComponents CONSTANT)
+    Q_PROPERTY(int visualCppProgress READ visualCppProgress NOTIFY visualCppChanged)
 
 public:
     explicit SystemInfo(QObject *parent = nullptr);
@@ -39,14 +41,20 @@ public:
     Q_INVOKABLE void refresh();
     Q_INVOKABLE void refreshInterfaces();
     Q_INVOKABLE bool installWindows(const QUrl &url);
+    bool hasWindowsComponents() const;
+    int visualCppProgress() const { return m_visualCppProgress; }
+    Q_INVOKABLE void installVisualCpp(const QUrl &url, const QString &arch);
 
 signals:
     void guardChanged();
     void changed();
     void networkInterfacesChanged();
+    void visualCppChanged();
+    void visualCppFinished(const QString &message, bool failed);
 
 private:
     bool m_guardBusy{false};
+    int m_visualCppProgress{-1};
     QVariantMap m_guard;
     QString m_guardError;
     QString m_uptime;

@@ -11,7 +11,12 @@ mkdir -p "$build/logs"
 tmp="$(mktemp -d "$build/test-install.XXXXXXXX")"
 trap 'rm -rf -- "$tmp"' EXIT
 tmp="$(realpath "$tmp")"
-for file in seven-os-live.iso seven-initramfs.cpio.gz seven-kernel; do
+case "${SEVEN_LIVE_COMPRESSION:-gzip}" in
+    gzip) initrd=seven-initramfs.cpio.gz ;;
+    zstd) initrd=seven-initramfs.cpio.zst ;;
+    *) exit 2 ;;
+esac
+for file in seven-os-live.iso "$initrd" seven-kernel; do
     [[ -s "$images/$file" ]]
 done
 mkdir -p "$tmp/inject/etc/systemd/system/multi-user.target.wants" "$tmp/inject/usr/libexec" "$tmp/images"
@@ -90,7 +95,7 @@ install -m 0644 "$here/guard-center-guest.py" "$tmp/inject/usr/libexec/seven-cen
 install -m 0644 "$here/guard-av-guest.py" "$tmp/inject/usr/libexec/seven-av-qa"
 install -m 0644 "$here/mail-guest.py" "$tmp/inject/usr/libexec/seven-mail-qa"
 install -m 0644 "$here/guard-browser-guest.py" "$tmp/inject/usr/libexec/seven-browser-qa"
-cp "$images/seven-initramfs.cpio.gz" "$tmp/installer.gz"
+cp "$images/$initrd" "$tmp/installer.gz"
 (cd "$tmp/inject" && find . -mindepth 1 -print0 | cpio --null --quiet -o -H newc --owner=0:0 | gzip -1) >>"$tmp/installer.gz"
 # Use only file-backed devices in this private temporary directory.
 truncate -s 24G "$tmp/images/seven-os.img"

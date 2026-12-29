@@ -8,6 +8,10 @@ export PATH=/usr/bin:/bin
 unset SEVEN_WINDOWS_PREFIX SEVEN_WINDOWS_ARCH SEVEN_WINDOWS_WINE_BINARY SEVEN_WINE_BINARY
 unset WINEPREFIX WINEARCH WINEDEBUG
 export WINEDLLOVERRIDES='winemenubuilder.exe,mscoree,mshtml=d'
+if [ -x "$base/components/run-tests.sh" ]; then
+    # Exercise the shared offline Mono installation during creation of the prefix.
+    export WINEDLLOVERRIDES='winemenubuilder.exe,mshtml=d'
+fi
 umask 077
 work="$(mktemp -d /tmp/seven-wine.XXXXXXXX)"
 prefix=""
@@ -44,6 +48,10 @@ echo "Seven: running installed Win32 probe"
 seven-winexec "$installed" > "$work/pe32.out"
 pe32="$(cat "$work/pe32.out")"
 [ "$pe32" = SEVEN_PE32 ] || { echo "Missing Win32 output." >&2; exit 1; }
+
+if [ -x "$base/components/run-tests.sh" ]; then
+    SEVEN_WINDOWS_PREFIX="$prefix" "$base/components/run-tests.sh"
+fi
 
 trap - EXIT
 cleanup

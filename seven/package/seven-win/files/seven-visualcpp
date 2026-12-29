@@ -1,0 +1,161 @@
+#!/usr/bin/python3 -I
+# SPDX-License-Identifier: MIT
+"""Fetch the selected Microsoft Visual C++ installer for one Seven WinExec prefix."""
+import errno
+import hashlib
+from http.client import HTTPException
+import os
+from pathlib import Path
+import shutil
+import subprocess
+import sys
+import tempfile
+import urllib.request as http
+
+WINEXEC = "/usr/bin/seven-winexec"
+SCAN = "/usr/bin/seven-scan"
+MIB = 1024 ** 2
+# VS 2022 14.44.35211.0. The Microsoft CDN uses the SHA-256 in the path.
+# Review both signed installers together when updating these pins.
+BASE = "https://download.visualstudio.microsoft.com/download/pr/ced55bd0-7b56-4221-832d-ba87f2f40e8c/"
+PACKAGES = {
+    "x86": (13953392, "0c09f2611660441084ce0df425c51c11e147e6447963c3690f97e0b25c55ed64"),
+    "x64": (25635768, "cc0ff0eb1dc3f5188ae6300faef32bf5beeba4bdd6e8e445a9184072096b713b"),
+}
+
+
+class Failure(Exception):
+    pass
+
+
+class NoRedirect(http.HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        raise Failure("O endereço do instalador mudou. Confira se há uma nova versão do Seven OS.")
+
+
+def prefix_for(target, env):
+    if (not target.is_absolute() or target.suffix.lower() not in (".exe", ".msi")
+            or not target.is_file() or not os.access(target, os.R_OK)):
+        raise Failure("Escolha um arquivo EXE ou MSI local.")
+    try:
+        result = subprocess.run([WINEXEC, "--prefix", str(target)], env=env, timeout=20,
+                                stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+                                stderr=subprocess.DEVNULL, check=True)
+    except (OSError, subprocess.SubprocessError):
+        raise Failure("Não foi possível identificar o ambiente Windows do programa.")
+    path = os.fsdecode(result.stdout).removesuffix("\n")
+    if not path.startswith("/") or path == "/" or not path.isprintable():
+        raise Failure("O caminho do ambiente Windows é inválido.")
+    return Path(path)
+
+
+def check_space(prefix, volume):
+    # Wine creates a private WoW64 environment on first launch.
+    existing = (prefix / "system.reg").is_file()
+    minimum = (256 if existing else 2048) * MIB
+    usage = shutil.disk_usage(volume)
+    if not usage.total:  # Live ramfs has no block counts.
+        available = next((int(line.split()[1]) * 1024 for line in
+                          Path("/proc/meminfo").read_text().splitlines()
+                          if line.startswith("MemAvailable:")), 0)
+        if available < minimum + 384 * MIB:
+            raise Failure("Memória insuficiente na sessão Live para preparar o Visual C++.")
+    elif usage.free < minimum:
+        needed = "256 MiB" if existing else "2 GiB"
+        raise Failure(f"Libere pelo menos {needed} para preparar o Visual C++.")
+
+
+def download(arch, path):
+    size, digest = PACKAGES[arch]
+    url = BASE + digest.upper() + "/" + path.name
+    client = http.build_opener(NoRedirect())
+    client.addheaders = [("User-Agent", "SevenStore/1")]
+    print(0, flush=True)
+    received = progress = 0
+    with client.open(url, timeout=35) as src, path.open("xb") as dst:
+        if (src.status != 200 or src.url != url
+                or src.headers.get("Content-Length", str(size)) != str(size)):
+            raise Failure("A Microsoft não retornou o instalador esperado.")
+        while block := src.read(128 * 1024):
+            received += len(block)
+            if received > size:
+                raise Failure("Tamanho inesperado do instalador.")
+            dst.write(block)
+            percent = min(99, received * 100 // size)
+            if percent > progress:
+                progress = percent
+                print(percent, flush=True)
+        dst.flush()
+        os.fsync(dst.fileno())
+        os.fchmod(dst.fileno(), 0o400)
+        stamp = os.fstat(dst.fileno())
+    with path.open("rb") as source:
+        if stamp.st_size != size or hashlib.file_digest(source, "sha256").hexdigest() != digest:
+            raise Failure("A integridade do instalador do Visual C++ não foi confirmada.")
+    return stamp
+
+
+def scan(path, stamp):
+    try:
+        verdict = subprocess.run([SCAN, "--check", str(path)], timeout=110,
+                                 stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                                 stderr=subprocess.DEVNULL).returncode
+    except (OSError, subprocess.TimeoutExpired):
+        verdict = 2
+    if verdict == 1:
+        raise Failure("O Seven Guard bloqueou o instalador do Visual C++.")
+    if verdict:
+        raise Failure("O Seven Guard não concluiu a análise. Tente novamente.")
+    current = path.lstat()
+    if not os.path.samestat(stamp, current) or stamp.st_ctime_ns != current.st_ctime_ns:
+        raise Failure("O instalador mudou durante a análise. Tente novamente.")
+
+
+def run(args):
+    if len(args) != 2 or args[0] not in PACKAGES:
+        raise Failure("Escolha x86 ou x64 e o programa que precisa do Visual C++.")
+    if os.geteuid() == 0 or os.getuid() != os.geteuid():
+        raise Failure("Abra a Seven Store em uma sessão de usuário.")
+    arch, target = args
+    env = os.environ.copy()
+    for key in ("WINEPREFIX", "SEVEN_WINDOWS_PREFIX"):
+        env.pop(key, None)
+    prefix = prefix_for(Path(target), env)
+    if not os.access(SCAN, os.X_OK):
+        raise Failure("O Seven Guard precisa estar disponível para analisar o instalador.")
+    volume = prefix
+    while not volume.is_dir() and volume != volume.parent:
+        volume = volume.parent
+    check_space(prefix, volume)
+    # A private, empty working directory also keeps unrelated DLLs out of the search path.
+    with tempfile.TemporaryDirectory(prefix=".seven-vcpp-", dir=volume) as work:
+        path = Path(work) / f"VC_redist.{arch}.exe"
+        stamp = download(arch, path)
+        scan(path, stamp)
+        print(100, flush=True)
+        # Keep the installer available until Wine exits. The user handles Microsoft's
+        # license and setup UI. The selected program itself is never launched here.
+        result = subprocess.run([WINEXEC, "--x11", str(path)], cwd=work,
+                                env=dict(env, SEVEN_WINDOWS_PREFIX=str(prefix)),
+                                stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                                stderr=subprocess.DEVNULL)
+        if result.returncode:
+            raise Failure("O instalador do Visual C++ foi cancelado ou não pôde concluir.")
+
+
+def main(args):
+    try:
+        run(args)
+        return 0
+    except Failure as error:
+        print(error, flush=True)
+    except (HTTPException, OSError, ValueError) as error:
+        if getattr(error, "errno", None) in (errno.ENOSPC, errno.EDQUOT):
+            print("Espaço insuficiente para preparar o Visual C++.", flush=True)
+        else:
+            print("Não foi possível preparar o Visual C++. Confira a conexão e tente novamente.", flush=True)
+    return 1
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

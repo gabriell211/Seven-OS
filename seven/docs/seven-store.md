@@ -41,3 +41,11 @@ Clique com o botão direito sobre o ícone de uma janela na barra de tarefas par
 No modo Live, um perfil vazio recebe um cofre temporário criptografado. O sistema gera a senha em memória e a descarta ao desligar. Ao instalar em disco, mantenha a senha do cofre em local seguro. O sistema pode pedir que você crie ou desbloqueie esse cofre antes de armazenar dados de contas. O Seven Mail e os navegadores podem compartilhar o cofre já desbloqueado da sessão. Senhas de sites, contas e sessões de acesso remoto continuam sob controle de cada serviço.
 
 O Seven Desk só é instalado após conferir a integridade do arquivo e receber um resultado de análise sem detecções. Se a base de proteção ainda estiver carregando, o instalador aguarda por até dois minutos para tentar outra vez. Uma análise inconclusiva impede a instalação.
+
+## Aplicativos .NET Framework e Visual C++
+
+Na imagem Aura para PC, a opção **Apps Windows** usa um ambiente do Wine para cada instalador ou executável. Selecione o arquivo original ou um executável que já esteja dentro da instalação. Em **Iniciar com Wine**, as bibliotecas de compatibilidade de 32 e 64 bits estão disponíveis sem download. Para aplicativos feitos com .NET Framework, a imagem inclui o [Wine Mono](https://github.com/wine-mono/wine-mono/releases/tag/wine-mono-10.4.1). A implementação cobre parte das APIs até o .NET Framework 4.8.1. Aplicativos que exigem recursos específicos da Microsoft, WPF ou versões modernas do .NET podem não funcionar.
+
+Se o programa exigir o pacote Visual C++ v14 original, escolha **Microsoft Visual C++ · 32 bits** ou **Microsoft Visual C++ · 64 bits** de acordo com a arquitetura do programa, mesmo em um PC de 64 bits. Clique em **Baixar e abrir**. O Seven baixa o instalador da Microsoft, confere o tamanho e o SHA-256 do pacote e aguarda o Seven Guard liberar o arquivo. Siga as instruções da Microsoft e depois escolha **Iniciar com Wine**. Se o programa precisar de ambas as arquiteturas, repita com o outro pacote para o mesmo programa. Um instalador local diferente pode ter outro ambiente.
+
+O pacote Visual C++ é opcional e requer internet. Os instaladores proprietários da Microsoft não acompanham a mídia. O instalador do .NET Framework para Windows não faz parte deste fluxo. O Wine não é uma barreira de segurança. Alguns programas podem acessar arquivos da sua conta.

@@ -17,7 +17,12 @@ done
 for module in modinfo.sh linux.mod iso9660.mod normal.mod; do
     [[ -f "$GRUB_DIR/$module" ]] || die "Missing $GRUB_DIR/$module"
 done
-for file in seven-kernel seven-initramfs.cpio.gz seven-os.img seven-os.img.sha256; do
+case "${SEVEN_LIVE_COMPRESSION:-gzip}" in
+    gzip) initrd=seven-initramfs.cpio.gz ;;
+    zstd) initrd=seven-initramfs.cpio.zst ;;
+    *) die "Unsupported initramfs compression" ;;
+esac
+for file in seven-kernel "$initrd" seven-os.img seven-os.img.sha256; do
     [[ -s "$IMAGES/$file" ]] || die "Missing input: $file"
 done
 
@@ -25,9 +30,9 @@ staging="$(mktemp -d "$BUILD_ROOT/iso.XXXXXXXX")"
 trap 'rm -rf "$staging"' EXIT
 mkdir -p "$staging/root/boot/grub" "$staging/root/seven"
 # Use hard links under the same build root to avoid duplicating multi-GB files.
-ln "$IMAGES"/{seven-kernel,seven-initramfs.cpio.gz} "$staging/root/boot/"
+ln "$IMAGES/seven-kernel" "$IMAGES/$initrd" "$staging/root/boot/"
 ln "$IMAGES"/seven-os.img{,.sha256} "$staging/root/seven/"
-cp "$SEVEN_DIR/board/seven/grub-live.cfg" "$staging/root/boot/grub/grub.cfg"
+sed "s/seven-initramfs[.]cpio[.]gz/$initrd/g" "$SEVEN_DIR/board/seven/grub-live.cfg" >"$staging/root/boot/grub/grub.cfg"
 # A missing host font should not make locally built media unbootable.
 font=/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf
 mono=/usr/share/fonts/truetype/dejavu/DejaVuSansMono.ttf
