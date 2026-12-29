@@ -61,9 +61,9 @@ finally:
 print("SEVEN_POINTER_OK")
 
 
-def check_frame(app_id, left, top):
-    # The same portrait buffer must be centered by its own size for Waydroid.
-    # A normal client still starts under the compositor's caption and border.
+def check_frame(app_id, left, top, toggle=False):
+    # A client-decorated portrait window is centered at its buffer size.
+    # Bare Seven windows still receive the compositor's caption and border.
     client = subprocess.Popen([sys.argv[1], app_id], stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True)
     try:
         read(client, "")
@@ -72,6 +72,17 @@ def check_frame(app_id, left, top):
             input_event("mousemove", left + x, top + y)
             snap = read(client)
             assert snap.inside and (snap.x, snap.y) == (x, y), (app_id, snap)
+        if toggle:
+            # Toggle the Seven frame twice using this window's dock menu.
+            for left, top in ((110, 65), (438, 78)):
+                input_event("mousemove", 845, 746, "click", 3)
+                time.sleep(.22)
+                input_event("mousemove", 820, 625, "click", 1)
+                time.sleep(.22)
+                input_event("mousemove", left + 30, top + 40)
+                snap = read(client)
+                assert snap.inside and (snap.x, snap.y) == (30, 40), (app_id, snap)
+            print("SEVEN_FRAME_TOGGLE_OK")
         read(client, "destroy")
     finally:
         client.stdin.close()
@@ -80,4 +91,17 @@ def check_frame(app_id, left, top):
 
 
 check_frame("os.seven.prova", 110, 65)
+check_frame("seven-mail", 438, 78)
+check_frame("seven-text", 110, 65)
+check_frame("Xwayland", 110, 65)
 check_frame("waydroid.os.seven.prova", 438, 78)
+# Generic xdg clients are responsible for their own frame by default, even
+# without a desktop entry or an app ID. No title match is required.
+check_frame("", 438, 78)
+check_frame("org.example.unknown", 438, 78, toggle=True)
+check_frame("org.example.unknown", 438, 78)
+check_frame("google-chrome", 438, 78)
+check_frame("Brave-browser", 438, 78)
+check_frame("Code", 438, 78)
+check_frame("com.microsoft.VSCode", 438, 78)
+check_frame("code-example", 438, 78)

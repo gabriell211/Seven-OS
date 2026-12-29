@@ -200,8 +200,25 @@ def download(temp, name, size, digest, url):
         header = stream.read(20)
     if header[:11] != b"\x7fELF\x02\x01\x01\x00AI\x02" or header[18:] != b"\x3e\x00":
         raise Failure("O pacote do Seven Desk não é compatível com este sistema.")
-    if subprocess.run([SCAN, "--check", str(archive)], timeout=90, stdin=subprocess.DEVNULL,
-                      stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL).returncode:
+    # A cold Live boot can still be loading the signed databases. Only retry
+    # the explicit startup response. Never retry a verdict or an analysis error.
+    deadline = time.monotonic() + 120
+    while True:
+        checked = subprocess.run([SCAN, "--json", "--check", str(archive)], timeout=90,
+                                 stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+                                 stderr=subprocess.DEVNULL)
+        try:
+            report = json.loads(checked.stdout)
+        except (TypeError, ValueError):
+            report = None
+        if isinstance(report, dict):
+            if checked.returncode == 0 and report.get("ok") is True and report.get("code") == 0:
+                break
+            if (checked.returncode == 2 and report.get("starting") is True
+                    and time.monotonic() < deadline):
+                progress("download", size, size)
+                time.sleep(2)
+                continue
         raise Failure("O Seven Guard não liberou o Seven Desk. Confira a proteção e tente novamente.")
     # The old installation stays usable until the complete new record is atomically published.
     progress("installing", size, size)

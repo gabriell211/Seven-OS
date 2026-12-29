@@ -1,8 +1,11 @@
 #include "SevenIconBridge.hpp"
 #include <QBuffer>
+#include <QDir>
+#include <QFile>
 #include <QImage>
 #include <QIcon>
 #include <QRegularExpression>
+#include <QtWaylandCompositor/QWaylandClient>
 #include <QtWaylandCompositor/QWaylandCompositor>
 #include <QtWaylandCompositor/QWaylandSurface>
 #include <QtWaylandCompositor/QWaylandXdgToplevel>
@@ -43,11 +46,21 @@ Icon *writable(wl_resource *res) {
     return nullptr;
 }
 
+bool validIconName(const QString &name) {
+    static const QRegularExpression valid(QStringLiteral("\\A[A-Za-z0-9_][A-Za-z0-9._-]{0,126}\\z"));
+    return valid.match(name).hasMatch();
+}
+
+QString iconData(const QImage &image) {
+    QBuffer stream;
+    if (image.isNull() || !stream.open(QIODevice::WriteOnly) || !image.save(&stream, "PNG")) return {};
+    return QStringLiteral("data:image/png;base64,") + QString::fromLatin1(stream.data().toBase64());
+}
+
 void setName(wl_client *, wl_resource *res, const char *name) {
     if (auto *icon = writable(res)) {
-        static const QRegularExpression valid(QStringLiteral("\\A[A-Za-z0-9_][A-Za-z0-9._-]{0,126}\\z"));
         const QString input = QString::fromUtf8(name);
-        icon->name = valid.match(input).hasMatch() ? input : QString();
+        icon->name = validIconName(input) ? input : QString();
     }
 }
 void addBuffer(wl_client *, wl_resource *res, wl_resource *buffer, int scale) {
@@ -102,13 +115,72 @@ void setIcon(wl_client *, wl_resource *manager, wl_resource *toplevel, wl_resour
         QImage image = icon->image;
         if (image.isNull() && !icon->name.isEmpty())
             image = QIcon::fromTheme(icon->name).pixmap(48,48).toImage();
-        QBuffer stream;
-        if (!image.isNull() && stream.open(QIODevice::WriteOnly) && image.save(&stream, "PNG"))
-            data = QStringLiteral("data:image/png;base64,") + QString::fromLatin1(stream.data().toBase64());
+        data = iconData(image);
     }
     static_cast<SevenIconBridge *>(wl_resource_get_user_data(manager))->stage(window, data);
 }
 const struct xdg_toplevel_icon_manager_v1_interface operations = {destroy, createIcon, setIcon};
+}
+
+QString SevenIconBridge::applicationIcon(const QString &appId) const {
+    if (!validIconName(appId)) return {};
+    auto name = appId.endsWith(".desktop") ? appId.chopped(8) : appId;
+    if (name.compare("steamwebhelper", Qt::CaseInsensitive) == 0 ||
+        name.compare("steamwebhelper.exe", Qt::CaseInsensitive) == 0)
+        name = QStringLiteral("steam");
+    // A bare theme name or one of the bundled Store icons. Never accept an
+    // external file path, a URL, or instructions from a desktop entry.
+    const auto resource = QStringLiteral(":/seven/store-icons/") + name.toLower() + ".svg";
+    if (QFile::exists(resource)) return "qrc" + resource;
+    auto icon = QIcon::fromTheme(name);
+    if (icon.isNull() && name != name.toLower()) icon = QIcon::fromTheme(name.toLower());
+    return iconData(icon.pixmap(64, 64).toImage());
+}
+
+QString SevenIconBridge::windowProduct(QObject *object, const QString &appId) const {
+    // Presentation only. App IDs and process arguments never authorize actions,
+    // name a file to load or decide which program to launch.
+    auto *window = qobject_cast<QWaylandXdgToplevel *>(object);
+    auto *surface = window && window->xdgSurface() ? window->xdgSurface()->surface() : nullptr;
+    const auto *client = surface ? surface->client() : nullptr;
+    if (!client) return {};
+    const auto proc = QStringLiteral("/proc/%1/").arg(client->processId());
+    const auto executable = QFile::symLinkTarget(proc + "exe");
+    if (executable == "/usr/libexec/seven-x11/xwayland-satellite") {
+        QFile cmdline(proc + "cmdline");
+        if (!cmdline.open(QIODevice::ReadOnly)) return {};
+        const auto label = cmdline.read(128).split('\0').value(0);
+        if (label == "seven-x11-anydesk") return "anydesk";
+        if (label == "seven-x11-teamviewer") return "teamviewer";
+        if (label == "seven-x11-seven-desk") return "seven-desk";
+        return {};
+    }
+    if (executable.endsWith("/Xwayland")) {
+        // Only the three private displays created by seven-win-x11 --native.
+        // Read the option value, never the authority file or its contents.
+        QFile cmdline(proc + "cmdline");
+        if (!cmdline.open(QIODevice::ReadOnly)) return "xwayland";
+        const auto args = cmdline.read(8192).split('\0');
+        const auto auth = args.indexOf("-auth");
+        if (auth < 0 || auth + 1 >= args.size()) return "xwayland";
+        static const QRegularExpression path(QStringLiteral(
+            R"(/seven-x11-(anydesk|teamviewer|seven-desk)-[a-zA-Z0-9_-]{6,32}/\.Xauthority\z)"));
+        const auto match = path.match(QString::fromUtf8(args.at(auth + 1)));
+        return match.hasMatch() ? QStringLiteral("xwayland:") + match.captured(1) : QStringLiteral("xwayland");
+    }
+    if (executable.startsWith(QDir::homePath() + "/.local/share/seven/seven-desk/")
+            && (executable.endsWith("/rustdesk") || executable.endsWith("/AppRun")))
+        return "seven-desk";
+    if (executable == "/opt/google/chrome/chrome") return "google-chrome-stable";
+    if (executable == "/opt/brave.com/brave/brave") return "brave-browser";
+    if (executable == "/usr/share/code/code") return "code";
+    const auto id = appId.toLower();
+    if (id == "google-chrome" || id == "google-chrome-stable" || id == "com.google.chrome")
+        return "google-chrome-stable";
+    if (id == "brave-browser" || id == "brave-browser-stable" || id == "com.brave.browser")
+        return "brave-browser";
+    if (id == "code" || id == "com.microsoft.vscode" || id == "com.visualstudio.code") return "code";
+    return {};
 }
 
 void SevenIconBridge::attach(QWaylandCompositor *compositor) {

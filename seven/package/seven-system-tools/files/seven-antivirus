@@ -126,7 +126,7 @@ def status():
 
 def engine(command, fd=None):
     with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as sock:
-        sock.settimeout(52 if fd is not None else 4)
+        sock.settimeout(76 if fd is not None else 4)
         sock.connect(CLAMD)
         sock.sendall(b'z' + command + b'\0')
         if fd is not None:
@@ -520,7 +520,7 @@ def dispatch(action, arg, fds):
         return status()
     if action == 'check' and len(fds) == 1:
         if not engine_up.wait(8):
-            return result('O mecanismo está iniciando ou indisponível.', 2)
+            return dict(result('O mecanismo está iniciando ou indisponível.', 2), starting=True)
         return check(fds[0])
     if action in ('restore', 'recover', 'delete'):
         return restore(action, arg)

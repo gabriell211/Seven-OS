@@ -29,3 +29,15 @@ A imagem do Cloud usa o repositório principal de pacotes da base do sistema e s
 Para preparar a árvore de montagem, compile seven-store e seven-games e execute `seven/package/seven-system-tools/install-catalog.sh` com a raiz de destino. Execute `python3 seven/tests/test-seven-catalog.py` para conferir a política. A distribuição de referência baseada em Buildroot sem gerenciador de pacotes continua com a lista de aplicativos locais.
 
 O cliente padrão de e-mail na imagem do Cloud é o [Seven Mail oficial](https://github.com/gabriell211/Seven-Mail/releases/tag/v1.1.4). O script `seven/scripts/install-seven-mail-release.sh` recebe a pasta de destino e o pacote amd64, confere seu SHA-256 e instala o executável original e os ícones. O sistema precisa das bibliotecas GTK 3, WebKitGTK 4.1 e de integração com a bandeja. A associação de mailto e EML utiliza o atalho seven-mail.desktop.
+
+## Janelas e senhas
+
+A barra de tarefas usa os ícones da loja para as janelas do Chrome, Brave e Visual Studio Code quando o cliente não fornece um ícone próprio. As janelas que desenham seus controles podem ser minimizadas, maximizadas, restauradas ou fechadas também pelo menu da barra. A identificação do aplicativo serve apenas para apresentação.
+
+O Seven OS Aura usa o Xwayland Satellite para integrar programas X11 à área de trabalho. As janelas do mesmo aplicativo podem ser movidas separadamente. Cada aplicativo aberto pelo lançador recebe uma conexão X11 local com autorização privada. O Seven Desk usa os próprios controles de janela. O sistema não adiciona uma barra de rolagem à direita. O conteúdo do programa pode ter sua própria rolagem.
+
+Clique com o botão direito sobre o ícone de uma janela na barra de tarefas para minimizar, maximizar ou restaurar a janela. Se um aplicativo antigo precisar de controles extras, o mesmo menu permite mostrar ou ocultar a moldura do sistema para aquela janela.
+
+No modo Live, um perfil vazio recebe um cofre temporário criptografado. O sistema gera a senha em memória e a descarta ao desligar. Ao instalar em disco, mantenha a senha do cofre em local seguro. O sistema pode pedir que você crie ou desbloqueie esse cofre antes de armazenar dados de contas. O Seven Mail e os navegadores podem compartilhar o cofre já desbloqueado da sessão. Senhas de sites, contas e sessões de acesso remoto continuam sob controle de cada serviço.
+
+O Seven Desk só é instalado após conferir a integridade do arquivo e receber um resultado de análise sem detecções. Se a base de proteção ainda estiver carregando, o instalador aguarda por até dois minutos para tentar outra vez. Uma análise inconclusiva impede a instalação.

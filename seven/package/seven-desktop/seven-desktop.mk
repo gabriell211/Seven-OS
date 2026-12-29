@@ -10,6 +10,7 @@ SEVEN_DESKTOP_SITE_METHOD = local
 SEVEN_DESKTOP_LICENSE = MIT
 SEVEN_DESKTOP_LICENSE_FILES = LICENSE
 SEVEN_DESKTOP_DEPENDENCIES = host-pkgconf host-wayland wayland qt6base qt6declarative qt6wayland qt6svg dbus pipewire wireplumber
+SEVEN_DESKTOP_CONF_OPTS += -DSEVEN_VENDOR_ICON_DIR=$(BR2_EXTERNAL_SEVEN_PATH)/package/seven-core-apps/files/store-icons
 
 define SEVEN_DESKTOP_USERS
 	- - video -1 - - - - -
@@ -24,6 +25,8 @@ endef
 define SEVEN_DESKTOP_INSTALL_SESSION
 	$(INSTALL) -D -m 0755 $(@D)/seven-session \
 		$(TARGET_DIR)/usr/bin/seven-session
+	$(INSTALL) -D -m 0755 $(@D)/seven-live-keyring \
+		$(TARGET_DIR)/usr/libexec/seven-live-keyring
 endef
 SEVEN_DESKTOP_POST_INSTALL_TARGET_HOOKS += SEVEN_DESKTOP_INSTALL_SESSION
 
@@ -32,7 +35,15 @@ define SEVEN_DESKTOP_INSTALL_INIT_SYSV
 		$(TARGET_DIR)/etc/init.d/S70seven-desktop
 endef
 
+ifeq ($(BR2_PACKAGE_LINUX_PAM)$(BR2_PACKAGE_SYSTEMD_LOGIND),yy)
+define SEVEN_DESKTOP_INSTALL_SEAT
+	$(INSTALL) -D -m 0644 $(@D)/seven-desktop.pam $(TARGET_DIR)/etc/pam.d/seven-desktop
+	$(INSTALL) -D -m 0644 $(@D)/seat.conf $(TARGET_DIR)/usr/lib/systemd/system/seven-desktop.service.d/seat.conf
+endef
+endif
+
 define SEVEN_DESKTOP_INSTALL_INIT_SYSTEMD
+	$(SEVEN_DESKTOP_INSTALL_SEAT)
 	$(INSTALL) -D -m 0644 $(@D)/seven-session-runtime.service \
 		$(TARGET_DIR)/usr/lib/systemd/system/seven-session-runtime.service
 	$(INSTALL) -D -m 0644 $(@D)/seven-desktop.service \

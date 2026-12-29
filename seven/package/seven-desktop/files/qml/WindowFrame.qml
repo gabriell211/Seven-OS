@@ -18,20 +18,45 @@ Item {
     readonly property bool expanded: maximized || fullscreen
     readonly property bool current: host.activeFrame === frame
     readonly property var toplevel: client ? client.toplevel : null
-    readonly property string clientIcon: toplevel && typeof SevenIcons !== "undefined"
-                                         ? SevenIcons.iconFor(toplevel, SevenIcons.revision) : ""
-    // The GTK windows of Mail and the system keyring prompt include
-    // their own title bar and transparent shadow in the committed surface.
-    readonly property bool gtkFrame: !!toplevel && toplevel.decorationMode !== XdgToplevel.ServerSideDecoration
-                                     && (toplevel.appId === "seven-mail" || toplevel.appId === "gcr-prompter")
-    // Wine and Waydroid also provide their own caption and controls.
-    readonly property bool clientFrame: gtkFrame || (!!toplevel && toplevel.decorationMode !== XdgToplevel.ServerSideDecoration
-                                                    && (/\.exe$/i.test(toplevel.appId)
-                                                        || /^waydroid\..+/i.test(toplevel.appId)))
+    readonly property string identity: toplevel && typeof SevenIcons !== "undefined"
+                                       ? SevenIcons.windowProduct(toplevel, toplevel.appId) : ""
+    readonly property string product: identity.startsWith("xwayland:") ? identity.slice(9) : identity
+    readonly property string appId: toplevel ? toplevel.appId.toLowerCase() : ""
+    readonly property bool xDisplay: identity === "xwayland" || identity.startsWith("xwayland:") || appId === "xwayland"
+    readonly property string clientIcon: {
+        if (product && product !== "xwayland") return "qrc:/seven/store-icons/" + product + ".svg"
+        if (toplevel && typeof SevenIcons !== "undefined") {
+            const supplied = SevenIcons.iconFor(toplevel, SevenIcons.revision)
+            if (supplied) return supplied
+            if (!appKey && !xDisplay) {
+                const themed = SevenIcons.applicationIcon(toplevel.appId)
+                if (themed) return themed
+            }
+        }
+        if (appId === "seven-text") return "qrc:/seven/icons/file.svg"
+        return appKey ? host.icon(appKey) : host.glyph(xDisplay ? "windows" : "apps")
+    }
+    // Without a decoration negotiation, xdg-shell puts the client in charge.
+    // Seven's bare main windows and rootful Xwayland need compositor controls.
+    // An override only lasts for this toplevel and never changes other clients.
+    property int frameOverride: -1
+    readonly property bool bareWindow: xDisplay || (!!toplevel && !toplevel.parentToplevel && appId !== "seven-mail" &&
+        (appId === "seven-text" || appId === "seven-setup" || appId.startsWith("os.seven.")
+         || Object.keys(host.catalog).includes(appId)))
+    readonly property bool clientFrame: frameOverride >= 0 ? frameOverride === 0
+        : !!toplevel && !bareWindow && (product === "seven-desk"
+                                       || toplevel.decorationMode !== XdgToplevel.ServerSideDecoration)
+    // Toolkits create invisible helper surfaces for clipboard and tray events.
+    // A minimized window still has a buffer and must keep its task button.
+    readonly property bool taskVisible: !!view.surface && view.surface.hasContent
+                                        && view.width > 2 && view.height > 2
     readonly property bool nativeSize: clientFrame && !expanded && view.width > 0 && view.height > 0
-    readonly property string caption: toplevel ? (toplevel.title || toplevel.appId || "Aplicativo") : ""
+    readonly property string caption: product === "anydesk" ? "AnyDesk"
+                                      : product === "teamviewer" ? "TeamViewer"
+                                      : product === "seven-desk" ? "Seven Desk"
+                                      : toplevel ? (toplevel.title || toplevel.appId || "Aplicativo") : ""
     readonly property string appKey: {
-        const key = toplevel ? toplevel.appId.toLowerCase() : ""
+        const key = appId
         if (key.startsWith("waydroid.")) {
             // Keep the package ID's original case and only offer shortcuts for exported apps.
             const app = "android:" + toplevel.appId.slice(9)
@@ -56,8 +81,30 @@ Item {
         const size = Qt.size(Math.max(1, width), Math.max(1, height - titleBar.height))
         if (fullscreen) toplevel.sendFullscreen(size)
         else if (maximized) toplevel.sendMaximized(size)
-        else if (clientFrame) toplevel.sendUnmaximized()
+        else if (clientFrame && view.width <= parent.width && view.height <= parent.height)
+            toplevel.sendUnmaximized()
         else toplevel.sendUnmaximized(size)
+    }
+    // A persistent X11 helper may receive a larger buffer while its viewport
+    // still targets 1x1. Ask only on a size change that crosses the dock limit.
+    Connections {
+        target: view.surface
+        function onBufferSizeChanged() {
+            if (frame.product === "seven-desk") helperResize.restart()
+        }
+    }
+    Timer {
+        id: helperResize
+        interval: 45
+        onTriggered: {
+            const surface = view.surface
+            if (!surface || !surface.hasContent || !frame.toplevel || frame.expanded) return
+            const scale = Math.max(1, surface.bufferScale)
+            const w = Math.round(surface.bufferSize.width / scale)
+            const h = Math.round(surface.bufferSize.height / scale)
+            if (w < 1 || h < 1 || (w <= 2 || h <= 2) === (view.width <= 2 || view.height <= 2)) return
+            frame.toplevel.sendUnmaximized(Qt.size(w, h))
+        }
     }
     onWidthChanged: configureLater.restart()
     onHeightChanged: configureLater.restart()
@@ -79,7 +126,7 @@ Item {
         onPressedChanged: if (pressed && !frame.current) frame.host.activate(frame)
     }
     Repeater {
-        model: frame.expanded || frame.gtkFrame ? 0 : 4
+        model: frame.expanded || frame.clientFrame ? 0 : 4
         delegate: Rectangle {
             required property int index
             x: -1 - index * 3
@@ -155,7 +202,7 @@ Item {
     Rectangle {
         y: titleBar.height
         height: parent.height - y; width: parent.width
-        visible: !frame.gtkFrame
+        visible: !frame.clientFrame
         color: frame.host.light ? "#edf2fa" : "#101827"
     }
     ShellSurfaceItem {

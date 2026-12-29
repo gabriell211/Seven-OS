@@ -1,0 +1,7 @@
+#%PAM-1.0
+# Only open the session of the local account chosen by seven-desktop.service.
+# This stack must never be used to authenticate a password or change one.
+auth     requisite pam_deny.so
+account  required  pam_unix.so
+password requisite pam_deny.so
+session  required  pam_systemd.so type=wayland class=user desktop=Seven

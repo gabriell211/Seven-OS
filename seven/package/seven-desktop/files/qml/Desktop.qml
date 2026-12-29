@@ -40,7 +40,7 @@ FocusScope {
         let apps = SevenSystem.pinnedApps.map(key => ({key:key, frame:null}))
         for (let i = 0; i < frames.count; ++i) {
             let item = frames.itemAt(i)
-            if (!item) continue
+            if (!item || !item.taskVisible) continue
             let entry = apps.find(a => a.key === item.appKey && !a.frame)
             if (entry) entry.frame = item
             else apps.push({key:item.appKey, frame:item})
@@ -96,7 +96,7 @@ FocusScope {
         let next = null
         for (let i = 0; i < frames.count; ++i) {
             let frame = frames.itemAt(i)
-            if (frame && frame !== except && !frame.minimized && (!next || frame.z > next.z)) next = frame
+            if (frame && frame.taskVisible && frame !== except && !frame.minimized && (!next || frame.z > next.z)) next = frame
         }
         activeFrame = next
         if (!panel && next) next.focusClient()
@@ -109,7 +109,13 @@ FocusScope {
     function cycle() {
         if (!frames.count) return
         const current = activeFrame ? activeFrame.index : -1
-        activate(frames.itemAt((current + 1) % frames.count))
+        for (let step = 1; step <= frames.count; ++step) {
+            const candidate = frames.itemAt((current + step) % frames.count)
+            if (candidate && candidate.taskVisible) {
+                activate(candidate)
+                break
+            }
+        }
     }
     function showDesktop() {
         panel = ""
@@ -275,12 +281,16 @@ FocusScope {
             model: windows
             delegate: WindowFrame {
                 host: desk
+                onTaskVisibleChanged: {
+                    if (taskVisible && !minimized) desk.activate(this)
+                    else if (!taskVisible && desk.activeFrame === this) desk.nextVisible(this)
+                }
                 onDestroyedByClient: {
                     if (desk.activeFrame === this) desk.nextVisible(this)
                     if (index >= 0 && index < windows.count) windows.remove(index)
                 }
             }
-            onItemAdded: (i, frame) => { desk.revision++; desk.activate(frame) }
+            onItemAdded: (i, frame) => { desk.revision++; if (frame.taskVisible) desk.activate(frame) }
             onItemRemoved: desk.revision++
         }
     }
@@ -358,6 +368,38 @@ FocusScope {
             text: appActions.pinned ? "Desafixar da barra" : "Fixar na barra"
             visible: !!desk.catalog[appActions.key] && appActions.key !== "seven-guard"
             onClicked: { desk.panel = ""; desk.togglePin(appActions.key) }
+        }
+        MenuAction {
+            visible: !!appActions.frame
+            glyph: appActions.frame && appActions.frame.minimized ? "restore" : "minus"
+            text: appActions.frame && appActions.frame.minimized ? "Restaurar" : "Minimizar"
+            onClicked: {
+                desk.panel = ""
+                if (appActions.frame.minimized) desk.activate(appActions.frame)
+                else desk.minimize(appActions.frame)
+            }
+        }
+        MenuAction {
+            visible: !!appActions.frame && !appActions.frame.fullscreen
+            glyph: appActions.frame && appActions.frame.maximized ? "restore" : "maximize"
+            text: appActions.frame && appActions.frame.maximized ? "Restaurar tamanho" : "Maximizar"
+            onClicked: {
+                desk.activate(appActions.frame)
+                appActions.frame.maximized = !appActions.frame.maximized
+            }
+        }
+        MenuAction {
+            objectName: "appToggleFrame"
+            visible: !!appActions.frame && !appActions.frame.fullscreen
+            glyph: "windows"
+            text: appActions.frame && appActions.frame.clientFrame
+                  ? "Mostrar moldura do Seven" : "Ocultar moldura do Seven"
+            onClicked: {
+                const window = appActions.frame
+                if (!window) return
+                window.frameOverride = window.clientFrame ? 1 : 0
+                desk.activate(window)
+            }
         }
         MenuAction {
             glyph: "close"; text: "Fechar janela"; danger: true

@@ -1,0 +1,13 @@
+#!/bin/sh
+# Private PATH entry for xwayland-satellite, never used by ordinary programs.
+set -eu
+test -n "${XAUTHORITY:-}" && test -s "$XAUTHORITY" || exit 1
+set -- -auth "$XAUTHORITY" -nolisten tcp "$@"
+software=yes
+for node in /dev/dri/renderD*; do
+    if [ -r "$node" ] && [ -w "$node" ]; then software=no; break; fi
+done
+if [ "$software" = yes ] || [ "${LIBGL_ALWAYS_SOFTWARE:-0}" = 1 ]; then
+    set -- -shm "$@"
+fi
+exec /usr/bin/Xwayland "$@"

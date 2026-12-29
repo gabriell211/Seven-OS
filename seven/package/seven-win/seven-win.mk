@@ -14,6 +14,7 @@ SEVEN_WIN_LICENSE_FILES = LICENSE
 define SEVEN_WIN_INSTALL_TARGET_CMDS
 	$(INSTALL) -D -m 0644 $(BR2_EXTERNAL_SEVEN_PATH)/package/seven-desktop/files/wallpapers/aura.jpg $(TARGET_DIR)/usr/share/seven-win/aura.jpg
 	$(INSTALL) -D -m 0755 $(@D)/seven-win-x11 $(TARGET_DIR)/usr/libexec/seven-win-x11
+	$(INSTALL) -D -m 0755 $(@D)/Xwayland $(TARGET_DIR)/usr/libexec/seven-x11/Xwayland
 	$(INSTALL) -D -m 0755 $(@D)/seven-winexec \
 		$(TARGET_DIR)/usr/bin/seven-winexec
 	$(INSTALL) -D -m 0755 $(@D)/seven-wininstall \

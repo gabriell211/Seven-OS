@@ -5,8 +5,27 @@ set -eu
 export DISPLAY=:71 XAUTHORITY="$XDG_RUNTIME_DIR/Xauthority"
 umask 077
 touch "$XAUTHORITY"
-xauth add "$DISPLAY" MIT-MAGIC-COOKIE-1 "$(mcookie)"
-Xwayland "$DISPLAY" -geometry 1280x720 -nolisten tcp -auth "$XAUTHORITY" -noreset &
+cookie=$(mcookie)
+[ "${#cookie}" = 32 ] || exit 1
+printf 'add %s MIT-MAGIC-COOKIE-1 %s\n' "$DISPLAY" "$cookie" | xauth -q
+unset cookie
+[ -s "$XAUTHORITY" ] || exit 1
+
+x11=/usr/libexec/seven-x11
+integrated=false
+if [ -x "$x11/xwayland-satellite" ] && [ -x "$x11/Xwayland" ]; then
+    integrated=true
+    # Only the bridge sees the wrapper. Steam keeps the regular PATH, display
+    # and private cookie, without an extra window manager around its windows.
+    (
+        display=$DISPLAY
+        unset DISPLAY
+        export PATH="$x11:/usr/bin:/bin"
+        exec "$x11/xwayland-satellite" "$display"
+    ) &
+else
+    Xwayland "$DISPLAY" -geometry 1280x720 -nolisten tcp -auth "$XAUTHORITY" -noreset &
+fi
 server=$!
 cleanup() {
     if [ -n "${wm:-}" ]; then kill "$wm" 2>/dev/null || :; fi
@@ -27,6 +46,8 @@ unset WAYLAND_DISPLAY
 export XDG_SESSION_TYPE=x11 GDK_BACKEND=x11
 # GTK's installer dialog needs a software renderer in a VM without a GPU.
 if [ ! -d /dev/dri ]; then export GSK_RENDERER=cairo; fi
-openbox --sm-disable &
-wm=$!
+if [ "$integrated" = false ]; then
+    openbox --sm-disable &
+    wm=$!
+fi
 /usr/bin/steam -language brazilian

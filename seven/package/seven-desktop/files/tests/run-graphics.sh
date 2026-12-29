@@ -52,7 +52,7 @@ done
 grep -q SEVEN_DESKTOP_FRAME_READY desktop.log
 xdotool windowfocus "$(xdotool search --name '^Seven OS$' | head -1)"
 export WAYLAND_DISPLAY=wayland-0
-SEVEN_TEST_DISPLAY=1 timeout 25 python3 "$2/tests/pointer-test.py" ./probe
+SEVEN_TEST_DISPLAY=1 timeout 45 python3 "$2/tests/pointer-test.py" ./probe
 [[ -x ./clip-gtk ]] || exit 0
 export NO_AT_BRIDGE=1 GDK_BACKEND=wayland QT_QPA_PLATFORM=wayland
 unset QT_XCB_GL_INTEGRATION

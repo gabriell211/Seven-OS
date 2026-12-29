@@ -38,6 +38,7 @@ class Desk(unittest.TestCase):
         self.start(patch.dict(api, BASE=self.base, fetch=self.fetch, progress=self.trace))
         self.scan = self.start(patch.object(api["subprocess"], "run"))
         self.scan.return_value.returncode = 0
+        self.scan.return_value.stdout = b'{"ok":true,"code":0}'
         self.start_app = self.start(patch.object(api["subprocess"], "Popen"))
         self.start_app.return_value.wait.return_value = 0
 
@@ -84,7 +85,7 @@ class Desk(unittest.TestCase):
         self.assertTrue(run("install")["ok"])
         self.assertTrue(run("status")["installed"])
         self.assertEqual((self.base / self.filename).stat().st_mode & 0o777, 0o500)
-        self.assertEqual(self.scan.call_args.args[0][:2], ["/usr/bin/seven-scan", "--check"])
+        self.assertEqual(self.scan.call_args.args[0][:3], ["/usr/bin/seven-scan", "--json", "--check"])
         self.assertEqual(self.scan.call_count, 1)
         self.start_app.assert_not_called()
         old = self.base / self.filename
@@ -99,6 +100,24 @@ class Desk(unittest.TestCase):
         self.assertEqual(api["current"]()["version"], "1.6.0")
         self.assertEqual(self.scan.call_count, 2)
         self.start_app.assert_not_called()
+
+    def test_wait_for_engine_only_during_startup(self):
+        result = api["subprocess"].CompletedProcess
+        self.scan.side_effect = [result([], 2, b'{"ok":false,"code":2,"starting":true}'),
+                                 result([], 0, b'{"ok":true,"code":0}')]
+        with patch("time.sleep"):
+            self.assertTrue(run("install")["ok"])
+        self.assertEqual(self.scan.call_count, 2)
+
+    def test_no_release_without_an_explicit_clean_result(self):
+        for code, body in ((0, b"bad"), (0, b"{}"), (1, b'{"code":1,"ok":false}'),
+                           (2, b'{"code":2,"ok":false}')):
+            self.scan.return_value.returncode = code
+            self.scan.return_value.stdout = body
+            with self.assertRaisesRegex(Failure, "Seven Guard"):
+                run("install")
+            self.assertIsNone(api["current"]())
+        self.assertEqual(self.scan.call_count, 4)
 
     def test_cancel_at_boundaries(self):
         self.cancel = "preparing"

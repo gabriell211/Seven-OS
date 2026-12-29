@@ -1,0 +1,66 @@
+From: Seven OS contributors
+Subject: [PATCH] compositor: support rootless X11 clients on named outputs
+
+Advertise version 2 of xdg_wm_base. That version adds only the four
+optional tiled states. Keep xdg_popup at version 2 without reposition.
+
+Publish a persistent and unique name per output and implement release
+before advertising wl_output version 4. Newer clients can identify the
+monitor and older clients keep the existing bind sequence.
+
+--- a/src/compositor/extensions/qwaylandxdgshell.cpp
++++ b/src/compositor/extensions/qwaylandxdgshell.cpp
+@@ -177,7 +177,7 @@
+         qWarning() << "Failed to find QWaylandCompositor when initializing QWaylandXdgShell";
+         return;
+     }
+-    d->init(compositor->display(), 1);
++    d->init(compositor->display(), 2);
+
+     handleSeatChanged(compositor->defaultSeat(), nullptr);
+
+--- a/src/compositor/compositor_api/qwaylandoutput.cpp
++++ b/src/compositor/compositor_api/qwaylandoutput.cpp
+@@ -76,8 +76,23 @@
+ {
+ }
+
++void QWaylandOutputPrivate::output_release(Resource *resource)
++{
++    wl_resource_destroy(resource->handle);
++}
++
+ void QWaylandOutputPrivate::output_bind_resource(Resource *resource)
+ {
++    if (resource->version() >= 4) {
++        Q_Q(QWaylandOutput);
++        static quint64 serial = 0;
++        constexpr char key[] = "_q_sevenOutputName";
++        if (!q->property(key).isValid())
++            q->setProperty(key, QStringLiteral("Seven-%1").arg(++serial));
++        const auto name = q->property(key).toString();
++        send_name(resource->handle, name);
++        send_description(resource->handle, name);
++    }
+     sendGeometry(resource);
+
+     for (const QWaylandOutputMode &mode : modes)
+@@ -318,7 +333,7 @@
+         QObjectPrivate::connect(d->window, &QObject::destroyed, d, &QWaylandOutputPrivate::_q_handleWindowDestroyed);
+     }
+
+-    d->init(d->compositor->display(), 2);
++    d->init(d->compositor->display(), 4);
+
+     d->initialized = true;
+ }
+--- a/src/compositor/compositor_api/qwaylandoutput_p.h
++++ b/src/compositor/compositor_api/qwaylandoutput_p.h
+@@ -81,6 +81,7 @@
+
+ protected:
+     void output_bind_resource(Resource *resource) override;
++    void output_release(Resource *resource) override;
+
+ private:
+     void _q_handleMaybeWindowPixelSizeChanged();

@@ -6,6 +6,7 @@ import json
 import os
 from pathlib import Path
 import runpy
+import subprocess
 import tempfile
 import unittest
 from unittest.mock import MagicMock, patch
@@ -221,6 +222,103 @@ class SteamTests(unittest.TestCase):
         self.assertEqual(cmd[cmd.index("--bind") + 1], "/home/seven/.local/share/seven/steam")
         self.assertEqual(cmd[-1], "/usr/local/bin/seven-steam-session")
         self.assertNotIn("/dev/input", cmd)
+
+    def test_optional_read_only_x11_bridge(self):
+        command = launcher["command"]
+        x11 = "/usr/libexec/seven-x11"
+        with tempfile.TemporaryDirectory() as tmp, patch.dict(command.__globals__, ROOT=Path(tmp)):
+            self.assertNotIn(x11, command())  # Previous prepared root, no mount point.
+            (Path(tmp) / x11[1:]).mkdir(parents=True)
+            cmd = command()
+            bridge = cmd.index(x11)
+            self.assertEqual(cmd[bridge - 1:bridge + 2], ["--ro-bind-try", x11, x11])
+            self.assertEqual(cmd.count(x11), 2)
+            self.assertNotIn("/usr/libexec", cmd)
+            self.assertNotIn("DISPLAY", cmd)
+            self.assertEqual(cmd[cmd.index("WAYLAND_DISPLAY") + 1], "wayland-0")
+            self.assertNotIn(x11, cmd[cmd.index("PATH") + 1])
+            self.assertIn("libxcb-cursor0:amd64", prepare["PACKAGES"])
+
+    def test_window_session(self):
+        # Exercise the actual shell logic with no access to an X server or Steam.
+        for mode in ("integrated", "legacy", "missing-wrapper", "broken-bridge", "bad-cookie"):
+            with self.subTest(mode=mode), tempfile.TemporaryDirectory() as tmp:
+                root = Path(tmp)
+                commands, bridge = root / "bin", root / "bridge"
+                commands.mkdir()
+                bridge.mkdir()
+
+                def stub(path, body):
+                    path.write_text("#!/bin/sh\nset -eu\n" + body + "\n")
+                    path.chmod(0o755)
+
+                for command in ("touch", "sleep", "seq"):
+                    (commands / command).symlink_to("/usr/bin/" + command)
+                stub(commands / "id", "echo 1000")
+                stub(commands / "mcookie", "echo bad" if mode == "bad-cookie" else "echo " + "a" * 32)
+                stub(commands / "xauth", """
+                    test "$*" = -q
+                    read -r action display kind token
+                    test "$action $display $kind" = "add :71 MIT-MAGIC-COOKIE-1"
+                    test "$token" = aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+                    echo private > "$XAUTHORITY"
+                """)
+                stub(commands / "xdpyinfo", """
+                    test "$DISPLAY" = :71
+                    test -s "$XAUTHORITY"
+                    test -f server
+                    : > ready
+                """)
+                stub(commands / "openbox", ': > openbox')
+                stub(commands / "steam", """
+                    test "$*" = "-language brazilian"
+                    test "$PATH" = "$XDG_RUNTIME_DIR/bin"
+                    test "$DISPLAY" = :71
+                    test -z "${WAYLAND_DISPLAY+x}"
+                    test "$XDG_SESSION_TYPE $GDK_BACKEND" = "x11 x11"
+                    test -s "$XAUTHORITY"
+                    test -f ready
+                    sleep 0.1
+                    : > client
+                """)
+                stub(commands / "Xwayland", """
+                    test "$*" = ":71 -geometry 1280x720 -nolisten tcp -auth $XAUTHORITY -noreset"
+                    : > legacy
+                    : > server
+                    exec /bin/sleep 8
+                """)
+                if mode != "legacy":
+                    stub(bridge / "xwayland-satellite", "exit 9" if mode == "broken-bridge" else """
+                        test "$*" = :71
+                        test "$WAYLAND_DISPLAY" = wayland-0
+                        test -z "${DISPLAY+x}"
+                        test "$PATH" = "$XDG_RUNTIME_DIR/bridge:/usr/bin:/bin"
+                        test -s "$XAUTHORITY"
+                        test "$(command -v Xwayland)" = "$XDG_RUNTIME_DIR/bridge/Xwayland"
+                        exec Xwayland "$@"
+                    """)
+                    if mode != "missing-wrapper":
+                        stub(bridge / "Xwayland", """
+                            test "$*" = :71
+                            : > integrated
+                            : > server
+                            exec /bin/sleep 8
+                        """)
+                script = (FILES / "seven-steam-session").read_text()
+                script = script.replace("/usr/libexec/seven-x11", str(bridge))
+                script = script.replace("/usr/bin/steam", str(commands / "steam"))
+                env = {"PATH": str(commands), "XDG_RUNTIME_DIR": tmp, "WAYLAND_DISPLAY": "wayland-0"}
+                result = subprocess.run(["/bin/sh", "-c", script], env=env, cwd=root,
+                                        capture_output=True, text=True, timeout=5)
+                success = mode not in ("bad-cookie", "broken-bridge")
+                fallback = mode in ("legacy", "missing-wrapper")
+                self.assertEqual(result.returncode == 0, success, result.stderr)
+                self.assertEqual((root / "client").exists(), success)
+                self.assertEqual((root / "integrated").exists(), mode == "integrated")
+                self.assertEqual((root / "legacy").exists(), fallback)
+                self.assertEqual((root / "openbox").exists(), fallback)
+                self.assertEqual((root / "Xauthority").stat().st_mode & 0o777, 0o600)
+                self.assertNotIn("a" * 32, result.stdout + result.stderr)
 
     def test_dependencies_and_policy(self):
         for lib in ("libvulkan1", "mesa-vulkan-drivers", "libgl1-mesa-dri", "libpulse0",

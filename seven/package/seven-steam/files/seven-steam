@@ -80,6 +80,10 @@ def prepare():
 
 def command():
     runtime = "/run/user/1000"
+    # Older prepared roots have neither this mount point nor the satellite
+    # dependencies. Keep their existing launcher and read-only root intact.
+    x11 = "/usr/libexec/seven-x11"
+    bridge = ["--ro-bind-try", x11, x11] if (ROOT / x11[1:]).is_dir() else []
     return [
         BWRAP, "--unshare-user", "--unshare-pid", "--unshare-ipc", "--unshare-uts",
         "--new-session", "--ro-bind", str(ROOT), "/", "--dev", "/dev",
@@ -89,6 +93,7 @@ def command():
         "--tmpfs", "/tmp", "--tmpfs", "/var/tmp", "--tmpfs", "/run",
         "--perms", "1777", "--dir", "/tmp/.X11-unix",
         "--perms", "0700", "--dir", runtime,
+        *bridge,
         "--ro-bind", str(RUNTIME / "wayland-0"), runtime + "/wayland-0",
         "--ro-bind-try", str(RUNTIME / "pulse/native"), runtime + "/pulse/native",
         "--bind", str(HOME), "/home/seven", "--chdir", "/home/seven",

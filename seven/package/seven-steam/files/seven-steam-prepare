@@ -34,7 +34,7 @@ BOTH = ("libgl1-mesa-dri", "libegl1", "libegl-mesa0", "libvulkan1",
         "libxdamage1", "libxcb-dri2-0")
 PACKAGES = [
     "locales", "xterm", "bubblewrap", "ca-certificates",
-    "curl", "dbus-daemon", "dbus-x11", "openbox", "xwayland", "xauth",
+    "curl", "dbus-daemon", "dbus-x11", "openbox", "xwayland", "xauth", "libxcb-cursor0:amd64",
     "x11-utils", "fonts-dejavu-core", "fonts-liberation", "xz-utils", "zenity",
     "xdg-utils",
     *(f"{name}:{arch}" for name in BOTH for arch in ("amd64", "i386")),
@@ -309,6 +309,8 @@ def install(root, transfer=None):
     run("groupadd", "-g", "1000", "seven")
     run("useradd", "-u", "1000", "-g", "1000", "-M", "-d", "/home/seven", "seven")
     (root / "home/seven").mkdir(exist_ok=True)
+    # Bubblewrap cannot create this optional mount point on the read-only root.
+    (root / "usr/libexec/seven-x11").mkdir(mode=0o755, parents=True, exist_ok=True)
     shutil.copyfile("/usr/libexec/seven-steam-session", root / "usr/local/bin/seven-steam-session")
     (root / "usr/local/bin/seven-steam-session").chmod(0o755)
     for command in ("bin/steam", "bin/steamdeps", "bin/Xwayland", "bin/openbox", "bin/dbus-run-session"):

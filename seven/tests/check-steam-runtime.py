@@ -38,6 +38,13 @@ done
 for command in dbus-run-session Xwayland xauth xdpyinfo openbox zenity; do
     command -v "$command"
 done
+x11=/usr/libexec/seven-x11
+if test -x "$x11/xwayland-satellite" && test -x "$x11/Xwayland"; then
+    test ! -w "$x11"
+    test ! -w "$x11/Xwayland"
+    test ! -w "$x11/xwayland-satellite"
+    /lib64/ld-linux-x86-64.so.2 --list "$x11/xwayland-satellite"
+fi
 bwrap --unshare-user --ro-bind / / -- /usr/bin/true
 """
     if subprocess.run([*session, "/bin/sh", "-c", checks], stdin=subprocess.DEVNULL).returncode:

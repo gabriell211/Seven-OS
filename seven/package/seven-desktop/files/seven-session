@@ -9,6 +9,19 @@ export HOME="${HOME:-/home/seven}"
 export LANG="${LANG:-pt_BR.UTF-8}"
 case "$LANG" in pt_BR*) export LANGUAGE=pt_BR:pt ;; esac
 
+# GLib and Flutter look up the translated folders in the user's XDG file.
+# Never replace an existing profile or change its folder preferences.
+config="${XDG_CONFIG_HOME:-$HOME/.config}"
+if [ ! -e "$config/user-dirs.dirs" ] && [ ! -L "$config/user-dirs.dirs" ]; then
+	(
+		umask 077
+		set -C
+		mkdir -p "$config" "$HOME/Documentos" "$HOME/Downloads" "$HOME/Área de Trabalho" &&
+		printf '%s\n' 'XDG_DOCUMENTS_DIR="$HOME/Documentos"' 'XDG_DOWNLOAD_DIR="$HOME/Downloads"' \
+			'XDG_DESKTOP_DIR="$HOME/Área de Trabalho"' > "$config/user-dirs.dirs"
+	) || echo 'Não foi possível preparar as pastas pessoais.' >&2
+fi
+
 # The compositor starts after its session bus. Give the bus-activated
 # keyring prompt the same display as the applications it serves.
 if command -v dbus-update-activation-environment >/dev/null 2>&1; then
@@ -35,6 +48,19 @@ cleanup() {
 }
 
 trap cleanup EXIT INT TERM HUP
+
+# Start the disposable Secret Service before any Live application can activate
+# an uninitialised keyring. The helper verifies the boot mode and empty profile.
+if [ -x /usr/bin/python3 ] && [ -x /usr/bin/gnome-keyring-daemon ] &&
+   grep -Eq '(^|[[:space:]])seven\.live=1([[:space:]]|$)' /proc/cmdline &&
+   ! grep -Eq '(^|[[:space:]])seven\.(recovery|setup)=1([[:space:]]|$)' /proc/cmdline; then
+    start_optional /usr/libexec/seven-live-keyring
+    # Wait only for an owner. Do not activate a second Secret Service if
+    # startup is slow, and do not block the session indefinitely on failure.
+    if command -v gdbus >/dev/null 2>&1; then
+        gdbus wait --session --timeout 6 org.freedesktop.secrets || :
+    fi
+fi
 
 start_optional pipewire
 sleep 1

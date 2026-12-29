@@ -3,6 +3,8 @@
 from contextlib import ExitStack
 import os
 from pathlib import Path
+import queue
+import re
 import secrets
 import select
 import signal
@@ -10,6 +12,60 @@ import struct
 import subprocess
 import sys
 import tempfile
+import threading
+import time
+
+BRIDGE = Path("/usr/libexec/seven-x11/xwayland-satellite")
+
+
+def product_for(program):
+    # This is a display hint. Only fixed, known names enter the temporary path.
+    if program == "/usr/bin/anydesk":
+        return "anydesk"
+    if program == "/opt/teamviewer/tv_bin/script/teamviewer":
+        return "teamviewer"
+    path = Path(program)
+    if (path.parent == Path.home() / ".local/share/seven/seven-desk"
+            and path.match("sevendesk-*-x86_64.AppImage")):
+        return "seven-desk"
+    return ""
+
+
+def window_manager(work, product):
+    command = ["openbox", "--sm-disable"]
+    if product:
+        # The compositor owns the only frame. Keep dialogs independently
+        # decorated, and confine this rule to this one private X server.
+        config = Path(work, "window.xml")
+        config.write_text("""<?xml version="1.0" encoding="UTF-8"?>
+<openbox_config xmlns="http://openbox.org/3.4/rc">
+  <desktops><number>1</number></desktops>
+  <applications>
+    <application type="normal">
+      <decor>no</decor><maximized>yes</maximized>
+    </application>
+  </applications>
+</openbox_config>
+""")
+        command += ["--config-file", str(config)]
+    return command
+
+
+def wait_for_manager(manager, env):
+    # Mapping before Openbox owns this private screen briefly exposes an
+    # unframed window and can position the app's first dialog incorrectly.
+    if not Path("/usr/bin/xprop").is_file():
+        return
+    until = time.monotonic() + 8
+    while manager.poll() is None and time.monotonic() < until:
+        try:
+            check = subprocess.run(["/usr/bin/xprop", "-root", "_NET_SUPPORTING_WM_CHECK"],
+                                   env=env, capture_output=True, timeout=2)
+        except (OSError, subprocess.TimeoutExpired):
+            return
+        if check.returncode == 0 and b"0x" in check.stdout:
+            return
+        time.sleep(0.1)
 
 
 def stop(child):
@@ -20,6 +76,82 @@ def stop(child):
         except subprocess.TimeoutExpired:
             child.kill()
             child.wait()
+
+
+def stop_bridge(server):
+    # Its Xwayland child is part of the same dedicated process group.
+    try:
+        os.killpg(server.pid, signal.SIGTERM)
+    except ProcessLookupError:
+        pass
+    try:
+        server.wait(timeout=5)
+    except subprocess.TimeoutExpired:
+        try:
+            os.killpg(server.pid, signal.SIGKILL)
+        except ProcessLookupError:
+            pass
+        server.wait()
+
+
+def allocated_display(pipe, ready):
+    # Let Xwayland pick the display atomically with -displayfd. Only the
+    # pinned bridge's readiness record is consumed. Never persist client logs.
+    sent = False
+    with pipe:
+        for line in iter(lambda: pipe.readline(4096), b""):
+            if not sent:
+                match = re.search(rb"Connected to Xwayland on :([0-9]{1,6})\s*$", line)
+                if match:
+                    ready.put(":" + match[1].decode("ascii"))
+                    sent = True
+    if not sent:
+        ready.put(None)
+
+
+def start_bridge(stack, product, auth):
+    env = dict(os.environ, XAUTHORITY=str(auth), RUST_LOG="xwayland_satellite=info",
+               RUST_LOG_STYLE="never", PATH=str(BRIDGE.parent) + ":/usr/bin:/bin")
+    env.pop("DISPLAY", None)
+    label = "seven-x11-" + (product or "wine")
+    server = subprocess.Popen([label], executable=str(BRIDGE), env=env, start_new_session=True,
+                              stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE)
+    stack.callback(stop_bridge, server)
+    ready = queue.Queue()
+    threading.Thread(target=allocated_display, args=(server.stderr, ready), daemon=True).start()
+    try:
+        name = ready.get(timeout=60)
+    except queue.Empty:
+        name = None
+    if not name or server.poll() is not None:
+        raise SystemExit("Não foi possível iniciar a integração de janelas.")
+    client = dict(os.environ, DISPLAY=name, XAUTHORITY=str(auth), QT_QPA_PLATFORM="xcb",
+                  GDK_BACKEND="x11", XDG_SESSION_TYPE="x11")
+    for key in ("WAYLAND_DISPLAY", "WAYLAND_SOCKET"):
+        client.pop(key, None)
+    until = time.monotonic() + 35
+    while time.monotonic() < until and server.poll() is None:
+        try:
+            probe = subprocess.run(["/usr/bin/xprop", "-root", "_NET_SUPPORTING_WM_CHECK"],
+                                   env=client, capture_output=True, timeout=4)
+            if probe.returncode == 0 and b"0x" in probe.stdout:
+                return client
+        except subprocess.TimeoutExpired:
+            pass
+        time.sleep(0.15)
+    raise SystemExit("O gerenciador de janelas não respondeu.")
+
+
+def start_client(stack, args, native, env):
+    if not native:
+        env["WINEDLLOVERRIDES"] = "winewayland.drv=d;" + env.get("WINEDLLOVERRIDES", "")
+    proc = subprocess.Popen(args, env=env)
+    stack.callback(stop, proc)
+    code = proc.wait()
+    if not code and not native:
+        # Launchers can exit while their children still use this display.
+        subprocess.run(["wineserver", "-w"], env=env, check=True)
+    return code
 
 
 def geometry():
@@ -43,13 +175,18 @@ def run(args):
         args = args[1:]
     if not args or os.getuid() == 0 or not os.getenv("WAYLAND_DISPLAY"):
         raise SystemExit("Seven WinExec precisa de uma sessão Wayland de usuário.")
-    with tempfile.TemporaryDirectory(prefix="seven-x11-") as work, ExitStack() as stack:
+    product = product_for(args[0]) if native else ""
+    prefix = "seven-x11-" + (product + "-" if product else "")
+    with tempfile.TemporaryDirectory(prefix=prefix) as work, ExitStack() as stack:
         # FamilyWild and empty display number allow Xwayland to choose a free
         # number. Only this process tree receives the private authority file.
         auth = Path(work, ".Xauthority")
         auth.write_bytes(struct.pack(">HHH", 65535, 0, 0) +
                          b"\x00\x12MIT-MAGIC-COOKIE-1\x00\x10" + secrets.token_bytes(16))
         auth.chmod(0o600)
+        if BRIDGE.is_file():
+            return start_client(stack, args, native, start_bridge(stack, product, auth))
+        # Minimal images without the per-window bridge still have a private X server.
         read, write = os.pipe()
         with os.fdopen(read, "rb") as pipe:
             cmd = ["Xwayland", "-nolisten", "tcp", "-auth", str(auth),
@@ -70,24 +207,18 @@ def run(args):
                    QT_QPA_PLATFORM="xcb", GDK_BACKEND="x11", XDG_SESSION_TYPE="x11")
         for key in ("WAYLAND_DISPLAY", "WAYLAND_SOCKET"):
             env.pop(key, None)
-        if not native:
-            env["WINEDLLOVERRIDES"] = "winewayland.drv=d;" + env.get("WINEDLLOVERRIDES", "")
-        wm = subprocess.Popen(["openbox", "--sm-disable"], env=env)
+        wm = subprocess.Popen(window_manager(work, product), env=env)
         stack.callback(stop, wm)
+        if product:
+            wait_for_manager(wm, env)
         wallpaper = "/usr/share/seven-win/aura.jpg"
-        if Path(wallpaper).is_file() and Path("/usr/bin/xwallpaper").is_file():
+        if not product and Path(wallpaper).is_file() and Path("/usr/bin/xwallpaper").is_file():
             try:
                 subprocess.run(["/usr/bin/xwallpaper", "--zoom", wallpaper],
                                env=env, timeout=12, check=False)
             except (OSError, subprocess.TimeoutExpired):
                 pass
-        proc = subprocess.Popen(args, env=env)
-        stack.callback(stop, proc)
-        code = proc.wait()
-        if not code and not native:
-            # Launchers can exit while their children still use this display.
-            subprocess.run(["wineserver", "-w"], env=env, check=True)
-        return code
+        return start_client(stack, args, native, env)
 
 
 def cancel(*_):

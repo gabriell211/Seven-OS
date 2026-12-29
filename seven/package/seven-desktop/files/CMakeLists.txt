@@ -67,6 +67,15 @@ qt_add_resources(seven-desktop "seven_desktop_icons"
     BASE "${CMAKE_CURRENT_SOURCE_DIR}"
     FILES ${artwork}
 )
+# Use the same local artwork as Seven Store, including in out-of-tree builds.
+set(SEVEN_VENDOR_ICON_DIR "${CMAKE_CURRENT_SOURCE_DIR}/../../seven-core-apps/files/store-icons"
+    CACHE PATH "Directory of Seven Store application icons")
+file(GLOB window_icons CONFIGURE_DEPENDS "${SEVEN_VENDOR_ICON_DIR}/*.svg")
+qt_add_resources(seven-desktop "seven_window_icons"
+    PREFIX "/seven/store-icons"
+    BASE "${SEVEN_VENDOR_ICON_DIR}"
+    FILES ${window_icons}
+)
 install(FILES icons/seven-browser.svg icons/seven-android.svg icons/seven-setup.svg icons/seven-games.svg icons/seven-mail.svg DESTINATION share/icons/hicolor/scalable/apps)
 
 target_link_libraries(seven-desktop PRIVATE

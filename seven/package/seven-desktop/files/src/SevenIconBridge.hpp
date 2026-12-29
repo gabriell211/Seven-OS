@@ -16,6 +16,8 @@ public:
     void stage(QWaylandXdgToplevel *window, const QString &data);
     int revision() const { return generation; }
     Q_INVOKABLE QString iconFor(QObject *window, int) const { return active.value(window); }
+    Q_INVOKABLE QString windowProduct(QObject *window, const QString &appId) const;
+    Q_INVOKABLE QString applicationIcon(const QString &appId) const;
 signals:
     void changed();
 private:
