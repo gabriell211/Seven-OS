@@ -63,15 +63,24 @@ sistema, além do espaço dos aplicativos. Também é possível escolher
 **Iniciar → Android → Preparar Android** para abrir as configurações do
 Android sem instalar um APK.
 
-A imagem Vanilla vem sem Play Store. Em **Android → Google Play Services**,
-abra [o download da Uptodown](https://google-play-services.br.uptodown.com/android/download)
-ou as versões anteriores e selecione um APK local. O seletor confere o
-identificador `com.google.android.gms` e a compatibilidade da arquitetura.
-O Android confirma a instalação do pacote sem exigir uma janela de abertura.
-Um identificador correto não comprova autoria. Confira a procedência e a
-assinatura. APKs exclusivos de ARM e arquivos XAPK são incompatíveis.
-A edição Vanilla não inclui o framework proprietário do Google. Alguns serviços
-e aplicativos exigem esse componente ou um dispositivo certificado.
+O Seven Android abre APKs universais, x86 e x86-64. O formato XAPK e os
+pacotes divididos exigem outro instalador. Para APKs exclusivamente ARM,
+com o Android já preparado, o Seven consulta as arquiteturas e a biblioteca
+de tradução informadas pela sessão. Se a sessão confirmar suporte, o Seven
+pede a confirmação da instalação e confere o ambiente novamente antes de
+enviar o APK. A imagem Vanilla padrão vem sem tradutor ARM.
+
+A edição padrão vem sem Play Store, Google Play Services e Google Services
+Framework. Em **Android → Google Play Services**, há links para a
+[Uptodown](https://google-play-services.br.uptodown.com/android/download)
+e para uma variante de PC em um site de terceiros. Verifique a origem e
+a assinatura antes de selecionar um APK local. Um nome de pacote correto
+não comprova autoria. O Seven verifica o identificador
+`com.google.android.gms`, confere a compatibilidade e trata o pacote
+como serviço de segundo plano, sem criar atalhos. Mesmo que o Android
+confirme a instalação, a sincronização da conta e outras APIs podem
+depender do framework e de um dispositivo certificado. A distribuição
+de [GMS](https://www.android.com/gms/) depende de licença do Google.
 
 O Seven mantém um único kernel x86-64. A compilação combina a configuração
 do desktop com [o fragmento Android](configs/android-x86_64.config), que

@@ -111,6 +111,38 @@ bool Device::ready()
         && QFileInfo("/usr/share/waydroid-extra/images/vendor.img").isFile();
 }
 
+bool Device::nativeAbi(const QStringList &abis)
+{
+    return abis.isEmpty() || abis.contains("x86_64") || abis.contains("x86");
+}
+
+bool Device::armOnly(const QStringList &abis)
+{
+    for (const auto &abi : abis)
+        if (abi != "arm64-v8a" && abi != "armeabi-v7a") return false;
+    return !abis.isEmpty();
+}
+
+QString Device::checkArchitecture(const QStringList &abis)
+{
+    if (nativeAbi(abis)) return {};
+    const QString incompatible = "O Android não confirmou suporte a esta arquitetura. Escolha um APK x86, x86-64 ou universal.";
+    if (!armOnly(abis)) return incompatible;
+    // Seven runs on x86. Android must report both a matching ABI and a
+    // configured native bridge. Do not set properties or load that library here.
+    const auto supported = waydroid({"prop", "get", "ro.product.cpu.abilist"});
+    if (!supported.ok || supported.output.isEmpty()) return incompatible;
+    const auto available = supported.output.split(',');
+    bool matches = false;
+    for (const auto &abi : abis)
+        if (available.contains(abi)) matches = true;
+    if (!matches) return incompatible;
+    const auto bridge = waydroid({"prop", "get", "ro.dalvik.vm.native.bridge"});
+    static const QRegularExpression soname(R"(\Alib[A-Za-z0-9][A-Za-z0-9_+-]*\.so\z)");
+    if (!bridge.ok || !soname.match(bridge.output).hasMatch()) return incompatible;
+    return {};
+}
+
 QString Device::prepare(const Progress &report)
 {
     if (ready()) return {};
@@ -180,6 +212,9 @@ Device::Result Device::open(const App &app, const Progress &report)
         }
         out.token = before.output;
     } else {
+        // Recheck at the point of installation. The Android session might have
+        // been restarted since the user requested the compatibility check.
+        if (const auto error = checkArchitecture(app.abis); !error.isEmpty()) return fail(error);
         report("Instalando o aplicativo…", -1);
         if (!waydroid({"app", "install", app.path}, 180000).ok)
             return fail("O Android recusou o APK. Confira a assinatura, a arquitetura e o espaço em disco.");
@@ -197,7 +232,16 @@ Device::Result Device::open(const App &app, const Progress &report)
     }
     // Play services is a background package. A verified installation token
     // does not prove the presence of privileged Google framework components.
-    if (app.id == "com.google.android.gms") return out;
+    if (app.id == "com.google.android.gms") {
+        const auto framework = version("com.google.android.gsf");
+        if (!framework.ok)
+            out.notice = "Serviço instalado. Não foi possível consultar o Google Services Framework.";
+        else if (framework.output.isEmpty())
+            out.notice = "Serviço instalado. Falta o Google Services Framework. Alguns recursos podem não funcionar.";
+        else
+            out.notice = "Serviço instalado. O Google Services Framework está presente. A sincronização depende da configuração do Android.";
+        return out;
+    }
     report("Abrindo em uma janela do Seven OS…", -1);
     for (int i = 0; i < 5; ++i) {
         out.label = launcher(app.id);

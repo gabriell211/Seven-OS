@@ -121,7 +121,7 @@ void Transfer::request(bool cancel)
     connect(process, &QProcess::errorOccurred, this, [this, process, cancel](QProcess::ProcessError error) {
         if (process == m_request && error == QProcess::FailedToStart) handleReply(cancel, false, -1);
     });
-    QTimer::singleShot(cancel ? 15000 : 4000, process, [this, process, cancel] {
+    QTimer::singleShot(20000, Qt::PreciseTimer, process, [this, process, cancel] {
         if (m_request == process) handleReply(cancel, false, -1);
     });
     const QString action = cancel ? QStringLiteral("cancel") : QStringLiteral("progress");

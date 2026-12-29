@@ -164,6 +164,7 @@ int main(int argc, char **argv)
     QSettings apps(QDir(QStandardPaths::writableLocation(QStandardPaths::GenericConfigLocation))
                        .filePath("seven/android-apps.ini"), QSettings::IniFormat);
     apps.setValue("apps/org.example.App_2", "Câmera");
+    apps.setValue("apps/com.google.android.gms", "Google Play Services");
     apps.setValue("apps/org.example.invalid;command", "Inválido");
     apps.setValue("apps/org.7invalid", "Inválido");
     apps.setValue("apps/noPackage", "Inválido");
@@ -172,6 +173,7 @@ int main(int argc, char **argv)
     apps.sync();
     const auto catalog = bridge.androidApps();
     CHECK(catalog.size() == 1 && catalog.value(androidKey).toString() == "Câmera");
+    CHECK(!bridge.launch("android:com.google.android.gms"));
     CHECK(!bridge.launch("android:org.example.invalid;command"));
     CHECK(!bridge.launch("android:org.example.unknown"));
     CHECK(bridge.launch(androidKey));

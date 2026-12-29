@@ -499,7 +499,8 @@ QVariantMap SystemBridge::androidApps() const
     QVariantMap entries;
     const auto keys = catalog.childKeys();
     for (const auto &key : keys) {
-        if (!packageId.match(key).hasMatch()) continue;
+        // A stale menu can outlive the Android process that exported it.
+        if (key == "com.google.android.gms" || !packageId.match(key).hasMatch()) continue;
         const auto name = catalog.value(key).toString().simplified();
         if (!name.isEmpty()) entries.insert(androidPrefix + key, name);
     }

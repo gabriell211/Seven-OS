@@ -25,7 +25,9 @@ Window {
     readonly property bool home: stage === "home"
     readonly property bool review: stage === "review"
     readonly property bool newerAndroid: review && !!Phone.package.newerAndroid
-    readonly property bool foreign: review && (!!Phone.package.foreign || newerAndroid)
+    readonly property bool arm: review && !newerAndroid && Phone.ready && !!Phone.package.armOnly
+    readonly property bool checkArm: arm && !Phone.package.armChecked
+    readonly property bool foreign: review && ((!!Phone.package.foreign && !arm) || newerAndroid)
     readonly property bool error: stage === "error"
     readonly property bool services: Phone.package.id === "com.google.android.gms"
     readonly property bool installing: stage === "installing"
@@ -294,7 +296,8 @@ Window {
                 spacing: 5
                 Copy {
                     width: parent.width
-                    text: root.foreign ? "Aplicativo incompatível" : "Instalar aplicativo?"
+                    text: root.foreign ? "Aplicativo incompatível" : root.checkArm ? "Verificar suporte a ARM?"
+                        : root.services ? "Instalar serviço?" : "Instalar aplicativo?"
                     font.pixelSize: root.compact ? 22 : 27
                     font.weight: Font.DemiBold
                 }
@@ -302,7 +305,8 @@ Window {
                     width: parent.width
                     color: root.foreign || Phone.package.unverified ? root.amber : root.muted
                     text: root.newerAndroid ? "Este aplicativo exige uma versão mais recente do Android."
-                        : root.foreign ? "Este APK exige outra arquitetura. Escolha uma versão x86_64 ou universal."
+                        : root.foreign ? "Este APK exige outra arquitetura. Escolha um APK x86, x86-64 ou universal."
+                        : root.checkArm ? "O Seven iniciará o Android para verificar se existe um tradutor para este APK. Nada será instalado nesta etapa."
                         : Phone.package.unverified ? "O Seven Guard não conseguiu verificar o APK. Continue somente se confiar na origem."
                                        : "Confirme apenas se você confiar na origem deste APK."
                 }
@@ -387,6 +391,7 @@ Window {
                 visible: (root.home || root.review) && !root.foreign
                 glyph: "info"
                 body: root.services ? "Serviço em segundo plano. O nome do pacote não comprova a autoria. Confira a origem do APK antes de continuar."
+                    : root.arm ? "A tradução de instruções ARM depende do ambiente Android. Alguns aplicativos podem não funcionar."
                     : root.home ? "O Android vem sem a Play Store. Use apenas APKs de fontes confiáveis."
                                 : "Este aplicativo abrirá em uma janela do Seven. O Android vem sem a Play Store."
             }
@@ -396,6 +401,7 @@ Window {
                 spacing: 10
                 Action {
                     id: servicesToggle
+                    glyph: "cloud-sync"
                     width: parent.width
                     text: checked ? "Google Play Services    −" : "Google Play Services    +"
                     checkable: true
@@ -405,14 +411,14 @@ Window {
                     visible: servicesToggle.checked
                     width: parent.width
                     color: root.muted
-                    text: "Escolha um APK x86_64 ou universal da Uptodown. O Seven verifica o pacote e a arquitetura. A edição Vanilla não oferece o framework do Google e alguns recursos podem falhar."
+                    text: "O serviço funciona em segundo plano, sem atalho. Prefira um APK x86-64 ou universal de fonte confiável. A sincronização depende de outros componentes do Google."
                 }
                 RowLayout {
                     visible: servicesToggle.checked
                     width: parent.width
                     spacing: 10
                     Action { text: "Abrir Uptodown"; Layout.fillWidth: true; onClicked: Phone.servicesPage(false) }
-                    Action { text: "Outras versões"; Layout.fillWidth: true; onClicked: Phone.servicesPage(true) }
+                    Action { text: "Versão para PC"; Layout.fillWidth: true; onClicked: Phone.servicesPage(true) }
                     Action { text: "Selecionar APK"; Layout.fillWidth: true; onClicked: picker.choose(true) }
                 }
             }
@@ -509,7 +515,7 @@ Window {
                 enabled: !root.foreign
                 primary: !root.cancellable
                 text: root.home ? "Escolher APK" : root.error ? "Voltar" : root.review
-                    ? (Phone.ready ? (root.services ? "Instalar serviço" : "Instalar e abrir") : "Preparar e instalar") : "Cancelar"
+                    ? (root.checkArm ? "Verificar suporte" : Phone.ready ? (root.services ? "Instalar serviço" : "Instalar e abrir") : "Preparar e instalar") : "Cancelar"
                 onClicked: {
                     if (root.home) picker.choose(false)
                     else if (root.review && !root.foreign) Phone.accept()

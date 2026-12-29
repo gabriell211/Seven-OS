@@ -20,6 +20,9 @@ echo seven-android-1 > "$tmp/state/.seven-ready"
 sed -e "s|/usr/bin/waydroid|$tmp/waydroid-test|g" -e "s|/var/lib/waydroid|$tmp/state|g" \
     -e "s|/usr/share/waydroid-extra/images|$tmp/images|g" -e 's/90000 /130 /g;s/paused(750)/paused(15)/g' \
     "$src/Device.cpp" > "$tmp/Device.cpp"
+"$(pkg-config --variable=libexecdir Qt6Core)/moc" "$src/Phone.hpp" -o "$tmp/moc_Phone.cpp"
 "${CXX:-c++}" -std=c++20 -Wall -Wextra -Werror -fPIC -I"$src" \
-    "$tests/device.cpp" "$tmp/Device.cpp" "${qt_flags[@]}" -o "$tmp/device"
-DEVICE_LOG="$tmp/calls" timeout 30 "$tmp/device"
+    "$tests/device.cpp" "$tmp/Device.cpp" "$src/Phone.cpp" "$src/ApkInfo.cpp" "$tmp/moc_Phone.cpp" \
+    "${qt_flags[@]}" -o "$tmp/device"
+python3 "$tests/../android-ui/fixture.py" "$tmp/native.apk" "$tmp/arm.apk" "$tmp/newer.apk"
+DEVICE_LOG="$tmp/calls" timeout 30 "$tmp/device" "$tmp/arm.apk"

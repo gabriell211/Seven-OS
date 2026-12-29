@@ -10,10 +10,32 @@ case "$*" in
     status) printf 'Session:\tRUNNING\nContainer:\tRUNNING\n' ;;
     'prop get sys.boot_completed') echo 1 ;;
     'prop get persist.waydroid.multi_windows') echo true ;;
+    'prop get ro.product.cpu.abilist')
+        case "$scenario" in
+            arm32) echo 'x86_64,x86,armeabi-v7a' ;;
+            missingabi) echo 'x86_64,x86,arm64-v8a-extra' ;;
+            emptyabi) : ;;
+            failedabi) echo 'x86,arm64-v8a'; exit 1 ;;
+            *) echo 'x86_64,x86,arm64-v8a' ;;
+        esac ;;
+    'prop get ro.dalvik.vm.native.bridge')
+        case "$scenario" in
+            nobridge) echo 0 ;;
+            invalidbridge) echo 'libbad.so extra' ;;
+            emptybridge) : ;;
+            failedbridge) echo 'libhoudini.so'; exit 1 ;;
+            *) echo libndk_translation.so ;;
+        esac ;;
     'app version com.google.android.gms')
-        [ "$scenario" = services ] || exit 1
+        case "$scenario" in services|gsfready|gsferror) ;; *) exit 1 ;; esac
         if [ -e "$DEVICE_LOG.$scenario" ]; then printf '12 %064d\n' 2; fi ;;
-    'app version org.example.notes')
+    'app version com.google.android.gsf')
+        case "$scenario" in
+            services) : ;;
+            gsfready) printf '33 %064d\n' 3 ;;
+            *) exit 1 ;;
+        esac ;;
+    'app version org.example.notes'|'app version org.exemplo.calculadora')
         if [ -e "$DEVICE_LOG.$scenario" ] && [ "$scenario" != "stale" ]; then
             code=12
             if [ "$scenario" = wrong ]; then code=9; fi

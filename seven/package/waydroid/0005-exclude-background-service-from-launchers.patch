@@ -1,0 +1,15 @@
+Subject: [PATCH] waydroid: keep Play services out of desktop launchers
+
+Discard even a stale shortcut with NoDisplay=false. The Android settings
+and package manager still report the background service when installed.
+
+Upstream: Not submitted (Seven OS desktop policy)
+
+--- a/tools/services/user_manager.py
++++ b/tools/services/user_manager.py
+@@ -107,4 +107,4 @@
+-        if not showApp:
++        if not showApp or packageName == "com.google.android.gms":
+             # Remove the desktop file if it exists and do not create a new one.
+             desktop_file_path.unlink(missing_ok=True)
+             return

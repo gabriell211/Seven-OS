@@ -14,7 +14,7 @@ qt_add_executable(seven-android
     src/Device.cpp src/Device.hpp)
 qt_add_resources(seven-android android_qml PREFIX "/seven" BASE "qml" FILES qml/Android.qml)
 set(artwork)
-foreach(icon seven-android apps download file check info drive display)
+foreach(icon seven-android apps download file check info drive display cloud-sync)
     list(APPEND artwork "${icons}/${icon}.svg")
 endforeach()
 qt_add_resources(seven-android android_icons PREFIX "/seven/icons" BASE "${icons}" FILES ${artwork})

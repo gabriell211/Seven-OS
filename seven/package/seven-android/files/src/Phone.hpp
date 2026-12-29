@@ -29,7 +29,7 @@ public:
     bool busy() const { return m_worker != nullptr; }
     void openInstalled(const QString &id);
     Q_INVOKABLE void review(const QUrl &url);
-    Q_INVOKABLE void servicesPage(bool versions);
+    Q_INVOKABLE void servicesPage(bool pc);
     Q_INVOKABLE void reviewServices(const QUrl &url);
     Q_INVOKABLE void accept();
     Q_INVOKABLE void dismiss();

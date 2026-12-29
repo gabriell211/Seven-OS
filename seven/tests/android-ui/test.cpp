@@ -90,7 +90,7 @@ int main(int argc, char **argv)
         return choice && choice->height() >= 40 && choice->width() > 100 && onScreen(choice)
                && choice->mapRectToScene(choice->boundingRect()).bottom() <= window->height() - 88;
     }));
-    CHECK(visibleText(root, "Abrir Uptodown") && visibleText(root, "Outras versões") && home());
+    CHECK(visibleText(root, "Abrir Uptodown") && visibleText(root, "Versão para PC") && home());
     frame(window, "services");
     press(window, "Google Play Services    −");
     CHECK(!visibleText(root, "Selecionar APK") && home());
@@ -136,9 +136,15 @@ int main(int argc, char **argv)
     phone.review(QUrl::fromLocalFile(app.arguments().at(2)));
     CHECK(QTest::qWaitFor([&] { return phone.state() == "review" && !phone.busy(); }));
     CHECK(phone.package().value("foreign").toBool());
-    CHECK(visibleText(root, "Aplicativo incompatível"));
-    CHECK(!install->isEnabled());
-    frame(window, "incompatible");
+    if (phone.ready()) {
+        CHECK(visibleText(root, "Verificar suporte a ARM?"));
+        CHECK(visibleText(root, "Verificar suporte") && install->isEnabled());
+        frame(window, "check-arm");
+    } else {
+        CHECK(visibleText(root, "Aplicativo incompatível"));
+        CHECK(!install->isEnabled());
+        frame(window, "incompatible");
+    }
     QTest::keyClick(window, Qt::Key_Escape);
     CHECK(QTest::qWaitFor(home));
 

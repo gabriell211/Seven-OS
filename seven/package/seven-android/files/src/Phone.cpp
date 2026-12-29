@@ -18,6 +18,14 @@
 
 namespace {
 constexpr qint64 maxPackage = 2LL * 1024 * 1024 * 1024;
+const QString servicesId = QStringLiteral("com.google.android.gms");
+
+// The service can be installed from an APK, but legacy catalog entries
+// must never turn it into a launcher or bypass the package review.
+bool launcherId(const QString &id)
+{
+    return id != servicesId && Device::validId(id);
+}
 
 // This runs on the APK reader thread, before parsing the private copy that
 // will be submitted to Android. Keep Cancel responsive during a database load.
@@ -88,7 +96,8 @@ QString snapshot(const QString &path, const QString &destination, QVariantMap &d
                {"minSdk", info.minSdk}, {"newerAndroid", info.minSdk > 33}, {"unverified", verdict != 0},
                {"size", QLocale(QLocale::Portuguese, QLocale::Brazil).formattedDataSize(info.size)},
                {"digest", digest}, {"architecture", info.abis.isEmpty() ? "Sem bibliotecas nativas" : info.abis.join(", ")},
-               {"foreign", !info.abis.isEmpty() && !info.abis.contains("x86_64") && !info.abis.contains("x86")}};
+               {"abis", info.abis}, {"armOnly", Device::armOnly(info.abis)},
+               {"foreign", !Device::nativeAbi(info.abis)}};
     return {};
 }
 } // namespace
@@ -157,7 +166,7 @@ void Phone::refreshApps()
     QSettings catalog(m_directory + "/native-apps.ini", QSettings::IniFormat);
     catalog.beginGroup("apps");
     for (const QString &id : catalog.childKeys()) {
-        if (Device::validId(id)) menu.setValue("apps/" + id, catalog.value(id).toString().left(80));
+        if (launcherId(id)) menu.setValue("apps/" + id, catalog.value(id).toString().left(80));
     }
 }
 
@@ -169,7 +178,7 @@ void Phone::openInstalled(const QString &id)
     }
     forget();
     QSettings catalog(m_directory + "/native-apps.ini", QSettings::IniFormat);
-    if (!m_ready || !Device::validId(id) || !catalog.contains("apps/" + id)) {
+    if (!m_ready || !launcherId(id) || !catalog.contains("apps/" + id)) {
         show("error", "O aplicativo não está disponível. Abra o APK para reinstalá-lo.");
         return;
     }
@@ -177,11 +186,13 @@ void Phone::openInstalled(const QString &id)
     launch();
 }
 
-void Phone::servicesPage(bool versions)
+void Phone::servicesPage(bool pc)
 {
     if (busy() || m_state != "home") return;
-    const QString url = versions ? "https://google-play-services.br.uptodown.com/android/versions"
-                                 : "https://google-play-services.br.uptodown.com/android/download";
+    const QString url = pc
+        ? "https://www.apkmirror.com/apk/google-inc/google-play-services/google-play-services-26-50-32-release/"
+          "google-play-services-26-50-32-190800-1050155859-android-apk-download/"
+        : "https://google-play-services.br.uptodown.com/android/download";
     if (!QProcess::startDetached("/usr/bin/xdg-open", {url}))
         emit notify("Não foi possível abrir o navegador.");
 }
@@ -218,15 +229,16 @@ void Phone::reviewLocal(const QUrl &url, bool services)
                                                           : "Lendo o pacote Android…");
     run([url, path, details] { return snapshot(url.toLocalFile(), path, *details); },
         [this, details, services] {
-        if (services && details->value("id").toString() != "com.google.android.gms") {
+        const auto id = details->value("id").toString();
+        if (services && id != servicesId) {
             forget();
             show("error", "Este arquivo não contém o pacote com.google.android.gms.");
             return;
         }
         m_package = *details;
-        const auto key = "installed/" + m_package.value("id").toString();
+        const auto key = "installed/" + id;
         QSettings catalog(m_directory + "/native-apps.ini", QSettings::IniFormat);
-        const bool known = m_ready && catalog.value(key) == m_package.value("digest");
+        const bool known = m_ready && launcherId(id) && catalog.value(key) == m_package.value("digest");
         m_package["known"] = known;
         if (known && !m_package.value("unverified").toBool()
             && !m_package.value("newerAndroid").toBool() && !m_package.value("foreign").toBool()) launch();
@@ -259,9 +271,23 @@ void Phone::accept()
     if (busy() || (m_state != "home" && m_state != "review")) return;
     if (m_package.value("newerAndroid").toBool()) return;
     if (m_package.value("foreign").toBool()) {
-        forget();
-        show("error", "Este APK exige outra arquitetura. Escolha uma versão universal ou x86-64.");
-        return;
+        if (!m_ready || !Device::ready() || !m_package.value("armOnly").toBool()) {
+            forget();
+            show("error", "Este APK exige outra arquitetura. Escolha um APK x86, x86-64 ou universal.");
+            return;
+        }
+        if (!m_package.value("armChecked").toBool()) {
+            const auto abis = m_package.value("abis").toStringList();
+            show("starting", "Verificando o suporte a ARM…");
+            run([this, abis] {
+                const auto error = Device::start([this](const QString &text, int percent) { progress(text, percent); });
+                return error.isEmpty() ? Device::checkArchitecture(abis) : error;
+            }, [this] {
+                m_package["armChecked"] = true;
+                show("review"); // Installation still requires explicit confirmation.
+            });
+            return;
+        }
     }
     if (Device::ready()) {
         m_ready = true;
@@ -294,17 +320,18 @@ void Phone::installOrOpen()
     const auto path = !known && m_staging ? m_staging->filePath("package.apk") : QString();
     const QString catalogPath = m_directory + "/native-apps.ini";
     const Device::App request{id, path, m_package.value("versionCode").toString(),
-        known ? QSettings(catalogPath, QSettings::IniFormat).value("tokens/" + id).toString() : QString()};
+        known ? QSettings(catalogPath, QSettings::IniFormat).value("tokens/" + id).toString() : QString(),
+        m_package.value("abis").toStringList()};
     auto result = std::make_shared<Device::Result>();
     show("installing", "Verificando o aplicativo…");
     run([this, request, result] {
         *result = Device::open(request, [this](const QString &text, int percent) { progress(text, percent); });
         return QString();
     }, [this, id, catalogPath, settings, result] {
-        if (id == "com.google.android.gms" && result->error.isEmpty()) {
+        if (id == servicesId && result->error.isEmpty()) {
             forget();
             show("home");
-            emit notify("APK instalado. A disponibilidade das APIs do Google depende do sistema Android.");
+            emit notify(result->notice);
             return;
         }
         if (!settings && (result->missing || result->error.isEmpty())) {

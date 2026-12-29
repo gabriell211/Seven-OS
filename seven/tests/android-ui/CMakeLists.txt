@@ -16,7 +16,7 @@ target_link_libraries(android-ui-test PRIVATE Qt6::Core Qt6::DBus Qt6::Gui Qt6::
                                              LibArchive::LibArchive)
 qt_add_resources(android-ui-test android_qml PREFIX "/seven" BASE "${android}/qml"
                  FILES "${android}/qml/Android.qml")
-foreach(icon seven-android apps download file check info drive display)
+foreach(icon seven-android apps download file check info drive display cloud-sync)
     list(APPEND artwork "${icons}/${icon}.svg")
 endforeach()
 qt_add_resources(android-ui-test android_icons PREFIX "/seven/icons" BASE "${icons}" FILES ${artwork})
