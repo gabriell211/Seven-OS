@@ -47,9 +47,10 @@ sessão gráfica. Essa configuração vale para o preparo do ambiente.
   seven. O serviço não lê arquivos da conta. A [base Debian 13](https://github.com/debuerreotype/docker-debian-artifacts/tree/487d9833dca11a746bb161bf9c7d7277a17c41b3/trixie/slim)
   usa revisão, tamanho e SHA-256 fixos. O APT usa índices assinados de
   trixie e trixie-security. Pacotes e versões dependem da data da instalação.
-  Inclui o [steam-installer](https://packages.debian.org/trixie/steam-installer),
-  que verifica o download inicial da Valve por SHA-256.
-- O serviço publica a árvore em `/var/lib/seven-steam/trixie-v1` somente
+  O lançador e as duas bibliotecas de integração da Valve vêm do
+  [canal estável oficial](https://repo.steampowered.com/steam/). Os três pacotes
+  são verificados pelo tamanho e pelo SHA-256 antes da instalação.
+- O serviço publica a árvore em `/var/lib/seven-steam/valve-v2` somente
   depois de verificar as dependências e executar o carregador i386.
   Para atualizar as bibliotecas, o administrador pode encerrar a Steam,
   mover essa pasta para um backup fora do diretório e refazer o preparo.
