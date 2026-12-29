@@ -7,6 +7,7 @@ import os
 from pathlib import Path
 import runpy
 import subprocess
+import stat
 import tempfile
 import unittest
 from unittest.mock import MagicMock, patch
@@ -222,6 +223,36 @@ class SteamTests(unittest.TestCase):
         self.assertEqual(cmd[cmd.index("--bind") + 1], "/home/seven/.local/share/seven/steam")
         self.assertEqual(cmd[-1], "/usr/local/bin/seven-steam-session")
         self.assertNotIn("/dev/input", cmd)
+
+    def test_only_trusted_controller_nodes_enter_the_private_display(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            devices = root/"dev/input"
+            devices.mkdir(parents=True)
+            (root/"run/udev/data").mkdir(parents=True)
+            for index, name in enumerate(("event1", "event2", "js0", "event4", "event5", "mouse0", "event6")):
+                (devices/name).touch()
+                sysfs = root/"sys/class/input"/name
+                sysfs.mkdir(parents=True)
+                (sysfs/"dev").write_text("13:" + str(index))
+                props = ["", "E:ID_INPUT_KEYBOARD=1", "", "E:ID_INPUT_MOUSE=1", "", "", ""][index]
+                (root/f"run/udev/data/c13:{index}").write_text("E:ID_INPUT_JOYSTICK=1\n" + props)
+            (devices/"event7").symlink_to("event1")
+            actual = Path.lstat
+            def metadata(path):
+                if path.parent != devices or path.name == "event7":
+                    info = actual(path)
+                    return MockInfo(info.st_mode, 0 if path.name != "c13:4" else 1000, 0)
+                number = {"event1": 0, "event2": 1, "js0": 2, "event4": 3, "event5": 4, "event6": 6}[path.name]
+                return MockInfo(stat.S_IFCHR, 0, os.makedev(13 if number != 6 else 1, number))
+            from collections import namedtuple
+            MockInfo = namedtuple("MockInfo", "st_mode st_uid st_rdev st_size", defaults=[42])
+            get_mounts = launcher["controller_mounts"]
+            with patch.dict(get_mounts.__globals__, Path=lambda s: root/s.lstrip("/")), patch.object(Path, "lstat", metadata):
+                mounts = get_mounts()
+            self.assertEqual([mounts[i+1] for i in range(0, len(mounts), 6)],
+                             [str(devices/"event1"), str(devices/"js0")])
+            self.assertEqual(mounts[::3], ["--dev-bind-try", "--ro-bind-try"] * 2)
 
     def test_optional_read_only_x11_bridge(self):
         command = launcher["command"]

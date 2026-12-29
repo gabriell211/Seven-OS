@@ -33,6 +33,21 @@ int main(int argc, char **argv)
         CHECK(QRect(QPoint(0, 0), window->size()).contains(center));
         QTest::mouseClick(window, Qt::LeftButton, Qt::NoModifier, center);
     };
+    auto *lookup = window->findChild<QQuickItem *>("protonLookup");
+    auto *compat = window->findChild<QObject *>("compatibility");
+    auto *query = window->findChild<QQuickItem *>("gameQuery");
+    auto *search = window->findChild<QQuickItem *>("protonSearch");
+    CHECK(lookup && compat && query && search);
+    click(lookup);
+    CHECK(QTest::qWaitFor([&] { return query->isVisible(); }));
+    query->setProperty("text", "  ");
+    CHECK(!search->isEnabled() && compat->property("address").toString().isEmpty());
+    query->setProperty("text", " 620 ");
+    CHECK(search->isEnabled() && compat->property("address").toString() == "https://www.protondb.com/app/620");
+    query->setProperty("text", "Portal 2&x=1#test");
+    CHECK(compat->property("address").toString() == "https://www.protondb.com/search?q=Portal%202%26x%3D1%23test");
+    CHECK(QMetaObject::invokeMethod(compat, "close"));
+    CHECK(QTest::qWaitFor([&] { return !query->isVisible() && query->property("text").toString().isEmpty(); }));
     auto wait = [&](const QString &state, int timeout = 5000) {
         CHECK(QTest::qWaitFor([&] { return steam.state() == state; }, timeout));
         for (auto *item : window->findChildren<QQuickItem *>()) {

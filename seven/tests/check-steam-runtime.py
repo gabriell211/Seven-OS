@@ -27,6 +27,12 @@ test ! -w /usr/bin/steam
 test ! -w /usr/lib
 test -w "$HOME"
 test -s /etc/resolv.conf
+test ! -e /dev/uinput
+test ! -e /etc/apt/sources.list.d/steam-stable.list
+test -f /etc/apt/sources.list.d/steam-stable.list.disabled
+locale -a | grep -ixq pt_BR.utf8
+locale -a | grep -ixq en_US.utf8
+/usr/bin/steamdeps --dry-run
 test -s /etc/ssl/certs/ca-certificates.crt
 /lib/ld-linux.so.2 --version
 /lib64/ld-linux-x86-64.so.2 --version

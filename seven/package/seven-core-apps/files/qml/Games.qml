@@ -198,7 +198,13 @@ Window {
                     color: root.secondary; Layout.fillWidth: true
                 }
                 Action {
-                    text: "Suporte da Steam"
+                    text: "ProtonDB"
+                    objectName: "protonLookup"
+                    Accessible.description: "Pesquisar a compatibilidade de um jogo"
+                    onClicked: compatibility.open()
+                }
+                Action {
+                    text: root.compact ? "Suporte" : "Suporte da Steam"
                     onClicked: SevenSystem.openBrowser("https://help.steampowered.com/pt-br/", false)
                 }
             }
@@ -206,6 +212,67 @@ Window {
                 id: error
                 visible: !!text; color: root.secondary; Layout.fillWidth: true
                 Connections { target: SevenSystem; function onOperationFailed(reason) { error.text = reason } }
+            }
+        }
+    }
+    Popup {
+        id: compatibility
+        objectName: "compatibility"
+        parent: Overlay.overlay
+        anchors.centerIn: parent
+        modal: true; focus: true
+        padding: root.compact ? 16 : 24
+        width: Math.min(500, root.width - 32)
+        onOpened: gameQuery.forceActiveFocus()
+        onClosed: gameQuery.clear()
+        readonly property string query: gameQuery.text.trim()
+        readonly property string address: !query ? ""
+            : "https://www.protondb.com/" + (/^[1-9][0-9]{0,9}$/.test(query)
+                ? "app/" + query : "search?q=" + encodeURIComponent(query))
+        function lookup() {
+            if (!address) return
+            if (SevenSystem.openBrowser(address, false)) close()
+        }
+        background: Rectangle {
+            color: root.surface; radius: 18
+            border.color: Qt.alpha(root.ink, 0.18)
+        }
+        contentItem: ColumnLayout {
+            spacing: root.compact ? 10 : 16
+            LabelText { text: "Compatibilidade dos jogos"; font.pixelSize: 21; font.bold: true }
+            LabelText {
+                Layout.fillWidth: true; color: root.secondary
+                text: "Consulte relatos sobre desempenho, controles e versões do Proton. O Seven Browser abre a busca no ProtonDB."
+            }
+            TextField {
+                id: gameQuery
+                objectName: "gameQuery"
+                Layout.fillWidth: true
+                color: root.ink; font.pixelSize: 16
+                padding: 12; selectByMouse: true
+                maximumLength: 140
+                placeholderText: "Nome do jogo ou ID da Steam"
+                placeholderTextColor: root.secondary
+                Accessible.name: placeholderText
+                onAccepted: compatibility.lookup()
+                background: Rectangle {
+                    color: Qt.alpha(root.ink, 0.06)
+                    radius: 10; border.color: gameQuery.activeFocus ? root.accent : Qt.alpha(root.ink, 0.18)
+                }
+            }
+            LabelText {
+                Layout.fillWidth: true; color: root.secondary; font.pixelSize: 13
+                text: "Conecte o controle antes de abrir a Steam. Alguns jogos online precisam que o estúdio habilite o suporte ao Proton."
+            }
+            RowLayout {
+                Layout.alignment: Qt.AlignRight
+                Action { text: "Fechar"; onClicked: compatibility.close() }
+                Action {
+                    objectName: "protonSearch"
+                    text: "Pesquisar"; primary: true
+                    enabled: !!compatibility.address
+                    onClicked: compatibility.lookup()
+                }
             }
         }
     }

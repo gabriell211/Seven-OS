@@ -17,7 +17,7 @@ import urllib.request
 
 
 STATE = Path("/var/lib/seven-steam")
-ROOT = STATE / "valve-v2"
+ROOT = STATE / "valve-v3"
 PROGRESS = Path("/run/seven-steam/progress")
 CONTROL = PROGRESS.with_name("control.sock")
 SESSION_UID = 1000
@@ -29,14 +29,16 @@ SIZE = 29929815
 SHA256 = "95e67d9a68c49a4851abf3fb57c4ce47e2062edebb16dd0a4bd711b40f37a13b"
 CERTS = "/etc/ssl/certs/ca-certificates.crt"
 BOTH = ("libgl1-mesa-dri", "libegl1", "libegl-mesa0", "libvulkan1",
-        "mesa-vulkan-drivers", "libpulse0",
+        "mesa-vulkan-drivers", "libva2", "libva-drm2", "libva-glx2",
+        "libva-x11-2", "va-driver-all", "libpulse0",
         "libasound2-plugins", "libxrandr2", "libxss1", "libxkbcommon-x11-0",
         "libxdamage1", "libxcb-dri2-0")
 PACKAGES = [
     "locales", "xterm", "bubblewrap", "ca-certificates",
     "curl", "dbus-daemon", "dbus-x11", "openbox", "xwayland", "xauth", "libxcb-cursor0:amd64",
     "x11-utils", "fonts-dejavu-core", "fonts-liberation", "xz-utils", "zenity",
-    "xdg-utils",
+    "xdg-utils", "xdg-desktop-portal", "xdg-desktop-portal-gtk", "vulkan-tools",
+    "libfontconfig1:i386", "libnm0:i386",
     *(f"{name}:{arch}" for name in BOTH for arch in ("amd64", "i386")),
 ]
 
@@ -237,6 +239,31 @@ def acquire(sandbox, env, args, transfer, cache=None, plan=None, output=None):
             raise subprocess.CalledProcessError(job.returncode, args)
 
 
+def configure_runtime(root):
+    # steam-launcher installs this source *after* the signed Debian update.
+    # Leaving it active makes steamdeps request an APT update at every launch
+    # in the read-only root. The three Valve packages are pinned above. This
+    # does not affect the Steam client's own updates in the user's profile.
+    source = root / "etc/apt/sources.list.d/steam-stable.list"
+    source.rename(source.with_suffix(".list.disabled"))
+    (root / "etc/locale.gen").write_text(
+        "pt_BR.UTF-8 UTF-8\nen_US.UTF-8 UTF-8\n", encoding="ascii")
+
+
+def verify_runtime(run):
+    # Run Valve's dependency checker, never the client, as the session user.
+    # Neither credentials from the APT proxy nor the host home enter this check.
+    user = ("/usr/bin/setpriv", f"--reuid={SESSION_UID}", f"--regid={SESSION_UID}",
+            "--clear-groups", "--no-new-privs", "/usr/bin/env", "-i",
+            "HOME=/home/seven", "PATH=/usr/bin:/bin")
+    run(*user, "/usr/bin/steamdeps", "--dry-run")
+    # Resolve both ABIs without requiring a graphics session or a physical GPU.
+    for loader, triplet in (("/lib/ld-linux.so.2", "i386-linux-gnu"),
+                            ("/lib64/ld-linux-x86-64.so.2", "x86_64-linux-gnu")):
+        for library in ("libvulkan.so.1", "libGL.so.1", "libpulse.so.0"):
+            run(*user, loader, "--list", f"/usr/lib/{triplet}/{library}")
+
+
 def install(root, transfer=None):
     # Package scripts see their own filesystem, /proc and minimal /dev only.
     # Keep the capabilities needed by dpkg but no host mounts or user data.
@@ -299,16 +326,16 @@ def install(root, transfer=None):
     progress("Instalando a Steam e as bibliotecas de jogos…")
     run(*apt, "--no-download", *packages)
     shutil.rmtree(installers)
-    (root / "etc/locale.gen").write_text("pt_BR.UTF-8 UTF-8\n", encoding="ascii")
+    configure_runtime(root)
     run("/usr/sbin/locale-gen")
 
     run(*apt, "check")
     run(*apt, "clean")
-    progress("Verificando o suporte a aplicativos de 32 bits…")
-    run("/lib/ld-linux.so.2", "--version")
     run("groupadd", "-g", "1000", "seven")
     run("useradd", "-u", "1000", "-g", "1000", "-M", "-d", "/home/seven", "seven")
     (root / "home/seven").mkdir(exist_ok=True)
+    progress("Verificando a Steam, o vídeo e o áudio de 32 e 64 bits…")
+    verify_runtime(run)
     # Bubblewrap cannot create this optional mount point on the read-only root.
     (root / "usr/libexec/seven-x11").mkdir(mode=0o755, parents=True, exist_ok=True)
     shutil.copyfile("/usr/libexec/seven-steam-session", root / "usr/local/bin/seven-steam-session")

@@ -5,14 +5,16 @@ import fcntl
 import json
 import os
 from pathlib import Path
+import re
 import shutil
+import stat
 import socket
 import subprocess
 import sys
 import time
 
 
-ROOT = Path("/var/lib/seven-steam/valve-v2")
+ROOT = Path("/var/lib/seven-steam/valve-v3")
 PROGRESS = Path("/run/seven-steam/progress")
 CONTROL = PROGRESS.with_name("control.sock")
 CANCELLED = "Instalação da Steam cancelada."
@@ -78,6 +80,45 @@ def prepare():
     return 0
 
 
+def controller_mounts():
+    """Expose only currently connected joystick nodes with trusted udev labels."""
+    try:
+        nodes = sorted(Path("/dev/input").iterdir())
+    except OSError:
+        return []
+    mounts = []
+    for device in nodes:
+        if not re.fullmatch(r"(event|js)[0-9]+", device.name):
+            continue
+        try:
+            node = device.lstat()
+            if (not stat.S_ISCHR(node.st_mode) or os.major(node.st_rdev) != 13
+                    or node.st_uid or not os.access(device, os.R_OK)):
+                continue
+            dev = f"13:{os.minor(node.st_rdev)}"
+            if (Path("/sys/class/input") / device.name / "dev").read_text().strip() != dev:
+                continue
+            database = Path("/run/udev/data") / ("c" + dev)
+            info = database.lstat()
+            if (not stat.S_ISREG(info.st_mode) or info.st_uid or info.st_mode & 0o022
+                    or info.st_size > 65536):
+                continue
+            properties = set(database.read_bytes().splitlines())
+            if b"E:ID_INPUT_JOYSTICK=1" not in properties:
+                continue
+            if properties.intersection({b"E:ID_INPUT_KEYBOARD=1", b"E:ID_INPUT_MOUSE=1",
+                                        b"E:ID_INPUT_TABLET=1", b"E:ID_INPUT_TOUCHPAD=1",
+                                        b"E:ID_INPUT_TOUCHSCREEN=1"}):
+                continue
+            if device.lstat() != node:
+                continue
+        except (OSError, ValueError):
+            continue
+        mounts.extend(["--dev-bind-try", str(device), str(device),
+                       "--ro-bind-try", str(database), str(database)])
+    return mounts
+
+
 def command():
     runtime = "/run/user/1000"
     # Older prepared roots have neither this mount point nor the satellite
@@ -93,6 +134,7 @@ def command():
         "--tmpfs", "/tmp", "--tmpfs", "/var/tmp", "--tmpfs", "/run",
         "--perms", "1777", "--dir", "/tmp/.X11-unix",
         "--perms", "0700", "--dir", runtime,
+        *controller_mounts(),
         *bridge,
         "--ro-bind", str(RUNTIME / "wayland-0"), runtime + "/wayland-0",
         "--ro-bind-try", str(RUNTIME / "pulse/native"), runtime + "/pulse/native",

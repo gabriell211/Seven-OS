@@ -198,6 +198,11 @@ if [ -x /usr/bin/seven-android ]; then
     [ -z "$silent" ]
     echo "SEVEN_ANDROID_HEADLESS_OK $mode"
 fi
+if [ -f /usr/lib/sysctl.d/60-seven-games.conf ]; then
+    map_count="$(cat /proc/sys/vm/max_map_count)"
+    [ "$map_count" -ge 1048576 ]
+    echo "SEVEN_PROTON_MAPS_OK $mode $map_count"
+fi
 # Availability queries must not issue storage warnings. Actual disk capacity
 # is checked on an explicit install, including on an unexpanded disk.
 code=0

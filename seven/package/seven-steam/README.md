@@ -14,6 +14,17 @@ O Seven não inclui o cliente, jogos ou credenciais. Para usar o Proton,
 selecione a ferramenta de compatibilidade nas propriedades do jogo.
 O nome e o ícone da Steam pertencem à Valve.
 
+## Compatibilidade
+
+- Em **Jogos → ProtonDB**, procure pelo nome ou pelo ID numérico da Steam. O Seven Browser só abre a consulta quando você escolhe **Pesquisar**. O sistema não executa comandos incluídos nos relatos.
+- Antes de abrir a Steam, conecte o controle USB ou faça o pareamento em **Jogos → Controles**. A sessão recebe os dispositivos de controle identificados pelo sistema na abertura. Se conectar outro durante o uso, saia da Steam e abra novamente. Os dispositivos brutos do teclado, mouse e tela sensível ao toque ficam fora dessa seleção.
+- A sessão usa os portais de área de trabalho e bibliotecas gráficas e de áudio nas duas arquiteturas. O idioma padrão é português do Brasil. A localidade en_US.UTF-8 fica disponível para programas que exigem essa configuração.
+- O limite de mapeamentos virtuais por processo passa a 1.048.576 no sistema. O ajuste não reserva toda essa memória na inicialização. Somente a Steam e seus processos recebem a elevação do limite flexível de arquivos abertos, até 524.288 quando permitido.
+- O Proton da Valve escolhe o mecanismo de sincronização e a tradução de gráficos. Uma configuração recomendada para um título pode piorar o funcionamento dos demais. Para testar outra versão, use **Propriedades → Compatibilidade** no próprio jogo.
+- Alguns títulos online dependem de uma opção da desenvolvedora para o antitrapaça. A [documentação da Valve](https://partner.steamgames.com/doc/steamdeck/proton) descreve esses requisitos. O Seven OS mantém as proteções ativas.
+
+Ao migrar de uma preparação anterior, instale a Steam pela Seven Store para criar o novo ambiente. Os jogos e o perfil continuam na pasta do usuário. A pasta de ambiente anterior não é apagada.
+
 ## Diagnóstico
 
 Na sessão gráfica, execute os comandos abaixo separadamente. O primeiro
@@ -50,8 +61,11 @@ sessão gráfica. Essa configuração vale para o preparo do ambiente.
   O lançador e as duas bibliotecas de integração da Valve vêm do
   [canal estável oficial](https://repo.steampowered.com/steam/). Os três pacotes
   são verificados pelo tamanho e pelo SHA-256 antes da instalação.
-- O serviço publica a árvore em `/var/lib/seven-steam/valve-v2` somente
-  depois de verificar as dependências e executar o carregador i386.
+- O serviço publica a árvore em `/var/lib/seven-steam/valve-v3` somente
+  depois de verificar as dependências com o verificador oficial da Valve e
+  os carregadores de 32 e 64 bits. A fonte APT adicional do lançador fica
+  arquivada em `steam-stable.list.disabled` dentro desta raiz. O cliente
+  segue recebendo as suas atualizações diretamente da Valve.
   Para atualizar as bibliotecas, o administrador pode encerrar a Steam,
   mover essa pasta para um backup fora do diretório e refazer o preparo.
   Não há atualização automática desses pacotes. O cliente se atualiza
@@ -60,14 +74,14 @@ sessão gráfica. Essa configuração vale para o preparo do ambiente.
   com D-Bus próprio e acesso à rede. O único diretório pessoal compartilhado
   para gravação é `~/.local/share/seven/steam`. Ele contém o perfil, os
   jogos e dados salvos. Inclua-o no backup do usuário.
-- O Xwayland abre uma janela de 1280 × 720 no compositor do Seven.
+- O Xwayland integra as janelas ao compositor do Seven.
   A pilha Mesa inclui OpenGL e Vulkan de 32 e 64 bits. A aceleração depende
   da GPU, do firmware e dos drivers carregados. A saída de áudio usa o
   servidor PulseAudio do PipeWire. O compartilhamento dos sockets da
   sessão implica confiança nos aplicativos executados.
 - Drivers NVIDIA proprietários, Steam Input, VR, anticheat e jogos
-  específicos ainda precisam de validação. Não são expostos os dispositivos
-  de entrada brutos do host. O suporte ao Proton depende também dos
+  específicos ainda precisam de validação. A exposição dos controles se
+  limita aos nós de joystick reconhecidos e autorizados. O suporte ao Proton depende também dos
   requisitos de cada jogo.
 
 ## Testes

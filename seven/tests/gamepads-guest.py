@@ -10,6 +10,7 @@ import pwd
 import re
 import socket
 import stat
+import runpy
 import struct
 import subprocess
 import sys
@@ -307,6 +308,28 @@ def sdl_test(event, sock, profile):
     finally:
         close()
 
+def steam_test(nodes, profile):
+    # Exercise the production input allow-list inside a fresh user namespace.
+    if not Path('/usr/bin/seven-steam').is_file():
+        return
+    mounts=runpy.run_path('/usr/bin/seven-steam')['controller_mounts']()
+    allowed={mounts[n+1] for n in range(0,len(mounts),3) if mounts[n]=='--dev-bind-try'}
+    require(allowed==set(map(str,nodes)),f"unexpected Steam controller list: {allowed}")
+    probe="""import os,sys
+from pathlib import Path
+assert not Path('/dev/uinput').exists()
+assert set(Path('/dev/input').iterdir()) == set(map(Path,sys.argv[1:]))
+for dev in sys.argv[1:]:
+    with open(dev, 'rb', buffering=0) as pad:
+        minor=os.minor(os.fstat(pad.fileno()).st_rdev)
+    assert b'E:ID_INPUT_JOYSTICK=1' in Path(f'/run/udev/data/c13:{minor}').read_bytes().splitlines()
+"""
+    subprocess.run(['/usr/bin/bwrap','--unshare-user','--unshare-pid','--unshare-ipc',
+                    '--ro-bind','/','/','--dev','/dev','--proc','/proc','--tmpfs','/run',*mounts,
+                    '--','/usr/bin/python3','-I','-c',probe,*map(str,nodes)],check=True,timeout=15)
+    log("SEVEN_STEAM_GAMEPAD_OK",profile[0])
+
+
 def user_test(fd,nodes,profile,account,normal):
     left,right=socket.socketpair()
     pid=os.fork()
@@ -329,13 +352,14 @@ def user_test(fd,nodes,profile,account,normal):
                 os._exit(0)
             require(all(allowed),"user cannot read both devices")
             require(reason is None,"SDL isolation: "+str(reason))
+            steam_test(nodes,profile)
             sdl_test(nodes[0],right,profile)
             os._exit(0)
         except Exception as exc:
             log("USER_TEST_ERROR",profile[0],type(exc).__name__,str(exc)[:180])
             os._exit(1)
     right.close()
-    left.settimeout(25)
+    left.settimeout(42)
     try:
         with left:
             while True:

@@ -15,6 +15,7 @@ define SEVEN_STEAM_INSTALL_TARGET_CMDS
 	$(INSTALL) -D -m 0755 $(@D)/seven-steam $(TARGET_DIR)/usr/bin/seven-steam
 	$(INSTALL) -D -m 0755 $(@D)/seven-steam-prepare $(TARGET_DIR)/usr/libexec/seven-steam-prepare
 	$(INSTALL) -D -m 0755 $(@D)/seven-steam-session $(TARGET_DIR)/usr/libexec/seven-steam-session
+	$(INSTALL) -D -m 0644 $(@D)/60-seven-games.conf $(TARGET_DIR)/usr/lib/sysctl.d/60-seven-games.conf
 	$(INSTALL) -D -m 0644 $(@D)/49-seven-steam.rules $(TARGET_DIR)/etc/polkit-1/rules.d/49-seven-steam.rules
 	$(INSTALL) -D -m 0644 $(@D)/seven-steam-prepare.service $(TARGET_DIR)/usr/lib/systemd/system/seven-steam-prepare.service
 endef

@@ -50,4 +50,24 @@ if [ "$integrated" = false ]; then
     openbox --sm-disable &
     wm=$!
 fi
-/usr/bin/steam -language brazilian
+
+# Some Proton synchronization backends need many descriptors. Keep the
+# inherited hard limit and leave Xwayland, Openbox and the desktop untouched.
+steam_nofile() {
+    soft=$(ulimit -Sn 2>/dev/null) || return 0
+    hard=$(ulimit -Hn 2>/dev/null) || return 0
+    case "$soft" in ''|*[!0-9]*) return 0 ;; esac
+    target=524288
+    case "$hard" in
+        unlimited) ;;
+        ''|*[!0-9]*) return 0 ;;
+        *) if [ "$hard" -lt "$target" ]; then target=$hard; fi ;;
+    esac
+    if [ "$soft" -lt "$target" ]; then
+        ulimit -Sn "$target" 2>/dev/null || :
+    fi
+}
+(
+    steam_nofile
+    exec /usr/bin/steam -language brazilian
+)
