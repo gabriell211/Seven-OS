@@ -162,4 +162,11 @@ real Windows NT kernel are outside the compatibility guarantee.
 
 Dê dois cliques em EXE ou MSI na área de trabalho ou em Arquivos. Enter tem o mesmo efeito. A rota de abertura é seven-winexec e inclui a verificação do Seven Guard. O mesmo Wine usa WoW64 para programas de 32 e 64 bits. O modo gráfico alternativo continua disponível com a opção --x11 na linha de comando. O programa seven-wininstall permanece como atalho de compatibilidade para os scripts antigos.
 
-A imagem preparada com seven/scripts/stage-windows.sh contém a árvore compartilhada do Wine Mono e as bibliotecas de compatibilidade do Visual C++. Os pacotes adicionais do Visual C++ podem ser obtidos com Ctrl+O na Seven Store. Veja [Programas do Windows](../docs/seven-store.md) e os testes de perfis em [win-smoke/components](../tests/win-smoke/components).
+A imagem preparada com seven/scripts/stage-windows.sh contém a árvore compartilhada do Wine Mono e as bibliotecas de compatibilidade do Visual C++. Para pacotes originais do Visual C++ consulte o site da Microsoft. A Seven Store não distribui esses pacotes. Veja [Programas do Windows](../docs/seven-store.md) e os testes de perfis em [win-smoke/components](../tests/win-smoke/components).
+
+Para descobrir a pasta do ambiente, execute `seven-winexec --prefix "/caminho/do/programa.exe"`. Também é possível abrir um instalador oficial de dependências no mesmo ambiente pelo terminal, sem mudar as configurações globais. Substitua os dois caminhos pelos arquivos reais.
+
+```sh
+ambiente=$(seven-winexec --prefix "/caminho/do/programa.exe") &&
+    SEVEN_WINDOWS_PREFIX="$ambiente" seven-winexec "/caminho/do/instalador.exe"
+```

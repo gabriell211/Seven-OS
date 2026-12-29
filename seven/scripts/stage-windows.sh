@@ -27,7 +27,6 @@ for path in bin/libmono-2.0-{x86,x86_64}.dll support/winemono-support.msi lib/mo
     test -s "$mono/$path"
 done
 cp -a "$cache/notices/." "$root/usr/share/doc/wine-mono/"
-install -Dm755 "$seven/package/seven-win/files/seven-visualcpp" "$root/usr/bin/seven-visualcpp"
 if [[ -n ${3:-} ]]; then
     dest=$root/usr/libexec/seven-win-smoke
     test -s "$dest/probe.msi"

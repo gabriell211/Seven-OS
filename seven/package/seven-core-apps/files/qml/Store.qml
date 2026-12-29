@@ -2,7 +2,6 @@ import QtQuick
 import QtQuick.Window
 import QtQuick.Controls
 import QtQuick.Layouts
-import QtQuick.Dialogs as Dialogs
 
 Window {
     id: root
@@ -46,7 +45,6 @@ Window {
     readonly property var activeApp: storeApps.find(app => app.id === Transfer.packageId) || null
     property bool suggestions: false
     readonly property int updates: Catalog.apps.filter(app => app.updateAvailable).length
-    readonly property bool dialogOpen: confirm.visible || installer.visible
     readonly property var categories: [
         ["Produtividade", "edit"], ["Multimídia", "play"], ["Criação", "palette"],
         ["Internet", "globe"], ["Utilitários", "grid"], ["Jogos", "star"]
@@ -172,10 +170,6 @@ Window {
         grid.currentIndex = items.length ? 0 : -1
         grid.positionViewAtBeginning()
     }
-    function selectInstaller() {
-        if (SevenSystem.wineInstalled) installer.open()
-        else notify("O Wine ou o instalador local não está disponível nesta imagem.", true)
-    }
     function focusSearch() {
         search.forceActiveFocus()
         search.selectAll()
@@ -186,13 +180,12 @@ Window {
         Steam.refresh()
     }
     onClosing: close => {
-        if (installing || preparingSteam || Steam.state === "launch" || confirm.downloading) {
+        if (installing || preparingSteam || Steam.state === "launch") {
             close.accepted = false
             showMinimized()
         }
     }
-    Shortcut { sequence: "Ctrl+F"; enabled: !root.dialogOpen; onActivated: root.focusSearch() }
-    Shortcut { sequence: "Ctrl+O"; enabled: !root.dialogOpen; onActivated: root.selectInstaller() }
+    Shortcut { sequence: "Ctrl+F"; onActivated: root.focusSearch() }
     Timer { id: dismiss; interval: root.failed ? 12000 : 4800; onTriggered: root.notice = "" }
     Connections {
         target: SevenSystem
@@ -907,116 +900,4 @@ Window {
             }
         }
     }
-
-    Dialogs.FileDialog {
-        acceptLabel: "Abrir"
-        rejectLabel: "Cancelar"
-        id: installer
-        title: "Escolha o instalador"
-        fileMode: Dialogs.FileDialog.OpenFile
-        nameFilters: ["Programas (*.exe *.msi *.EXE *.MSI)"]
-        onAccepted: confirm.open()
-    }
-
-    Dialog {
-        id: confirm
-        title: "Abrir programa"
-        readonly property bool downloading: SevenSystem.visualCppProgress >= 0
-        property string resultMessage: ""
-        property bool error: false
-        closePolicy: downloading ? Popup.NoAutoClose : Popup.CloseOnEscape
-        modal: true
-        focus: true
-        anchors.centerIn: parent
-        width: Math.min(root.width - 32, 490)
-        padding: root.compact ? 14 : 22
-        background: Rectangle { color: root.surface; radius: 15; border.color: root.line }
-        header: Item {}
-        contentItem: ColumnLayout {
-            spacing: root.compact ? 9 : 14
-            Caption { text: confirm.title; font.pixelSize: 19; font.bold: true }
-            Caption {
-                Layout.fillWidth: true
-                text: decodeURIComponent(installer.selectedFile.toString().split("/").pop())
-                wrapMode: Text.WrapAnywhere
-                maximumLineCount: 1
-                elide: Text.ElideMiddle
-                color: root.muted
-            }
-            ComboBox {
-                id: runtime
-                visible: SevenSystem.hasWindowsComponents
-                Layout.fillWidth: true
-                enabled: !confirm.downloading
-                Accessible.name: "Ação para o aplicativo"
-                model: ["Iniciar com Wine", "Microsoft Visual C++ · 32 bits", "Microsoft Visual C++ · 64 bits"]
-                onActivated: confirm.resultMessage = ""
-                palette.button: root.surface
-                palette.buttonText: root.ink
-                palette.text: root.ink
-                palette.base: root.surface
-                palette.window: root.surface
-                palette.windowText: root.ink
-            }
-            Caption {
-                visible: SevenSystem.hasWindowsComponents
-                Layout.fillWidth: true
-                text: runtime.currentIndex === 0
-                    ? "Inclui Wine Mono para aplicativos .NET Framework e bibliotecas do Visual C++ de 32 e 64 bits."
-                    : "O instalador oficial da Microsoft será baixado e verificado pelo Seven Guard para uso com este aplicativo."
-                color: root.muted
-                wrapMode: Text.Wrap
-            }
-            Caption {
-                Layout.fillWidth: true
-                text: confirm.downloading ? (SevenSystem.visualCppProgress < 100
-                    ? "Preparando Visual C++ · " + SevenSystem.visualCppProgress + "%"
-                    : "Siga as instruções do instalador da Microsoft.")
-                    : confirm.resultMessage || (runtime.currentIndex === 0
-                        ? "O programa terá acesso aos seus arquivos. Continue apenas se confiar na origem."
-                        : "Escolha a versão que corresponde ao programa. Os termos aparecerão no instalador.")
-                color: confirm.resultMessage && confirm.error ? root.warning : root.ink
-                wrapMode: Text.Wrap
-            }
-            RowLayout {
-                Layout.alignment: Qt.AlignRight
-                spacing: 8
-                ActionButton {
-                    id: cancel
-                    text: confirm.downloading ? "Minimizar" : "Cancelar"
-                    onClicked: confirm.downloading ? root.showMinimized() : confirm.reject()
-                }
-                ActionButton {
-                    visible: !confirm.downloading
-                    text: runtime.currentIndex === 0 ? "Iniciar" : "Baixar e abrir"
-                    primary: true
-                    onClicked: {
-                        if (runtime.currentIndex === 0) confirm.accept()
-                        else {
-                            confirm.resultMessage = ""
-                            SevenSystem.installVisualCpp(installer.selectedFile, runtime.currentIndex === 1 ? "x86" : "x64")
-                        }
-                    }
-                }
-            }
-        }
-        onOpened: {
-            runtime.currentIndex = 0
-            resultMessage = ""
-            cancel.forceActiveFocus(Qt.TabFocusReason)
-        }
-        Connections {
-            target: SevenSystem
-            function onVisualCppFinished(message, failed) {
-                if (!failed) runtime.currentIndex = 0
-                confirm.error = failed
-                confirm.resultMessage = message
-            }
-        }
-        onAccepted: {
-            if (SevenSystem.installWindows(installer.selectedFile))
-                root.notify("Solicitação enviada ao Wine. Aguarde a janela do instalador.")
-        }
-    }
-
 }
