@@ -2,6 +2,11 @@
 # Executed inside the read-only multiarch root by the desktop account.
 set -eu
 [ "$(id -u)" = 1000 ] || exit 2
+if [ "$#" -ne 0 ]; then
+    [ "$#" -eq 2 ] && [ "$1" = "-applaunch" ] || exit 2
+    case "$2" in ''|0*|*[!0-9]*) exit 2 ;; esac
+    [ "${#2}" -le 10 ] && [ "$2" -le 4294967295 ] || exit 2
+fi
 export DISPLAY=:71 XAUTHORITY="$XDG_RUNTIME_DIR/Xauthority"
 umask 077
 touch "$XAUTHORITY"
@@ -69,5 +74,5 @@ steam_nofile() {
 }
 (
     steam_nofile
-    exec /usr/bin/steam -language brazilian
+    exec /usr/bin/steam -language brazilian "$@"
 )

@@ -13,8 +13,18 @@ export QT_QPA_PLATFORM=offscreen QT_QUICK_BACKEND=software
 cat >"$temp/seven-steam" <<'HELPER'
 #!/bin/sh
 set -eu
-echo "$1" >> "$HOME/commands"
+echo "$*" >> "$HOME/commands"
 case "$1" in
+    games)
+        if [ -f "$HOME/broken" ]; then echo '!'; exit 0; fi
+        cat "$HOME/library" ;;
+    play)
+        test "$#" = 2
+        case "$2" in
+            1024) exit 0 ;;
+            2048) exit 1 ;;
+            *) exit 5 ;;
+        esac ;;
     status)
         if [ -f "$HOME/blocked" ]; then echo "Sessão Live"; exit 2; fi
         if [ -f "$HOME/ready" ]; then echo "Pronto"; exit 0; fi
@@ -44,7 +54,8 @@ target_compile_features(games-test PRIVATE cxx_std_20)
 target_include_directories(games-test PRIVATE "${art}/src")
 target_link_libraries(games-test PRIVATE Qt6::Core Qt6::Gui Qt6::DBus Qt6::Quick Qt6::Qml Qt6::Test)
 qt_add_resources(games-test "games" PREFIX "/seven" BASE "${art}"
-    FILES "${art}/icons/seven-games.svg" "${art}/wallpapers/aura.jpg")
+    FILES "${art}/icons/seven-games.svg" "${art}/icons/search.svg"
+          "${art}/icons/search-dark.svg" "${art}/icons/play-dark.svg")
 CMAKE
 cmake -S "$temp" -B "$temp/build" -Dart="$(realpath "$src/../../seven-desktop/files")"
 cmake --build "$temp/build" --parallel "${JOBS:-2}"

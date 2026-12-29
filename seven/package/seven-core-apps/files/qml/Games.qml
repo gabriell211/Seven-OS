@@ -7,304 +7,251 @@ Window {
     id: root
     title: "Jogos"
     visible: true
-    width: 920; height: 590
-    minimumWidth: 560; minimumHeight: 360
+    width: 780; height: 554
+    minimumWidth: 460; minimumHeight: 322
     readonly property bool light: SevenSystem.lightTheme
     readonly property color ink: light ? "#12213a" : "#f4f7ff"
-    readonly property color secondary: light ? "#455973" : "#b6c5e0"
-    readonly property color surface: light ? "white" : "#192640"
+    readonly property color muted: light ? "#536785" : "#afc1dd"
+    readonly property color surface: light ? "#ffffff" : "#192640"
     readonly property color accent: SevenSystem.accent
-    readonly property bool busy: ["prepare", "launch"].includes(Steam.state)
-    property bool restoreAfterSession: false
-    property string actionError: ""
-    readonly property bool compact: height < 475 || width < 680
-    readonly property int gap: compact ? 12 : 22
+    readonly property bool compact: width < 600 || height < 420
+    readonly property int gap: compact ? 14 : 24
+    readonly property string query: normalize(search.text)
+    readonly property var results: query.length
+        ? Steam.games.filter(game => normalize(game.name).includes(query)) : Steam.games
+    property string starting: ""
+    property string errorText: ""
+    property bool loaded: false
+    property string libraryError: ""
     color: light ? "#eff4fc" : "#0f172b"
-    Component.onCompleted: Steam.refresh()
-    // Keep the helper alive while the service or the client is running.
-    onClosing: close => {
-        if (busy) {
-            root.restoreAfterSession = true
-            close.accepted = false
-            showMinimized()
-        }
+
+    function normalize(value) {
+        return value.trim().toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "")
     }
-    Timer { id: clearError; interval: 12000; onTriggered: root.actionError = "" }
+    function play(game) {
+        if (!game || starting) return
+        errorText = ""
+        starting = game.id
+        reset.start()
+        Steam.play(game.id)
+    }
+
+    Component.onCompleted: Steam.refreshGames()
+    onActiveChanged: if (active) Steam.refreshGames()
+    Timer {
+        interval: 12000; repeat: true
+        running: root.visible && root.visibility !== Window.Minimized
+        onTriggered: Steam.refreshGames()
+    }
+    Timer { id: reset; interval: 2000; onTriggered: root.starting = "" }
+    Timer { id: dismiss; interval: 8000; onTriggered: root.errorText = "" }
     Connections {
         target: Steam
-        property string previousState: ""
-        function onChanged() {
-            const previous = previousState
-            previousState = Steam.state
-            if (root.busy || Steam.state === "ready") root.actionError = ""
-            if (Steam.state === "error" && (previous === "prepare" || previous === "launch")) {
-                root.actionError = previous === "prepare" ? Steam.message : "Não foi possível abrir a Steam."
-                clearError.restart()
-            }
-            if (Steam.state === "ready") confirm.close()
-            if (!root.busy && root.restoreAfterSession) {
-                root.restoreAfterSession = false
-                if (root.visibility === Window.Minimized) root.showNormal()
-            }
+        function onGamesChanged() {
+            root.libraryError = ""
+            root.loaded = true
+            if (!Steam.games.length) search.clear()
+        }
+        function onGamesFailed(reason) { root.loaded = true; root.libraryError = reason }
+        function onPlayFailed(reason) {
+            root.starting = ""
+            root.loaded = true
+            root.errorText = reason
+            dismiss.restart()
         }
     }
+    Shortcut {
+        sequence: "Ctrl+F"; enabled: search.visible
+        onActivated: { search.forceActiveFocus(); search.selectAll() }
+    }
+
     component LabelText: Text {
+        textFormat: Text.PlainText
+        elide: Text.ElideRight
         color: root.ink
         font.pixelSize: 15
-        textFormat: Text.PlainText
-        wrapMode: Text.WordWrap
     }
-    component Action: AbstractButton {
-        id: btn
-        property bool primary: false
-        implicitWidth: label.implicitWidth + 34
-        implicitHeight: root.compact ? 36 : 42
-        hoverEnabled: true
-        Keys.onReturnPressed: clicked()
-        background: Rectangle {
-            radius: 12
-            color: btn.primary ? Qt.lighter(root.accent, btn.hovered ? 1.12 : 1)
-                 : Qt.alpha(root.ink, btn.hovered ? 0.14 : 0.07)
-            border.color: btn.visualFocus ? root.ink : "transparent"
-            opacity: !btn.enabled ? 0.6 : btn.down ? 0.78 : 1
-        }
-        contentItem: LabelText {
-            id: label
-            text: btn.text
-            color: btn.primary ? "#071932" : root.ink
-            font.weight: Font.DemiBold
-            horizontalAlignment: Text.AlignHCenter
-            verticalAlignment: Text.AlignVCenter
-        }
-    }
-    Flickable {
-        id: scroll
+    ColumnLayout {
         anchors.fill: parent
-        contentWidth: width
-        contentHeight: layout.implicitHeight + 2 * root.gap
-        boundsBehavior: Flickable.StopAtBounds
-        ScrollBar.vertical: ScrollBar {}
-        ColumnLayout {
-            id: layout
-            x: root.gap; y: x; width: scroll.width - 2 * x
-            spacing: root.gap
-            RowLayout {
-                spacing: 12
-                Image {
-                    source: "qrc:/seven/icons/seven-games.svg"
-                    sourceSize: Qt.size(112,112)
-                    Layout.preferredWidth: root.compact ? 32 : 44
-                    Layout.preferredHeight: Layout.preferredWidth
-                }
+        anchors.margins: root.gap
+        spacing: root.compact ? 12 : 20
+        RowLayout {
+            Layout.fillWidth: true
+            spacing: 12
+            Image {
+                source: "qrc:/seven/icons/seven-games.svg"
+                sourceSize: Qt.size(112,112)
+                Layout.preferredWidth: root.compact ? 38 : 48
+                Layout.preferredHeight: Layout.preferredWidth
+            }
+            ColumnLayout {
+                spacing: 1
                 LabelText {
                     text: "Jogos"
-                    font.pixelSize: root.compact ? 22 : 29
-                    font.weight: Font.DemiBold
-                    Layout.fillWidth: true
+                    font.pixelSize: root.compact ? 22 : 27
+                    font.weight: Font.Bold
                 }
-                Action {
-                    text: "Controles"
-                    Accessible.description: "Conectar um controle por Bluetooth ou USB"
-                    onClicked: {
-                        if (!SevenSystem.openGamepads()) {
-                            root.actionError = "Não foi possível abrir os controles."
-                            clearError.restart()
-                        }
-                    }
+                LabelText {
+                    objectName: "libraryCount"
+                    text: !Steam.games.length ? "Steam"
+                        : Steam.games.length === 1 ? "Steam  ·  1 instalado"
+                        : "Steam  ·  " + Steam.games.length + " instalados"
+                    font.pixelSize: 14
+                    color: root.muted
                 }
-                Action { text: root.compact ? "Monitor" : "Monitor do Sistema"; onClicked: SevenSystem.launch("seven-monitor") }
             }
-            Item {
-                Layout.fillWidth: true
-                Layout.preferredHeight: root.compact ? 126 : Math.min(248, root.height * 0.37)
-                clip: true
+            Item { Layout.fillWidth: true }
+            TextField {
+                id: search
+                objectName: "gameSearch"
+                Layout.preferredWidth: Math.min(302, root.width * 0.45)
+                Layout.preferredHeight: 42
+                visible: Steam.games.length > 0
+                color: root.ink
+                placeholderTextColor: root.muted
+                placeholderText: "Buscar jogo"
+                Accessible.name: "Buscar jogo instalado"
+                selectByMouse: true
+                leftPadding: 40; rightPadding: 34
+                font.pixelSize: 15
+                maximumLength: 160
+                onTextChanged: { library.currentIndex = 0; library.positionViewAtBeginning() }
+                onAccepted: if (root.results.length) root.play(root.results[0])
+                Keys.onEscapePressed: clear()
+                Keys.onDownPressed: if (library.count) library.forceActiveFocus()
+                background: Rectangle {
+                    color: root.surface
+                    radius: 12
+                    border.color: search.activeFocus ? root.accent : Qt.alpha(root.ink, 0.11)
+                }
                 Image {
-                    anchors.fill: parent
-                    fillMode: Image.PreserveAspectCrop
-                    source: "qrc:/seven/wallpapers/aura.jpg"
-                }
-                Rectangle {
-                    anchors.fill: parent
-                    gradient: Gradient {
-                        orientation: Gradient.Horizontal
-                        GradientStop { position: 0; color: "#f5081233" }
-                        GradientStop { position: 0.53; color: "#ba0d1840" }
-                        GradientStop { position: 1; color: "#10132a52" }
-                    }
-                }
-                Column {
+                    anchors.left: parent.left; anchors.leftMargin: 13
                     anchors.verticalCenter: parent.verticalCenter
-                    x: root.compact ? 20 : 34
-                    spacing: root.compact ? 2 : 7
-                    LabelText {
-                        text: "BIBLIOTECA DE JOGOS"
-                        color: "#89f3eb"
-                        font.pixelSize: 12; font.letterSpacing: 2
-                        font.weight: Font.Bold
+                    width: 18; height: 18
+                    source: root.light ? "qrc:/seven/icons/search-dark.svg" : "qrc:/seven/icons/search.svg"
+                }
+                AbstractButton {
+                    visible: !!search.text
+                    anchors.right: parent.right; anchors.verticalCenter: parent.verticalCenter
+                    width: 36; height: 36
+                    Accessible.name: "Limpar busca"
+                    contentItem: LabelText {
+                        text: "×"; font.pixelSize: 21
+                        horizontalAlignment: Text.AlignHCenter
+                        verticalAlignment: Text.AlignVCenter
                     }
-                    LabelText {
-                        text: "Steam"
-                        font.pixelSize: root.compact ? 36 : 54
-                        font.weight: Font.Bold; font.letterSpacing: -1
-                        color: "white"
-                    }
-                    LabelText {
-                        text: "Jogos para Linux e títulos compatíveis com Proton"
-                        color: "#e2edff"; font.pixelSize: root.compact ? 14 : 16
-                    }
+                    onClicked: { search.clear(); search.forceActiveFocus() }
                 }
             }
-            Rectangle {
-                Layout.fillWidth: true
-                implicitHeight: statusRow.implicitHeight + 2 * root.gap
-                color: root.surface; radius: 18
-                border.color: Qt.alpha(root.ink, 0.08)
-                RowLayout {
-                    id: statusRow
-                    x: root.gap; y: x; width: parent.width - 2 * x; spacing: 18
-                    ColumnLayout {
-                        Layout.fillWidth: true
-                        spacing: 5
-                        LabelText {
-                            text: Steam.state === "ready" ? "Tudo pronto" : Steam.state === "launch" ? "Steam aberta"
-                                : Steam.state === "prepare" ? "Preparando a Steam" : "Primeiro acesso"
-                            font.pixelSize: 18; font.weight: Font.DemiBold
+        }
+        LabelText {
+            visible: !!text
+            Layout.fillWidth: true
+            text: root.errorText || root.libraryError
+            wrapMode: Text.WordWrap
+            color: root.light ? "#9b331f" : "#ffcb89"
+        }
+        Item {
+            Layout.fillWidth: true
+            Layout.fillHeight: true
+            Column {
+                anchors.centerIn: parent
+                width: parent.width
+                spacing: 8
+                visible: root.loaded && !library.count && !root.errorText && !root.libraryError
+                LabelText {
+                    objectName: "emptyLibrary"
+                    width: parent.width; horizontalAlignment: Text.AlignHCenter
+                    font.pixelSize: 21; font.weight: Font.DemiBold
+                    text: root.query ? "Nenhum resultado" : "Nenhum jogo instalado"
+                }
+                LabelText {
+                    width: parent.width; horizontalAlignment: Text.AlignHCenter
+                    color: root.muted; wrapMode: Text.WordWrap
+                    text: root.query ? "Tente outro nome." : "Os jogos instalados pela Steam aparecerão aqui."
+                }
+            }
+            ListView {
+                id: library
+                objectName: "installedGames"
+                anchors.fill: parent
+                clip: true; spacing: 8
+                boundsBehavior: Flickable.StopAtBounds
+                model: root.results
+                focus: true
+                keyNavigationWraps: true
+                Keys.onReturnPressed: root.play(root.results[currentIndex])
+                Keys.onEnterPressed: root.play(root.results[currentIndex])
+                delegate: AbstractButton {
+                    id: row
+                    required property var modelData
+                    required property int index
+                    objectName: "game-" + modelData.id
+                    width: library.width; height: root.compact ? 62 : 76
+                    readonly property bool pending: root.starting === modelData.id
+                    readonly property bool selected: activeFocus || (library.activeFocus && ListView.isCurrentItem)
+                    Accessible.name: "Jogar " + modelData.name
+                    hoverEnabled: true
+                    padding: root.compact ? 10 : 14
+                    onClicked: { library.currentIndex = index; root.play(modelData) }
+                    background: Rectangle {
+                        radius: 15
+                        color: row.hovered ? Qt.tint(root.surface, Qt.alpha(root.accent, 0.08)) : root.surface
+                        border.color: row.selected || row.hovered ? root.accent : Qt.alpha(root.ink, 0.07)
+                    }
+                    contentItem: RowLayout {
+                        spacing: root.compact ? 12 : 16
+                        Rectangle {
+                            Layout.preferredHeight: root.compact ? 40 : 46
+                            Layout.preferredWidth: Layout.preferredHeight
+                            radius: 11
+                            color: ["#3656a4","#007771","#7849af","#8e4a64","#345f85"][Number(row.modelData.id) % 5]
+                            LabelText {
+                                anchors.centerIn: parent
+                                color: "#fff"; font.pixelSize: 20; font.bold: true
+                                visible: artwork.status !== Image.Ready
+                                text: Array.from(row.modelData.name)[0].toUpperCase()
+                            }
+                            Image {
+                                id: artwork
+                                anchors.fill: parent
+                                asynchronous: true
+                                sourceSize: Qt.size(96,96)
+                                fillMode: Image.PreserveAspectFit
+                                source: row.modelData.icon || ""
+                            }
                         }
                         LabelText {
                             Layout.fillWidth: true
-                            text: root.actionError || (root.busy || Steam.state === "ready"
-                                ? Steam.message : "Instale a Steam para acessar sua biblioteca de jogos.")
-                            color: root.actionError ? (root.light ? "#8a4512" : "#ffcb89") : root.secondary
+                            text: row.modelData.name
+                            font.pixelSize: root.compact ? 16 : 18
+                            font.weight: Font.DemiBold
+                            ToolTip.visible: truncated && row.hovered
+                            ToolTip.text: text.replace(/&/g, "&amp;").replace(/</g, "&lt;")
+                            ToolTip.delay: 600
+                        }
+                        Rectangle {
+                            implicitWidth: 106; implicitHeight: 36
+                            radius: 11
+                            color: row.pending ? Qt.alpha(root.ink, 0.09) : root.accent
+                            opacity: row.down ? 0.75 : 1
+                            Row {
+                                anchors.centerIn: parent
+                                spacing: 6
+                                Image {
+                                    anchors.verticalCenter: parent.verticalCenter
+                                    width: 16; height: 16
+                                    visible: !row.pending
+                                    source: "qrc:/seven/icons/play-dark.svg"
+                                }
+                                LabelText {
+                                    text: row.pending ? "Abrindo…" : "Jogar"
+                                    font.weight: Font.DemiBold
+                                    color: row.pending ? root.ink : "#071932"
+                                }
+                            }
                         }
                     }
-                    Action {
-                        id: primary
-                        objectName: "steamAction"
-                        primary: true
-                        enabled: !root.busy && Steam.state !== "status"
-                        text: Steam.state === "ready" ? "Abrir Steam"
-                            : root.busy ? "Em andamento" : "Instalar Steam"
-                        onClicked: {
-                            if (Steam.state === "ready") Steam.launch()
-                            else confirm.open()
-                        }
-                    }
-                }
-            }
-            RowLayout {
-                spacing: 16
-                LabelText {
-                    text: "Para usar o Proton, abra as propriedades do jogo na Steam e escolha Compatibilidade."
-                    color: root.secondary; Layout.fillWidth: true
-                }
-                Action {
-                    text: "ProtonDB"
-                    objectName: "protonLookup"
-                    Accessible.description: "Pesquisar a compatibilidade de um jogo"
-                    onClicked: compatibility.open()
-                }
-                Action {
-                    text: root.compact ? "Suporte" : "Suporte da Steam"
-                    onClicked: SevenSystem.openBrowser("https://help.steampowered.com/pt-br/", false)
-                }
-            }
-            LabelText {
-                id: error
-                visible: !!text; color: root.secondary; Layout.fillWidth: true
-                Connections { target: SevenSystem; function onOperationFailed(reason) { error.text = reason } }
-            }
-        }
-    }
-    Popup {
-        id: compatibility
-        objectName: "compatibility"
-        parent: Overlay.overlay
-        anchors.centerIn: parent
-        modal: true; focus: true
-        padding: root.compact ? 16 : 24
-        width: Math.min(500, root.width - 32)
-        onOpened: gameQuery.forceActiveFocus()
-        onClosed: gameQuery.clear()
-        readonly property string query: gameQuery.text.trim()
-        readonly property string address: !query ? ""
-            : "https://www.protondb.com/" + (/^[1-9][0-9]{0,9}$/.test(query)
-                ? "app/" + query : "search?q=" + encodeURIComponent(query))
-        function lookup() {
-            if (!address) return
-            if (SevenSystem.openBrowser(address, false)) close()
-        }
-        background: Rectangle {
-            color: root.surface; radius: 18
-            border.color: Qt.alpha(root.ink, 0.18)
-        }
-        contentItem: ColumnLayout {
-            spacing: root.compact ? 10 : 16
-            LabelText { text: "Compatibilidade dos jogos"; font.pixelSize: 21; font.bold: true }
-            LabelText {
-                Layout.fillWidth: true; color: root.secondary
-                text: "Consulte relatos sobre desempenho, controles e versões do Proton. O Seven Browser abre a busca no ProtonDB."
-            }
-            TextField {
-                id: gameQuery
-                objectName: "gameQuery"
-                Layout.fillWidth: true
-                color: root.ink; font.pixelSize: 16
-                padding: 12; selectByMouse: true
-                maximumLength: 140
-                placeholderText: "Nome do jogo ou ID da Steam"
-                placeholderTextColor: root.secondary
-                Accessible.name: placeholderText
-                onAccepted: compatibility.lookup()
-                background: Rectangle {
-                    color: Qt.alpha(root.ink, 0.06)
-                    radius: 10; border.color: gameQuery.activeFocus ? root.accent : Qt.alpha(root.ink, 0.18)
-                }
-            }
-            LabelText {
-                Layout.fillWidth: true; color: root.secondary; font.pixelSize: 13
-                text: "Conecte o controle antes de abrir a Steam. Alguns jogos online precisam que o estúdio habilite o suporte ao Proton."
-            }
-            RowLayout {
-                Layout.alignment: Qt.AlignRight
-                Action { text: "Fechar"; onClicked: compatibility.close() }
-                Action {
-                    objectName: "protonSearch"
-                    text: "Pesquisar"; primary: true
-                    enabled: !!compatibility.address
-                    onClicked: compatibility.lookup()
-                }
-            }
-        }
-    }
-    Popup {
-        id: confirm
-        objectName: "steamConfirm"
-        parent: Overlay.overlay
-        anchors.centerIn: parent
-        modal: true; focus: true
-        width: Math.min(490, root.width - 32); padding: 24
-        background: Rectangle { color: root.surface; radius: 18; border.color: Qt.alpha(root.ink, 0.18) }
-        contentItem: ColumnLayout {
-            spacing: 15
-            LabelText { text: "Instalar a Steam?"; font.pixelSize: 21; font.bold: true }
-            LabelText {
-                Layout.fillWidth: true
-                text: "O Seven vai baixar o instalador oficial da Valve e as bibliotecas para jogos de 32 e 64 bits."
-            }
-            LabelText {
-                Layout.fillWidth: true
-                visible: Steam.state === "error"
-                text: Steam.message
-                color: root.light ? "#8a4512" : "#ffcb89"
-            }
-            RowLayout {
-                Layout.alignment: Qt.AlignRight
-                Action { text: "Cancelar"; onClicked: confirm.close() }
-                Action {
-                    text: "Baixar e instalar"; primary: true
-                    enabled: Steam.state === "install"
-                    objectName: "steamPrepare"
-                    onClicked: { confirm.close(); Steam.prepare() }
                 }
             }
         }

@@ -10,7 +10,17 @@ A Seven Store procura atualizações automaticamente em segundo plano enquanto e
 
 **Atualizar** aparece quando o servidor oferece uma versão mais nova para um aplicativo instalado. Cada aplicativo tem um único botão. Clique em **Atualizar** para iniciar a atualização. A loja verifica de novo antes de instalar e passa a exibir **Abrir** após confirmar a nova versão. Sem confirmação de uma versão mais nova, o app instalado continua disponível. A Steam cuida das próprias atualizações na abertura. Os programas integrados do Seven OS acompanham as versões do sistema.
 
-A área **Seven OS** contém os programas que vêm com o sistema. Abra arquivos EXE e MSI diretamente em **Arquivos**. O Seven Guard verifica o programa antes de o Wine iniciar. A Steam oficial da Valve aparece no destaque, na busca e na categoria Jogos. A loja confere o espaço disponível para a Steam quando você seleciona **Instalar**. Para instalá-la, use o sistema em disco com 8 GiB livres e conexão à internet. A loja baixa o instalador e as bibliotecas diretamente para o ambiente de jogos. Ao abrir pela primeira vez, o próprio cliente baixa atualizações e apresenta os termos da Valve. Abra um APK local de origem confiável em Arquivos. Um aviso com um arco de progresso acompanha a verificação rápida do APK. O suporte ao Android funciona em segundo plano.
+A área **Seven OS** contém os programas que vêm com o sistema. Abra arquivos EXE e MSI diretamente em **Arquivos**. O Seven Guard verifica o programa antes de o Wine iniciar. Para instalar um aplicativo Android, abra um APK local de origem confiável em **Arquivos**. Um aviso com um arco de progresso acompanha a verificação rápida do APK. O suporte ao Android funciona em segundo plano.
+
+## Steam e jogos instalados
+
+Na Seven Store, procure **Steam** na busca, nos destaques ou na categoria **Jogos**. Para instalar o cliente oficial da Valve, use o Seven instalado em disco, com conexão à internet e 8 GiB livres além do espaço dos jogos.
+
+Selecione **Instalar**. A loja confere o espaço disponível e baixa o instalador e as bibliotecas de 32 e 64 bits. Quando terminar, selecione **Abrir** no cartão da Steam. Na primeira abertura, o cliente baixa atualizações e apresenta os termos da Valve.
+
+Instale os títulos pelo cliente da Steam. O aplicativo [Jogos](jogos.md), acessível com **Super + G**, lista apenas os jogos instalados pela Steam e permite iniciá-los diretamente.
+
+## Outros aplicativos
 
 O **Discord** aparece em Internet. A loja instala o lançador oficial para Linux na conta atual. Abra o aplicativo com acesso à internet para concluir o download do cliente. O lançador recebe novas versões pela loja e o cliente tem seu próprio atualizador.
 

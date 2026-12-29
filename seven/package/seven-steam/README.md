@@ -4,8 +4,7 @@ Use a sessão **seven** no sistema instalado em disco. Reserve 8 GiB livres
 antes da primeira abertura e espaço adicional para jogos e versões do
 Proton. A sessão Live e o modo de recuperação recusam a preparação.
 
-Na Seven Store, procure **Steam** e confirme a instalação. Também é possível
-usar **Iniciar → Jogos → Preparar Steam**. A preparação baixa o lançador
+Na Seven Store, procure **Steam** e confirme a instalação. A preparação baixa o lançador
 oficial da Valve e as bibliotecas steam-libs-amd64 e steam-libs-i386 do
 repositório estável da Valve, com tamanho e SHA-256 fixados no preparador.
 A versão verificada é 1.0.0.87. O cliente atualiza seus componentes na
@@ -14,10 +13,36 @@ O Seven não inclui o cliente, jogos ou credenciais. Para usar o Proton,
 selecione a ferramenta de compatibilidade nas propriedades do jogo.
 O nome e o ícone da Steam pertencem à Valve.
 
+## Biblioteca de jogos
+
+A área **Jogos** lista os jogos e demos instalados pela Steam. Selecione
+um título para iniciá-lo. A loja continua responsável por preparar a Steam.
+Para instalar ou remover jogos, abra o próprio cliente.
+
+A listagem é local. O Seven lê os manifestos em `steamapps` e as bibliotecas
+de `libraryfolders.vdf` dentro do perfil privado. Só aceita instalações
+com ID correspondente, marca de instalação concluída e pasta em
+`steamapps/common`. O cliente identifica os produtos em `appcache/appinfo.vdf`.
+Quando existe um tipo, a lista aceita somente jogos e demos. Se o cache
+estiver ausente, incompleto ou em formato desconhecido, o Seven consulta
+o tipo no manifesto e exclui componentes conhecidos por ID e nome.
+Sem dados de tipo, esse filtro pode deixar passar um utilitário desconhecido
+ou ocultar um jogo com nome parecido.
+
+O comando `seven-steam games` devolve um array JSON com `id`, `name` e
+`icon` por jogo. O ícone é uma URL local ou uma string vazia quando não
+estiver disponível. Sem Steam preparada, em sessão Live ou em recuperação,
+o resultado é `[]`. A consulta não inicia o cliente nem faz downloads.
+
+Use `seven-steam play ID` com um ID numérico da lista. O iniciador verifica
+novamente a instalação e passa `-applaunch` à Steam dentro do Bubblewrap.
+Se o cliente já estiver aberto, o utilitário de comunicação da Valve
+encaminha o pedido pelo perfil compartilhado. A abertura de uma nova
+sessão mantém o comando em execução até a saída da Steam.
+
 ## Compatibilidade
 
-- Em **Jogos → ProtonDB**, procure pelo nome ou pelo ID numérico da Steam. O Seven Browser só abre a consulta quando você escolhe **Pesquisar**. O sistema não executa comandos incluídos nos relatos.
-- Antes de abrir a Steam, conecte o controle USB ou faça o pareamento em **Jogos → Controles**. A sessão recebe os dispositivos de controle identificados pelo sistema na abertura. Se conectar outro durante o uso, saia da Steam e abra novamente. Os dispositivos brutos do teclado, mouse e tela sensível ao toque ficam fora dessa seleção.
+- Antes de abrir a Steam, conecte o controle USB ou faça o pareamento Bluetooth. A sessão recebe os dispositivos de controle identificados pelo sistema na abertura. Se conectar outro durante o uso, saia da Steam e abra novamente. Os dispositivos brutos do teclado, mouse e tela sensível ao toque ficam fora dessa seleção.
 - A sessão usa os portais de área de trabalho e bibliotecas gráficas e de áudio nas duas arquiteturas. O idioma padrão é português do Brasil. A localidade en_US.UTF-8 fica disponível para programas que exigem essa configuração.
 - O limite de mapeamentos virtuais por processo passa a 1.048.576 no sistema. O ajuste não reserva toda essa memória na inicialização. Somente a Steam e seus processos recebem a elevação do limite flexível de arquivos abertos, até 524.288 quando permitido.
 - O Proton da Valve escolhe o mecanismo de sincronização e a tradução de gráficos. Uma configuração recomendada para um título pode piorar o funcionamento dos demais. Para testar outra versão, use **Propriedades → Compatibilidade** no próprio jogo.

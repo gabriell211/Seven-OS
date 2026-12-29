@@ -9,9 +9,11 @@ import re
 import shutil
 import stat
 import socket
+import struct
 import subprocess
 import sys
 import time
+import unicodedata
 
 
 ROOT = Path("/var/lib/seven-steam/valve-v3")
@@ -80,6 +82,299 @@ def prepare():
     return 0
 
 
+def valid_appid(value):
+    return bool(isinstance(value, str) and re.fullmatch(r"[1-9][0-9]{0,9}", value)
+                and int(value) <= 0xffffffff)
+
+
+def profile_path(path):
+    # Absolute links created inside the sandbox refer to its private home, not
+    # the Seven desktop's home. Never follow a link outside this profile.
+    try:
+        if HOME.resolve(strict=True) != HOME:
+            return None
+        remaining = list(reversed(path.relative_to(HOME).parts))
+        target = HOME
+        links = 0
+        while remaining:
+            component = remaining.pop()
+            if component == "..":
+                if target == HOME:
+                    return None
+                target = target.parent
+                continue
+            item = target / component
+            if not stat.S_ISLNK(item.lstat().st_mode):
+                target = item
+                continue
+            links += 1
+            if links > 40:
+                return None
+            link = item.readlink()
+            if link.is_absolute():
+                target = HOME
+                link = link.relative_to("/home/seven")
+            remaining.extend(reversed(link.parts))
+        return target
+    except (OSError, RuntimeError, ValueError):
+        pass
+    return None
+
+
+def open_metadata(path):
+    target = profile_path(path)
+    if target is None:
+        raise ValueError("Invalid Steam path")
+    fd = os.open(target, os.O_RDONLY | os.O_NONBLOCK | os.O_NOFOLLOW)
+    if not stat.S_ISREG(os.fstat(fd).st_mode):
+        os.close(fd)
+        raise ValueError("Invalid metadata file")
+    return os.fdopen(fd, "rb")
+
+
+def read_vdf(path):
+    """Read the quoted KeyValues syntax written by Steam, including nested entries."""
+    with open_metadata(path) as source:
+        data = source.read(1024 * 1024 + 1)
+    if len(data) > 1024 * 1024:
+        raise ValueError("Oversized Steam metadata")
+    text = data.decode("utf-8-sig")
+    result = {}
+    stack = [result]
+    key = None
+    for token in re.finditer(r'\s+|//[^\n]*|"(?:[^"\\]|\\.)*"|[{}]|.', text):
+        raw = token.group()
+        if raw.isspace() or raw.startswith("//"):
+            continue
+        if raw == "{" and key and len(stack) < 32:
+            child = {}
+            stack[-1][key] = child
+            stack.append(child)
+            key = None
+        elif raw == "}" and len(stack) > 1 and key is None:
+            stack.pop()
+        elif raw.startswith('"') and len(raw) >= 2:
+            value = re.sub(r'\\(["\\])', r'\1', raw[1:-1])
+            if key is None:
+                key = value.lower()
+            else:
+                stack[-1][key] = value
+                key = None
+        else:
+            raise ValueError("Broken Steam metadata")
+    if len(stack) != 1 or key is not None:
+        raise ValueError("Incomplete Steam metadata")
+    return result
+
+
+def libraries(client):
+    yield client
+    for folder in ("steamapps", "config"):
+        try:
+            entries = read_vdf(client / folder / "libraryfolders.vdf").get("libraryfolders")
+        except (OSError, ValueError):
+            continue
+        if not isinstance(entries, dict):
+            continue
+        for index, entry in entries.items():
+            path = entry.get("path") if isinstance(entry, dict) else entry
+            if not index.isdecimal() or not isinstance(path, str):
+                continue
+            # Only /home/seven is shared with the client for user data.
+            base = Path(path)
+            if base.is_relative_to("/home/seven") and ".." not in base.parts:
+                yield HOME / base.relative_to("/home/seven")
+
+
+def read_common(data, keys):
+    """Extract only appinfo/common from a Valve binary KeyValues record."""
+    offset = 0
+    stack = []
+    common = {}
+
+    def string():
+        nonlocal offset
+        end = data.index(b"\0", offset)
+        raw = data[offset:end]
+        offset = end + 1
+        return raw.decode("utf-8", "replace")
+
+    while offset < len(data):
+        kind = data[offset]
+        offset += 1
+        if kind == 8:
+            if not stack or stack.pop() == "common":
+                break
+            continue
+        if keys is None:
+            key = string().lower()
+        else:
+            key = keys[struct.unpack_from("<I", data, offset)[0]]
+            offset += 4
+        if kind == 0:
+            if len(stack) >= 32:
+                break
+            stack.append(key)
+        elif kind == 1:
+            value = string()
+            if stack in (["common"], ["appinfo", "common"]) and key in ("type", "icon", "clienticon"):
+                common[key] = value
+        elif kind in (2, 3, 4, 6, 7, 10):
+            if kind == 2 and key == "type" and stack in (["common"], ["appinfo", "common"]):
+                number, = struct.unpack_from("<I", data, offset)
+                common["type"] = {1: "game", 8: "demo"}.get(number, "other")
+            offset += 8 if kind in (7, 10) else 4
+        else:
+            break
+    return common
+
+
+def app_details(client, wanted):
+    """Skip records for uninstalled apps. Versions 27/28 use inline keys, 29 a string table."""
+    found = {}
+    if not wanted:
+        return found
+    try:
+        with open_metadata(client / "appcache/appinfo.vdf") as cache:
+            end = os.fstat(cache.fileno()).st_size
+            magic, _ = struct.unpack("<II", cache.read(8))
+            if magic not in (0x07564427, 0x07564428, 0x07564429):
+                return found
+            keys = None
+            if magic == 0x07564429:
+                table, = struct.unpack("<Q", cache.read(8))
+                if not 16 <= table <= end or end - table > 16 * 1024 * 1024:
+                    return found
+                cache.seek(table)
+                count, = struct.unpack("<I", cache.read(4))
+                if count > 250000:
+                    return found
+                keys = [key.decode("utf-8", "replace").lower()
+                        for key in cache.read(end - table - 4).split(b"\0", count)[:count]]
+                end = table
+                cache.seek(16)
+            header = 40 if magic == 0x07564427 else 60
+            while cache.tell() + 8 <= end and len(found) < len(wanted):
+                number, size = struct.unpack("<II", cache.read(8))
+                if not number or size < header or size > end - cache.tell():
+                    break
+                appid = str(number)
+                if appid not in wanted or size > 8 * 1024 * 1024:
+                    cache.seek(size, os.SEEK_CUR)
+                    continue
+                cache.seek(header, os.SEEK_CUR)
+                try:
+                    found[appid] = read_common(cache.read(size - header), keys)
+                except (ValueError, IndexError, struct.error):
+                    continue
+    except (OSError, ValueError, struct.error):
+        pass
+    return found
+
+
+def game_icon(client, appid, common):
+    cache = client / "appcache/librarycache"
+    candidates = [HOME / f".local/share/icons/hicolor/{size}x{size}/apps/steam_icon_{appid}.png"
+                  for size in (256, 128, 64, 48, 32)]
+    for field in ("icon", "clienticon"):
+        digest = common.get(field, "")
+        if re.fullmatch(r"[0-9a-fA-F]{40}", digest):
+            candidates.extend([cache / appid / (digest + ".jpg"), client / "steam/games" / (digest + ".ico")])
+    candidates.extend([cache / f"{appid}_icon.jpg", cache / appid / "icon.jpg",
+                       cache / appid / "library_600x900.jpg", cache / f"{appid}_library_600x900.jpg"])
+    for candidate in candidates:
+        try:
+            if candidate.is_symlink() or not candidate.is_file():
+                continue
+            icon = profile_path(candidate)
+            if icon and 0 < icon.stat().st_size <= 8 * 1024 * 1024:
+                return icon.as_uri()
+        except OSError:
+            continue
+    return ""
+
+
+# ACF files usually omit the product type. Use this fallback only if Steam has
+# not populated its appinfo cache. Do not treat generic components as games.
+NON_GAME_IDS = {
+    "7", "228980", "250820", "1070560", "1391110", "1628350",  # Steam components
+    "1493710", "1826330", "1580130",  # Proton runtimes
+    "431960", "365670", "1905180", "1840", "431730", "280680",  # Creative software
+    "993090", "223850", "1325860", "1366800", "908520", "1009850",  # Utilities
+}
+COMPONENT = re.compile(
+    r"\b(?:proton(?:[- ]?ge)?|steamworks|steam ?linux ?runtime|steam ?vr|steam ?runtime|"
+    r"steam ?redistributables|steam ?common ?redistributables|steam ?link|steam ?client|"
+    r"dedicated ?server|redistributables?|sdk|tools?|server ?tool|editor|soundtrack|"
+    r"wallpaper ?engine|source ?filmmaker|obs ?studio|steam ?streaming|level ?design ?kit|"
+    r"compatibility ?tool|runtime|easy ?anti[- ]?cheat|battleye)\b", re.I)
+
+
+def installed_manifest(path, appid):
+    state = read_vdf(path).get("appstate")
+    if not isinstance(state, dict) or state.get("appid") != appid:
+        return None
+    flags = state.get("stateflags")
+    if not isinstance(flags, str) or not re.fullmatch(r"[0-9]{1,10}", flags):
+        return None
+    flags = int(flags)
+    # FullyInstalled. Reject uninstalling, encrypted/locked, missing or corrupt files.
+    if not flags & 4 or flags & (1 | 8 | 16 | 32 | 128 | 2048):
+        return None
+    name, directory = state.get("name"), state.get("installdir")
+    if not isinstance(name, str) or not isinstance(directory, str):
+        return None
+    if (not name.strip() or len(name) > 256 or any(ord(c) < 32 for c in name)
+            or directory in ("", ".", "..") or "/" in directory or "\\" in directory):
+        return None
+    folder = profile_path(path.parent / "common" / directory)
+    if not folder or not folder.is_dir():
+        return None
+    return name.strip(), directory, state.get("type", state.get("apptype", ""))
+
+
+def games():
+    manifests, clients, scanned = {}, [], set()
+    for location in (".local/share/Steam", ".steam/steam", ".steam/root", ".steam/debian-installation", "Steam"):
+        client = profile_path(HOME / location)
+        if not client or client in clients:
+            continue
+        clients.append(client)
+        for library in libraries(client):
+            apps = profile_path(library / "steamapps")
+            if not apps or apps in scanned:
+                continue
+            scanned.add(apps)
+            for manifest in apps.glob("appmanifest_*.acf"):
+                appid = manifest.stem.removeprefix("appmanifest_")
+                if not valid_appid(appid) or appid in manifests:
+                    continue
+                try:
+                    entry = installed_manifest(manifest, appid)
+                except (OSError, ValueError):
+                    continue
+                if entry:
+                    manifests[appid] = (client, *entry)
+    details = {}
+    for client in clients:
+        details.update(app_details(client, manifests.keys() - details.keys()))
+    result = []
+    for appid, (client, name, directory, declared) in manifests.items():
+        common = details.get(appid, {})
+        kind = common.get("type", declared)
+        if kind:
+            if not isinstance(kind, str) or kind.lower() not in ("game", "demo"):
+                continue
+        elif appid in NON_GAME_IDS or COMPONENT.search((name + " " + directory).replace("_", " ")):
+            continue
+        result.append(dict(id=appid, name=name, icon=game_icon(client, appid, common)))
+    def sort_key(game):
+        title = unicodedata.normalize("NFKD", game["name"].casefold())
+        return "".join(c for c in title if not unicodedata.combining(c)), int(game["id"])
+
+    return sorted(result, key=sort_key)
+
+
 def controller_mounts():
     """Expose only currently connected joystick nodes with trusted udev labels."""
     try:
@@ -119,12 +414,26 @@ def controller_mounts():
     return mounts
 
 
-def command():
+def command(appid=None, *, forward=False):
     runtime = "/run/user/1000"
     # Older prepared roots have neither this mount point nor the satellite
     # dependencies. Keep their existing launcher and read-only root intact.
     x11 = "/usr/libexec/seven-x11"
     bridge = ["--ro-bind-try", x11, x11] if (ROOT / x11[1:]).is_dir() else []
+    session = "/usr/local/bin/seven-steam-session"
+    entry = ["/usr/bin/dbus-run-session", "--", session]
+    if appid is not None:
+        if not valid_appid(appid):
+            raise ValueError("Invalid Steam AppID")
+        if forward:
+            # Same helper used by Valve's bin_steam.sh. The Steam pipe lives
+            # in the shared profile. Never start another client or X server.
+            entry = ["/home/seven/.steam/root/ubuntu12_32/steam-runtime/amd64/usr/bin/steam-runtime-steam-remote"]
+        else:
+            # An already prepared read-only root may have the old session
+            # script, which did not accept -applaunch.
+            bridge.extend(["--ro-bind", "/usr/libexec/seven-steam-session", session])
+        entry.extend(["-applaunch", appid])
     return [
         BWRAP, "--unshare-user", "--unshare-pid", "--unshare-ipc", "--unshare-uts",
         "--new-session", "--ro-bind", str(ROOT), "/", "--dev", "/dev",
@@ -144,11 +453,11 @@ def command():
         "--setenv", "LANG", "pt_BR.UTF-8", "--setenv", "LANGUAGE", "pt_BR:pt", "--setenv", "XDG_RUNTIME_DIR", runtime,
         "--setenv", "WAYLAND_DISPLAY", "wayland-0",
         "--setenv", "PULSE_SERVER", "unix:" + runtime + "/pulse/native",
-        "--", "/usr/bin/dbus-run-session", "--", "/usr/local/bin/seven-steam-session",
+        "--", *entry,
     ]
 
 
-def launch():
+def launch(appid=None):
     if not (RUNTIME / "wayland-0").is_socket():
         print("Abra a Steam pela área de trabalho do Seven OS.", file=sys.stderr)
         return 2
@@ -157,21 +466,49 @@ def launch():
         try:
             fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
         except BlockingIOError:
-            print("A Steam já está aberta.", file=sys.stderr)
+            if appid is None:
+                print("A Steam já está aberta.", file=sys.stderr)
+                return 2
+            try:
+                if subprocess.run(command(appid, forward=True), stdin=subprocess.DEVNULL,
+                                  timeout=8).returncode == 0:
+                    return 0
+            except subprocess.TimeoutExpired:
+                pass
+            print("Aguarde a Steam terminar de abrir e tente novamente.", file=sys.stderr)
             return 2
-        if subprocess.run(command(), stdin=subprocess.DEVNULL).returncode:
+        if subprocess.run(command(appid), stdin=subprocess.DEVNULL).returncode:
             print("A Steam foi fechada ou não pôde iniciar. Confira a rede e o vídeo.", file=sys.stderr)
             return 2
     return 0
 
 
 def main(args):
+    if args == ["games"]:
+        try:
+            library = games() if status()[0] == 0 else []
+        except OSError:
+            library = []
+        print(json.dumps(library, ensure_ascii=False))
+        return 0
+    if args[:1] == ["play"]:
+        if len(args) != 2 or not valid_appid(args[1]):
+            print("Informe um ID de jogo válido da Steam.", file=sys.stderr)
+            return 2
+        code, message = status()
+        if code:
+            print(message, file=sys.stderr)
+            return 2
+        if not any(game["id"] == args[1] for game in games()):
+            print("Esse jogo não está instalado na Steam.", file=sys.stderr)
+            return 2
+        return launch(args[1])
     if args in (["progress"], ["cancel"]):
         reply = request(args[0])
         print(json.dumps(reply, ensure_ascii=False))
         return 0 if reply["ok"] else 1
     if args not in (["status"], ["prepare"], ["launch"]):
-        print("Uso: seven-steam status | prepare | launch | progress | cancel", file=sys.stderr)
+        print("Uso: seven-steam status | prepare | launch | games | play ID | progress | cancel", file=sys.stderr)
         return 2
     code, message = status(installing=args == ["prepare"])
     if args == ["prepare"] and code == 1:

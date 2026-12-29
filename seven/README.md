@@ -1,8 +1,9 @@
 # Seven OS Aura · Developer Preview
 
 O Seven OS combina o kernel x86-64 deste repositório com o Buildroot 2026.08,
-systemd, Qt 6, Wayland, WebKitGTK e Wine 11. A Loja lista os aplicativos locais e abre
-instaladores. Não há um repositório remoto de aplicativos neste projeto.
+systemd, Qt 6, Wayland, WebKitGTK e Wine 11. Na edição Aura Cloud, a
+[Seven Store](docs/seven-store.md) reúne os aplicativos locais e um catálogo
+para instalar e atualizar programas.
 
 ![Área de trabalho do Seven OS Aura em máquina virtual](docs/aura-desktop.jpg)
 
@@ -49,10 +50,15 @@ Xwayland, Openbox e renderização por software. Confira também
 
 ## Steam e jogos
 
-No Seven instalado em disco, abra **Jogos → Preparar Steam** para configurar
-o ambiente de 32 e 64 bits. Reserve 8 GiB livres, além do espaço para jogos. O cliente
-proprietário requer conexão à internet e confirmação separada. Consulte
-[instalação, compatibilidade e diagnóstico](package/seven-steam/README.md).
+No Seven instalado em disco, procure **Steam** na **Seven Store**, selecione
+**Instalar** e depois **Abrir**. Reserve 8 GiB livres, além do espaço para
+os jogos, e mantenha uma conexão à internet durante a instalação.
+
+Instale os títulos pelo cliente da Steam. Pressione **Super + G** para abrir
+**Jogos** e iniciar um dos títulos instalados. A lista mostra apenas jogos
+instalados pela Steam. Para parear um controle Bluetooth, abra
+**Configurações → Sistema → Controles** antes de iniciar a Steam.
+Consulte o [guia de jogos e controles](docs/jogos.md).
 
 ## Menu da área de trabalho
 
@@ -165,6 +171,7 @@ sistema em `$XDG_CONFIG_HOME/seven/desktop.ini`, normalmente dentro de
 | --- | --- |
 | Super+D | Mostrar a área de trabalho ou restaurar as janelas |
 | Super+E | Abrir Arquivos |
+| Super+G | Abrir a lista de jogos instalados pela Steam |
 | Super+I | Abrir Configurações |
 | Super+A | Abrir os controles rápidos |
 | Super+Shift+B | Abrir uma janela privada do Seven Browser |
@@ -273,8 +280,8 @@ imagens de validação e seus checksums. Confira também o resultado do job
   Qt Quick, Test, D-Bus, Network e os plugins de imagem SVG e JPEG.
   O CI usa Qt 6.8 e renderização sem tela. Verifica os primeiros quadros
   dos cinco aplicativos, o menu em dois tamanhos, o teclado, a troca de
-  tema, a sincronização entre processos, o fluxo de confirmação da Steam e o controle de dispositivos com
-  comandos de teste isolados.
+  tema, a sincronização entre processos, a biblioteca de jogos e o controle
+  de dispositivos com comandos de teste isolados.
 - Para validar as mídias em QEMU, compile com `SEVEN_VALIDATE_VM=1` e
   execute `bash seven/tests/test-boot.sh` com o mesmo `SEVEN_BUILD_DIR`.
   A VM recebe 6 GiB de RAM. O modo Live extrai a raiz em RAM e usa memória

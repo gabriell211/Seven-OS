@@ -37,7 +37,7 @@ Window {
         : SevenSystem.desktopWifi === 1 ? "Ativado" : "Desativado"
     readonly property var activeInterface: SevenSystem.networkInterfaces.find(device => device.active && device.addresses)
     readonly property var sections: [
-        { name: "Sistema", icon: "system", details: "Memória, disco, armazenamento, processador, monitor, energia, desligar e reiniciar", terms: "ram cpu hd ssd", view: systemView },
+        { name: "Sistema", icon: "system", details: "Memória, disco, armazenamento, processador, monitor, energia, desligar e reiniciar", terms: "ram cpu hd ssd controles bluetooth usb joystick gamepad", view: systemView },
         { name: "Personalização", icon: "palette", details: "Tema claro ou escuro, cor, papel de parede, relógio, atalhos e aplicativos fixados", terms: "fixar desafixar fundo cores", view: appearanceView },
         { name: "Tela", icon: "display", details: "Monitor, resolução, orientação, escala e tamanho dos ícones", terms: "exibição plataforma gráfica", view: displayView },
         { name: "Som", icon: "sound", details: "Áudio, volume e modo silencioso", terms: "mudo silenciar", view: audioView },
@@ -567,6 +567,12 @@ Window {
                 }
             }
             Link {
+                iconName: "seven-games"
+                text: "Controles"
+                description: "Conectar um controle por Bluetooth ou USB."
+                onClicked: if (!SevenSystem.openGamepads()) error.text = "Não foi possível abrir os controles."
+            }
+            Link {
                 iconName: "seven-monitor"
                 text: "Monitor do sistema"
                 description: "Acompanhar o uso de CPU, memória e disco."
@@ -954,13 +960,13 @@ Window {
             Link {
                 text: "Jogos"
                 iconName: "seven-games"
-                description: "Preparar ou abrir a Steam  ·  Super + G"
+                description: "Ver os jogos instalados pela Steam  ·  Super + G"
                 onClicked: SevenSystem.launch("seven-games")
             }
             Link {
                 text: "Loja"
                 iconName: "seven-store"
-                description: "Consultar aplicativos locais e escolher um instalador."
+                description: "Instalar e atualizar aplicativos."
                 onClicked: SevenSystem.launch("seven-store")
             }
             Panel {
