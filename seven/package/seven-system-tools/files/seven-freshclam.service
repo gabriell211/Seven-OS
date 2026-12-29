@@ -9,6 +9,7 @@ User=clamav
 Group=clamav
 StateDirectory=clamav
 StateDirectoryMode=0750
+RuntimeDirectory=seven-freshclam
 ExecCondition=/usr/libexec/seven-av-online
 ExecStart=/usr/bin/freshclam --config-file=/etc/seven/freshclam.conf --stdout
 TimeoutStartSec=20min

@@ -19,6 +19,7 @@ while time.monotonic()<deadline:
     time.sleep(7)
 else:
     raise RuntimeError('Seven Guard failed to initialize')
+assert data.get('update_available') is False
 for picture in ('hero','hero-warn','hero-off','hero-scan','vault','network','home','history','activity','help'):
     assert ui['picture'](picture, 40)
 Gtk,GLib=ui['Gtk'],ui['GLib']
@@ -40,12 +41,16 @@ def visible():
     # No manual status action is needed. Check the next successful background
     # refresh, independently of the separate signature update control.
     assert not hasattr(center, 'refresh_button')
-    assert center.update.get_label() == 'Atualizar base'
+    assert center.data.get('update_available') is False
+    assert not center.update.get_visible()
     GLib.timeout_add_seconds(2, refreshed, center.last)
     return False
 def refreshed(previous):
     if not center.data or center.last <= previous:
         return True
+    assert center.data.get('update_available') is False
+    assert not center.update.get_visible()
+    print("SEVEN_CENTER_OFFLINE_NO_UPDATE_OK", flush=True)
     print("SEVEN_CENTER_AUTO_REFRESH_OK", flush=True)
     state.append(True)
     GLib.timeout_add_seconds(8, close)

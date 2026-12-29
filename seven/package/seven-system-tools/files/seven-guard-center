@@ -203,7 +203,7 @@ def request(action, arg=None):
     except subprocess.TimeoutExpired:
         message = "O serviço demorou a responder. Confira a atividade antes de repetir a ação."
     except (OSError, ValueError, RecursionError):
-        message = "Não foi possível confirmar o estado do serviço. Tente atualizar novamente."
+        message = "Não foi possível confirmar o estado do serviço. A Central tentará de novo automaticamente."
     return {"ok": False, "message": message}
 
 
@@ -298,12 +298,12 @@ def glyph(control, name):
 def summary(data):
     if not data["engine"] or data["database"] == "missing":
         return ("fail", "Antivírus indisponível",
-                "Confira o mecanismo e atualize as assinaturas antes de iniciar uma verificação.")
+                "O mecanismo e a base de assinaturas precisam estar disponíveis para iniciar uma verificação.")
     if data["database"] != "official":
         if data["database"] == "local":
             return ("warn", "Proteção limitada à base local",
-                    "A cobertura é reduzida. Atualize as assinaturas para obter a base oficial.")
-        return ("warn", "Atualize as assinaturas",
+                    "A base local identifica menos ameaças. Confira sua conexão com a internet.")
+        return ("warn", "Cobertura limitada",
                 "A base de detecção está desatualizada ou sua origem não foi confirmada.")
     if not data["realtime"] or not data["behavior"] or not data["watched"] or data.get("gate") is False:
         return ("warn", "Monitoramento parcial",
@@ -667,6 +667,7 @@ class Center:
         self.db_info = add(row, label("", "secondary", True), True)
         self.update = add(row, button("Atualizar base", lambda: self.action("update"), "subtle",
                                       "Atualizar base de assinaturas"))
+        self.update.set_no_show_all(True)
         self.update.set_valign(Gtk.Align.CENTER)
 
     def help(self, content):
@@ -680,7 +681,8 @@ class Center:
              "Documentos e na Área de Trabalho. Se o antivírus não responder, a execução é negada nessas pastas. "
              "Scripts passados a um interpretador e programas em outras pastas podem ficar fora dessa análise."),
             ("Assinaturas e detecções",
-             "Uma base local oferece cobertura limitada. Atualize a base oficial quando houver rede disponível. "
+             "Uma base local oferece cobertura limitada. O botão Atualizar base aparece quando o Seven Guard "
+             "confirma que há novas assinaturas disponíveis. "
              "Nenhuma verificação identifica todas as ameaças. Confira a origem dos arquivos antes de restaurá-los."),
             ("Recuperação de documentos",
              "O serviço pode guardar até três versões de cada arquivo de até 8 MiB em Documentos e na Área de Trabalho. "
@@ -747,7 +749,7 @@ class Center:
         }[action]
         key = "backups" if action == "recover" else "quarantine"
         if not self.data or item not in self.data[key]:
-            self.note("A lista mudou. Atualize e confira a seleção.", True)
+            self.note("A lista mudou. Confira a seleção antes de continuar.", True)
             return
         details = text(item.get("path"), 1024) + "\n" + date(item.get("time"))
         if item.get("reason"):
@@ -788,6 +790,11 @@ class Center:
         if self.operation or not self.data or self.data["job"]:
             self.note("Aguarde a conclusão da tarefa atual.", True)
             return
+        if action == "update":
+            if self.data.get("update_available") is not True:
+                return
+            # Do not redisplay a stale offer on resize while awaiting the next status.
+            self.data = dict(self.data, update_available=False)
         self.operation = action
         self.skip_status = self.refreshing
         self.note(PROGRESS[action])
@@ -835,7 +842,7 @@ class Center:
             self.spinning.stop()
         self.progress.set_visible(bool(job and data and summary(data)[0] != "ok"))
         self.progress.set_text("Em andamento  ·  " + JOBS.get(job, job))
-        self.update.set_sensitive(not blocked)
+        self.update.set_visible(not blocked and data.get("update_available") is True)
         for control in (self.quick, self.full, self.file, self.folder):
             control.set_sensitive(not blocked and data["engine"] and data["database"] != "missing")
 

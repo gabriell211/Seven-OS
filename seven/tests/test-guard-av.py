@@ -2,12 +2,14 @@
 """Local safety invariants, independent of the OS and a signature subscription."""
 import ast
 import errno
+import json
 import os
 from pathlib import Path
 import re
 import runpy
 import sqlite3
 import tempfile
+import time
 import unicodedata
 import unittest
 from unittest.mock import patch
@@ -49,6 +51,51 @@ class GuardTests(unittest.TestCase):
     def check(self, path, save=False):
         with path.open('rb') as f:
             return self.av['check'](f.fileno(), save)['code']
+
+    def test_signature_offer(self):
+        directory = self.home.parent/'definitions'
+        directory.mkdir()
+        def store(name, revision):
+            (directory/name).write_bytes(f'ClamAV-VDB:date:{revision}:20:90:h:s:b:100'.encode())
+        def visible():
+            return self.av['status']()['update_available']
+        store('daily.cvd', 99)
+        store('main.cvd', 60)
+        store('bytecode.cvd', 3)
+        self.av.update(DB=directory, UPDATE_DIR=directory/'busy', offer_expiry=time.monotonic()+500)
+        self.assertIs(visible(), False)
+        for versions in ((60, 99, 3), (59, 98, 2)):
+            self.av['offered_versions'] = versions
+            self.assertIs(visible(), False)
+        for versions in ((61, 99, 3), (60, 99, 4), (60, 100, 3)):
+            self.av['offered_versions'] = versions
+            self.assertIs(visible(), True)
+        (directory/'busy').mkdir()
+        self.assertIs(visible(), False)
+        (directory/'busy').rmdir()
+        store('daily.cld', 100)
+        self.assertIs(visible(), False)
+        (directory/'bytecode.cvd').unlink()
+        self.assertIs(visible(), True)
+        (directory/'daily.cld').write_bytes(b'incomplete')
+        self.assertIs(visible(), False)
+        store('daily.cld', 99)
+        self.av['last_update'] = time.monotonic()
+        self.assertIs(visible(), False)
+        self.av.update(last_update=-99999, offer_expiry=time.monotonic()-1)
+        self.assertIs(visible(), False)
+
+    def test_signature_metadata(self):
+        stamp = int(time.time())
+        def record(when=stamp, name='current.cvd.clamav.net.', daily='28225'):
+            return json.dumps(dict(key={'type': 16, 'class': 1, 'name': name},
+                                   items=[f'1.4.7:63:{daily}:{when}:1:90:49192:339'])).encode()
+        parse = self.av['parse_versions']
+        self.assertEqual(parse(record()), (63, 28225, 339))
+        for raw in (record(stamp-100000), record(stamp+3600), record(name='example.org'),
+                    record(daily='unknown'), record(daily='0'), record()*2, b'', b'x'*3000):
+            with self.assertRaises(ValueError):
+                parse(raw)
 
     def test_paste(self):
         module = ast.parse((SRC/'seven-terminal-vte').read_text())

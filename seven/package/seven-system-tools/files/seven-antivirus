@@ -49,6 +49,10 @@ changes = {}
 engine_up = threading.Event()
 rescan = threading.Event()
 last_update = -99999
+offered_versions = ()
+offer_expiry = 0
+UPDATE_DIR = Path('/run/seven-freshclam')
+UPDATE_HOST = 'current.cvd.clamav.net'
 frozen_until = 0
 local_alert = 0
 
@@ -111,12 +115,84 @@ def event(kind, message):
             stats['errors'] += 1
             print('Falha ao gravar o histórico de segurança.', file=sys.stderr)
 
+def parse_versions(raw):
+    """FreshClam's TXT record is a hint only. Never use it to select a download URL."""
+    if len(raw) > 2048:
+        raise ValueError()
+    record = json.loads(raw)
+    key = record['key']
+    if (key['class'] != 1 or key['type'] != 16 or
+            key['name'].lower().rstrip('.') != UPDATE_HOST or
+            not isinstance(record['items'], list) or len(record['items']) != 1):
+        raise ValueError()
+    fields = record['items'][0].split(':')
+    if (len(fields) < 8 or not re.fullmatch(r'[0-9]+(?:\.[0-9]+){2}', fields[0])
+            or not all(re.fullmatch(r'[0-9]{1,10}', fields[i]) for i in (1, 2, 3, 7))
+            or not -900 <= time.time() - int(fields[3]) <= 86400):
+        raise ValueError()
+    versions = tuple(int(fields[i]) for i in (1, 2, 7))
+    if min(versions) < 1:
+        raise ValueError()
+    return versions
+
+def version_check():
+    # Ask the local system resolver over D-Bus. This service has no IP sockets.
+    reply = subprocess.run(['/usr/bin/resolvectl', '--type=TXT', '--json=short', '--cache=no',
+                            'query', UPDATE_HOST + '.'], capture_output=True, timeout=12, check=True)
+    return parse_versions(reply.stdout)
+
+def check_offers():
+    global offered_versions, offer_expiry
+    retry = 0
+    while True:
+        try:
+            online = subprocess.run(['/usr/libexec/seven-av-online'], timeout=5).returncode == 0
+            if not online:
+                retry = 0
+                with lock:
+                    offered_versions = ()
+            elif time.monotonic() >= retry:
+                versions = version_check()
+                retry = time.monotonic() + 600
+                with lock:
+                    offered_versions, offer_expiry = versions, retry + 45
+        except (OSError, subprocess.SubprocessError, ValueError, TypeError, KeyError, AttributeError, RecursionError):
+            with lock:
+                offered_versions = ()
+            retry = time.monotonic() + 120
+        time.sleep(30)
+
+def update_available():
+    now = time.monotonic()
+    if (not offered_versions or now >= offer_expiry or now - last_update < 900
+            or UPDATE_DIR.exists()):
+        return False
+    # Compare again on every status reply so a scheduled update clears the button.
+    local = []
+    try:
+        for name in ('main', 'daily', 'bytecode'):
+            path = next((p for p in (DB / (name + '.cld'), DB / (name + '.cvd')) if p.is_file()), None)
+            if not path:
+                if name != 'bytecode':
+                    return False
+                local.append(0)  # FreshClam also installs the optional bytecode database.
+                continue
+            with path.open('rb') as f:
+                fields = f.read(512).split(b':')
+            if len(fields) < 9 or fields[0] != b'ClamAV-VDB' or not fields[2].isdigit():
+                return False
+            local.append(int(fields[2]))
+    except (OSError, ValueError):
+        return False
+    return any(remote > installed for remote, installed in zip(offered_versions, local))
+
 def status():
     with lock:
         data = dict(stats)
         if rescan.is_set() or stats.get('rechecking'):
             data['realtime'] = False
         data.update(result('Estado da proteção'))
+        data['update_available'] = update_available()
         data['frozen'] = time.time() < frozen_until
         for group in ('quarantine', 'backups'):
             rows = conn.execute('SELECT id,path,reason,time,size FROM items WHERE kind=? ORDER BY rowid DESC LIMIT 500', (group,))
@@ -759,7 +835,7 @@ def main():
         except Exception as error:
             print(f"Falha no serviço ({type(error).__name__}). Reiniciando.", file=sys.stderr)
             os._exit(1)
-    for target in (heartbeat, consume, consume, monitor, processes, reconcile):
+    for target in (heartbeat, consume, consume, monitor, processes, reconcile, check_offers):
         threading.Thread(target=essential, args=(target,), daemon=True).start()
     with socket.socket(socket.AF_UNIX, socket.SOCK_SEQPACKET) as server:
         Path(CONTROL).unlink(missing_ok=True)
