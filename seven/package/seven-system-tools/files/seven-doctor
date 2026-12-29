@@ -72,11 +72,14 @@ check_file /usr/libexec/seven-steam-prepare "Steam provisioning service"
 check_file /usr/bin/seven-monitor "Seven System Monitor"
 check_file /usr/bin/seven-winexec "Seven Windows launcher"
 
-if [ -e /dev/dri/card0 ]; then
-	ok "DRM graphics device"
-else
-	warning "No DRM card detected"
-fi
+drm_found=no
+for card in /dev/dri/card[0-9]*; do
+	[ -c "$card" ] || continue
+	drm_found=yes
+	driver=$(readlink -f "/sys/class/drm/${card##*/}/device/driver" 2>/dev/null || :)
+	ok "Vídeo DRM em $card (${driver##*/})"
+done
+if [ "$drm_found" = no ]; then warning "Nenhuma placa DRM detectada"; fi
 
 if systemctl is-active --quiet seven-desktop.service 2>/dev/null; then
 	ok "Seven Desktop service"

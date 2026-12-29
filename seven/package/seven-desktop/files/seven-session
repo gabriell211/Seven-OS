@@ -30,6 +30,7 @@ if command -v dbus-update-activation-environment >/dev/null 2>&1; then
 fi
 
 children=""
+kms_config=""
 
 start_optional() {
 	command="$1"
@@ -45,6 +46,7 @@ cleanup() {
 	for pid in $children; do
 		kill "$pid" 2>/dev/null || true
 	done
+	if [ -n "$kms_config" ]; then rm -f -- "$kms_config"; fi
 }
 
 trap cleanup EXIT INT TERM HUP
@@ -66,5 +68,17 @@ start_optional pipewire
 sleep 1
 start_optional wireplumber
 start_optional pipewire-pulse
+
+# VirtualBox can expose a KMS device without accelerated OpenGL or a
+# usable cursor plane. Keep the compositor on EGLFS and let Mesa draw.
+if grep -qix VirtualBox /sys/class/dmi/id/product_name 2>/dev/null ||
+   [ -c /dev/vboxguest ] || grep -qix 0x80ee /sys/class/drm/card[0-9]*/device/vendor 2>/dev/null; then
+	export LIBGL_ALWAYS_SOFTWARE="${LIBGL_ALWAYS_SOFTWARE:-1}"
+	if [ -z "${QT_QPA_EGLFS_KMS_CONFIG:-}" ] &&
+	   kms_config=$(mktemp "$XDG_RUNTIME_DIR/seven-kms.XXXXXX"); then
+		printf '%s\n' '{"hwcursor":false}' > "$kms_config"
+		export QT_QPA_EGLFS_KMS_CONFIG="$kms_config"
+	fi
+fi
 
 /usr/bin/seven-desktop

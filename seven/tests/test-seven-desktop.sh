@@ -6,7 +6,14 @@ grub="$root/board/seven/grub-live.cfg"
 grep -qx 'set default=0' "$grub"
 [[ "$(grep -m1 '^menuentry ' "$grub")" == 'menuentry "Seven OS Live" {' ]]
 [[ "$(grep -c 'seven.setup=1' "$grub")" == 1 ]]
-grep -A1 '^menuentry "Instalar Seven OS" {' "$grub" | grep -Fq 'seven.live=1 seven.setup=1'
+menu() {
+    awk -v title="$1" '$0 == "menuentry \"" title "\" {" { found=1 }
+        found { print }
+        found && /^}/ { exit }' "$grub"
+}
+menu "Instalar Seven OS" | grep -Fq 'seven.live=1 seven.setup=1'
+menu "Seven OS Live (vídeo básico)" | grep -Fq 'seven.live=1 nomodeset'
+if menu "Seven OS Live" | grep -qw nomodeset; then exit 1; fi
 temp="$(mktemp -d)"
 trap 'rm -rf -- "$temp"' EXIT
 export HOME="$temp/home"

@@ -31,7 +31,7 @@
 
 static bool useSharedMemory()
 {
-    // Without a working EGL Wayland bridge a virtio display can show the
+    // Without a working EGL Wayland bridge a virtual display can show the
     // compositor while clients wait forever for their first frame.
     if (!QGuiApplication::platformName().startsWith(QStringLiteral("wayland"))
         || qEnvironmentVariableIsSet("QT_QUICK_BACKEND")
@@ -39,13 +39,20 @@ static bool useSharedMemory()
         return false;
     }
 
+    const QStringList softwareDrivers{
+        QStringLiteral("virtio-pci"), QStringLiteral("virtio_gpu"),
+        QStringLiteral("vboxvideo"), QStringLiteral("vmwgfx"),
+        QStringLiteral("bochs-drm"), QStringLiteral("efi-framebuffer"),
+        QStringLiteral("vesa-framebuffer")
+    };
     const QDir drm(QStringLiteral("/sys/class/drm"));
     const auto cards = drm.entryList({QStringLiteral("card[0-9]*")}, QDir::Dirs);
     for (const QString &card : cards) {
+        if (card.contains(QLatin1Char('-'))) continue; // connector
         const QFileInfo link(drm.filePath(card + QStringLiteral("/device/driver")));
         const QString driver = QFileInfo(link.symLinkTarget()).fileName();
         // DRM can expose the parent PCI transport or the GPU itself.
-        if (driver == QStringLiteral("virtio-pci") || driver == QStringLiteral("virtio_gpu")) {
+        if (softwareDrivers.contains(driver)) {
             return true;
         }
     }

@@ -34,7 +34,7 @@ terminal-font: "DejaVu Sans Mono Regular 14"
     left = 7%-16
     top = 7%+102
     width = 420
-    height = 196
+    height = 296
     item_height = 42
     item_padding = 6
     item_spacing = 5

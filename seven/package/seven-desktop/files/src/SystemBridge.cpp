@@ -438,6 +438,7 @@ bool SystemBridge::startClient(const QString &program, const QStringList &argume
     env.insert(QStringLiteral("QT_QPA_PLATFORM"), QStringLiteral("wayland"));
     env.insert(QStringLiteral("WAYLAND_DISPLAY"), QStringLiteral("wayland-0"));
     env.remove(QStringLiteral("QT_QPA_EGLFS_ALWAYS_SET_MODE"));
+    env.remove(QStringLiteral("QT_QPA_EGLFS_KMS_CONFIG"));
     // Let Qt clients use hardware-backed Wayland buffers on virtio-gpu-gl
     // when the compositor negotiated the EGL integration. Explicit choices win.
     if (QCoreApplication::instance()->property("sevenWaylandGpu").toBool()

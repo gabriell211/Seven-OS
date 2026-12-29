@@ -140,6 +140,17 @@ until ready; do
 done
 session="$(systemctl show -p InvocationID --value seven-desktop.service)"
 [ -n "$session" ]
+for card in /sys/class/drm/card[0-9]*; do
+    [ -c "/dev/dri/${card##*/}" ] || continue
+    driver="$(readlink -f "$card/device/driver" 2>/dev/null || :)"
+    echo "SEVEN_DRM ${card##*/} ${driver##*/}"
+    for output in "$card"/card*-*; do
+        [ -r "$output/status" ] || continue
+        echo "SEVEN_OUTPUT ${output##*/} $(cat "$output/status")"
+    done
+done
+journalctl -b -o cat --no-pager | grep '^SEVEN_RENDERER ' | tail -1
+echo "SEVEN_FRAME_VISIBLE $mode"
 as_seven() {
     setpriv --reuid=seven --regid=seven --init-groups --no-new-privs \
         env HOME=/home/seven USER=seven XDG_RUNTIME_DIR=/run/seven WAYLAND_DISPLAY=wayland-0 \
