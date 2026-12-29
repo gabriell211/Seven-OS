@@ -252,6 +252,12 @@ private slots:
         QVERIFY(requirements.contains("certificado Seven OS registrado"));
         QVERIFY(!requirements.contains(technicalNames));
         QCOMPARE(title->property("text").toString(), "Senha do volume pessoal");
+        auto *hint = item(window->contentItem(), "passphraseHint");
+        QVERIFY(hint && hint->isVisible());
+        const QString help = hint->property("text").toString();
+        QVERIFY(help.contains("teclado brasileiro ABNT2"));
+        QVERIFY(help.contains("12 a 128") && help.contains("sem espaços nem acentos"));
+        QVERIFY(!help.contains("americano") && !help.contains(technicalNames));
         setup.start("APAGAR ", true, example, example);
         setup.start("APAGAR", false, example, example);
         setup.start("APAGAR", true, {}, {});
@@ -304,6 +310,11 @@ private slots:
             status = phase;
             QTRY_COMPARE(setup.stage(), phase);
         }
+        auto *unlock = item(window->contentItem(), "unlockHint");
+        QVERIFY(unlock && unlock->isVisible());
+        const QString message = unlock->property("text").toString();
+        QVERIFY(message.contains("teclado brasileiro ABNT2"));
+        QVERIFY(!message.contains("americano") && !message.contains(technicalNames));
         QVERIFY(click(window, "continue"));
         QCOMPARE(reboots, 1);
         QVERIFY(capture(window, "Seven-Conclusao"));

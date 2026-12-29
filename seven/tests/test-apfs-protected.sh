@@ -54,17 +54,31 @@ mv missing crypt/usr/sbin/veritysetup
 "$build" apfs.ko archive.gz rootfs.apfs
 original=$(sha256sum <archive.gz)
 gzip -cd archive.gz | (cd unpacked && cpio --quiet --no-absolute-filenames -id \
-    init usr/sbin/{cryptsetup,veritysetup} 'lib/seven-apfs.*' lib/libfixture.so usr/lib/libfixture.so \
-    bin/{sh,mount,blockdev,sha256sum,cmp,od,umount,setsid,cp,mv,mktemp,rmdir,losetup})
+    init lib/abnt2.bmap usr/sbin/{cryptsetup,veritysetup} 'lib/seven-apfs.*' lib/libfixture.so usr/lib/libfixture.so \
+    bin/{sh,mount,blockdev,sha256sum,cmp,od,umount,setsid,cp,mv,mktemp,rmdir,losetup,loadkmap})
 # The UKI verifier requires literal lib/seven-apfs.* entries in the archive.
 policy=unpacked/lib
 cmp crypt/usr/lib/libfixture.so unpacked/lib/libfixture.so
 cmp crypt/usr/sbin/cryptsetup unpacked/usr/sbin/cryptsetup
 cmp crypt/usr/sbin/veritysetup unpacked/usr/sbin/veritysetup
+cmp "$seven/board/seven/apfs/abnt2.bmap" unpacked/lib/abnt2.bmap
+grep -Fq 'loadkmap </lib/abnt2.bmap >/dev/tty1' unpacked/init
+python3 - <<'KEYS'
+import struct
+from pathlib import Path
+data = Path("unpacked/lib/abnt2.bmap").read_bytes()
+assert data[:7] == b"bkeymap" and data[7:10] == b"\x01"*3
+plain, shifted, altgr = (struct.unpack_from("<128H", data, 263+256*i) for i in range(3))
+assert plain[39] == 0xbe7 and shifted[39] == 0xbc7
+assert [plain[k] for k in (27, 43, 53, 86, 89)] == [91, 93, 59, 92, 47]
+assert [shifted[k] for k in (27, 43, 53, 86, 89)] == [123, 125, 58, 124, 63]
+assert (altgr[16], altgr[17]) == (47, 63)
+print("PASS ABNT2, cedilha, punctuation, Shift and AltGr")
+KEYS
 grep -Fxq protected=1 unpacked/init
 [[ $(cat "$policy/seven-apfs.bytes") = $((129 * 4096)) ]]
 [[ $(cat "$policy/seven-apfs.sha256") = "$digest" ]]
-for cmd in sh mount blockdev sha256sum cmp od umount setsid cp mv mktemp rmdir losetup; do
+for cmd in sh mount blockdev sha256sum cmp od umount setsid cp mv mktemp rmdir losetup loadkmap; do
     [[ $(readlink "unpacked/bin/$cmd") = busybox ]]
 done
 "$SEVEN_BUSYBOX" sh -n unpacked/init

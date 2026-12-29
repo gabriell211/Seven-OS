@@ -472,8 +472,9 @@ Window {
                     text: "Senha do volume pessoal"
                 }
                 Note {
+                    objectName: "passphraseHint"
                     width: parent.width
-                    text: "Use de 12 a 128 caracteres com letras e números, sem espaços nem acentos. Ao iniciar, o teclado será americano (US). Evite símbolos que mudam de tecla. Sem a senha, não há como recuperar os dados."
+                    text: "Use de 12 a 128 caracteres com letras e números, sem espaços nem acentos. O desbloqueio usa o teclado brasileiro ABNT2. Sem a senha, não há como recuperar os dados."
                 }
             }
             Row {
@@ -614,8 +615,8 @@ Window {
                 detail: root.disk.model ? root.disk.path : ""; value: Setup.capacity(Setup.size) + " copiados"
             }
             Note { width: parent.width; text: "Reinicie o computador. Quando a tela apagar, retire o pendrive de instalação para iniciar pelo disco escolhido." }
-            Note { width: parent.width; visible: Setup.encrypted
-                text: "Ao iniciar, digite a senha do volume pessoal. O teclado nessa etapa é americano (US)." }
+            Note { objectName: "unlockHint"; width: parent.width; visible: Setup.encrypted
+                text: "Ao iniciar, digite a senha do volume pessoal usando o teclado brasileiro ABNT2." }
             Note { width: parent.width; text: "No primeiro acesso, escolha seu idioma e teclado e personalize seu perfil." }
             Label { width: parent.width; color: root.warningInk; text: Setup.error }
         }

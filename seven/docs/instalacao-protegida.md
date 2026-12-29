@@ -12,7 +12,7 @@ Esta prévia é para uma máquina virtual com disco descartável. A sessão Live
 ## Instalação e primeira partida
 
 - A ISO de instalação usa o menu do GRUB e requer que o Secure Boot esteja desligado durante a sessão Live. Mantenha o EFI ligado. Confira se a unidade óptica está com o arquivo `.iso` extraído. Se a VM usar BIOS antigo, só aparecerão as opções de teste e diagnóstico.
-- Antes da contagem terminar, selecione **Instalar Seven OS**. Confira o nome, o tamanho e o identificador do destino. Crie a senha do volume pessoal e repita-a. Use de 12 a 128 caracteres com letras e números, sem espaços e sem acentos. Na partida, o teclado usa o padrão americano. Uma frase longa com letras e números evita diferenças entre teclados.
+- Antes da contagem terminar, selecione **Instalar Seven OS**. Confira o nome, o tamanho e o identificador do destino. Crie a senha do volume pessoal e repita-a. Use de 12 a 128 caracteres com letras e números, sem espaços e sem acentos. O teclado de desbloqueio usa o padrão brasileiro ABNT2. A escolha de outro teclado no perfil vale para a sessão gráfica.
 - Guarde a senha em local seguro. Não há senha de fábrica ou recuperação por e-mail. A caixa de confirmação e o texto **APAGAR** autorizam a gravação. Aguarde a conclusão, desligue a VM, ejete a ISO e ative o **Secure Boot** antes de iniciar pelo disco.
 - A cada partida o sistema confere a base inteira antes de pedir a senha. Isso pode levar minutos. Digite a senha mesmo que os caracteres não apareçam. Ao fim de três tentativas incorretas o sistema interrompe a partida. Se a verificação da base falhar, use uma mídia de recuperação confiável e preserve o disco original. Não formate o volume pessoal para tentar recuperá-lo.
 

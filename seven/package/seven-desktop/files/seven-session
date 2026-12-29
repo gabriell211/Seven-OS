@@ -9,6 +9,20 @@ export HOME="${HOME:-/home/seven}"
 export LANG="${LANG:-pt_BR.UTF-8}"
 case "$LANG" in pt_BR*) export LANGUAGE=pt_BR:pt ;; esac
 
+# O mapa br usa ABNT2 por padrão. O compositor aplica a escolha do perfil
+# (br ou us) antes de criar o teclado Wayland, inclusive no primeiro acesso.
+export XKB_DEFAULT_LAYOUT=br
+unset XKB_DEFAULT_VARIANT
+keymap="$HOME/.config/seven/keymap"
+if [ ! -e "$keymap" ] && [ ! -L "$keymap" ] && [ -r /etc/skel/.config/seven/keymap ]; then
+	(
+		umask 077
+		set -C
+		mkdir -p "$HOME/.config/seven" &&
+		cat /etc/skel/.config/seven/keymap > "$keymap"
+	) || echo 'Não foi possível salvar o mapa de teclado inicial.' >&2
+fi
+
 # GLib and Flutter look up the translated folders in the user's XDG file.
 # Never replace an existing profile or change its folder preferences.
 config="${XDG_CONFIG_HOME:-$HOME/.config}"

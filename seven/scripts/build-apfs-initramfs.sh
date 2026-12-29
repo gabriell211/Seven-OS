@@ -68,7 +68,7 @@ segments=$(readelf -l -- "$busybox")
 applets=$("$busybox" --list)
 commands=(sh mount insmod mkdir blockdev sleep sync poweroff switch_root)
 if (( protected )); then
-    commands+=(sha256sum cmp od umount setsid cp mv mktemp rmdir losetup)
+    commands+=(sha256sum cmp od umount setsid cp mv mktemp rmdir losetup loadkmap)
 fi
 for cmd in "${commands[@]}"; do
     grep -Fxq "$cmd" <<<"$applets" || fail "BusyBox lacks $cmd"
@@ -108,7 +108,7 @@ if (( protected )); then
                 fail "Missing $tool interpreter"
         fi
     done
-    for name in apfs.ko seven-apfs.{sha256,bytes,cmdline,tree,root}; do
+    for name in apfs.ko abnt2.bmap seven-apfs.{sha256,bytes,cmdline,tree,root}; do
         [[ ! -e $crypt/lib/$name && ! -L $crypt/lib/$name ]] ||
             fail "Cryptsetup dependency conflicts with boot policy"
     done
@@ -133,6 +133,10 @@ for cmd in "${commands[@]}"; do ln -s busybox "$tmp/bin/$cmd"; done
 install -m 0644 -- "$module" "$tmp/lib/apfs.ko"
 init="$seven/board/seven/apfs/init"
 if (( protected )); then
+    map=$seven/board/seven/apfs/abnt2.bmap
+    [[ $(head -c 7 "$map") == bkeymap && $(stat -c %s "$map") == 33031 ]] ||
+        fail "Mapa ABNT2 ausente ou inválido"
+    install -m 0644 "$map" "$tmp/lib/abnt2.bmap"
     # The signed initramfs carries both the authenticated tree and its root.
     # For format 1 each 4 KiB hash block contains 128 SHA-256 digests.
     blocks=$((bytes / 4096))

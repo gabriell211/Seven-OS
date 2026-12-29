@@ -23,6 +23,8 @@ define SEVEN_DESKTOP_USERS
 endef
 
 define SEVEN_DESKTOP_INSTALL_SESSION
+	$(INSTALL) -D -m 0644 $(@D)/default-keymap \
+		$(TARGET_DIR)/etc/skel/.config/seven/keymap
 	$(INSTALL) -D -m 0755 $(@D)/seven-session \
 		$(TARGET_DIR)/usr/bin/seven-session
 	$(INSTALL) -D -m 0755 $(@D)/seven-live-keyring \
