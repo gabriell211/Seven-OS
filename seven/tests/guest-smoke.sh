@@ -9,6 +9,7 @@ exec >/dev/ttyS0 2>&1
 failure() {
     echo "SEVEN_BOOT_FAILED $mode"
     journalctl -b --no-pager -u seven-desktop.service -n 60 || true
+    journalctl -b -o cat --no-pager | grep -F 'SEVEN_DESKTOP_' | tail -10 || true
     journalctl -b --no-pager -u seven-guard.service -u seven-guard-control.service -n 30 || true
     journalctl -b --no-pager -u seven-antivirus -u seven-execguard -u seven-clamd -n 40 || true
     systemctl --failed --no-pager || true
@@ -122,12 +123,14 @@ PY
 echo "SEVEN_BINDER_OK $mode"
 
 # A compositor process can exist with no output. Require a frame from this
-# boot and a live Wayland socket, not just an active systemd unit.
+# boot and a live Wayland socket, not just an active systemd unit. With
+# PAMName and pam_systemd the compositor can log in a session scope instead
+# of seven-desktop.service. Match the exact event across the current boot.
 ready() {
     systemctl is-active --quiet graphical.target &&
         systemctl is-active --quiet seven-desktop.service &&
         [ -S /run/seven/wayland-0 ] &&
-        journalctl -b -u seven-desktop.service -o cat --no-pager | grep -Fxq SEVEN_DESKTOP_FRAME_READY
+        journalctl -b -o cat --no-pager | grep -Fxq SEVEN_DESKTOP_FRAME_READY
 }
 i=0
 until ready; do
