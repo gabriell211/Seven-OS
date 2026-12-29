@@ -31,6 +31,8 @@ FocusScope {
     property int stacking: 0
     property int revision: 0
     property bool showingDesktop: false
+    readonly property bool iconFocused: desktopIcons.activeFocus
+    readonly property bool desktopFocused: wallpaperPointer.activeFocus || iconFocused
     property string powerAction: ""
     property string message: ""
     readonly property var dockItems: {
@@ -121,12 +123,13 @@ FocusScope {
         showingDesktop = !showingDesktop
         nextVisible(null)
     }
-    function appMenu(key, frame, center) {
+    function appMenu(key, frame, x, y = -1) {
         appActions.key = key
         appActions.frame = frame
-        appActions.x = Math.max(gap, Math.min(center - appActions.width / 2, width - appActions.width - gap))
+        appActions.origin = Qt.point(x, y)
         panel = "application"
     }
+    function fileMenu(item, x, y) { fileMenuLayer.openAt(item, x, y) }
     function changeWallpaper() {
         const choices = ["aura", "laguna", "horizonte", "aurora"]
         SevenSystem.wallpaper = choices[(choices.indexOf(SevenSystem.wallpaper) + 1) % choices.length]
@@ -134,9 +137,9 @@ FocusScope {
 
     onPanelChanged: {
         if (panel === "start") start.begin()
-        else if (panel) desk.forceActiveFocus()
+        else if (panel) wallpaperPointer.forceActiveFocus()
         else if (activeFrame) activeFrame.focusClient()
-        else desk.forceActiveFocus()
+        else wallpaperPointer.forceActiveFocus()
         if (panel === "controls") {
             SevenSystem.refreshDevices()
             SevenSystem.refreshMetrics()
@@ -170,6 +173,10 @@ FocusScope {
             desk.message = message
             noticeTimer.restart()
         }
+        function onDesktopError(message) {
+            desk.message = message
+            noticeTimer.restart()
+        }
         function onOperationFailed(reason) {
             desk.message = reason
             noticeTimer.restart()
@@ -190,14 +197,13 @@ FocusScope {
         cache: false
     }
     MouseArea {
+        id: wallpaperPointer
         anchors.fill: parent
+        focus: true
         acceptedButtons: Qt.LeftButton | Qt.RightButton
         onClicked: mouse => {
-            if (mouse.button === Qt.RightButton) {
-                context.x = Math.max(0, Math.min(mouse.x, desk.width - context.width - 8))
-                context.y = Math.max(0, Math.min(mouse.y, desk.floorY - context.height))
-                desk.panel = "context"
-            }
+            forceActiveFocus()
+            if (mouse.button === Qt.RightButton) context.openAt(mouse.x, mouse.y)
         }
     }
 
@@ -249,52 +255,19 @@ FocusScope {
         TapHandler { onTapped: desk.toggle("calendar") }
     }
 
-    Column {
-        visible: SevenSystem.showShortcuts
-        x: desk.compact ? 10 : 26
-        y: timeBlock.visible ? timeBlock.y + timeBlock.height + (desk.compact ? 20 : 40) : 24
-        spacing: desk.compact ? 4 : 12
-        Repeater {
-            model: ["seven-files", "seven-browser", "seven-settings"]
-            delegate: AbstractButton {
-                id: favorite
-                required property string modelData
-                width: 116
-                height: Math.min(desk.compact ? 82 : 96, (desk.floorY - parent.y - 24) / 3)
-                hoverEnabled: true
-                text: desk.label(modelData)
-                onClicked: desk.launch(modelData)
-                background: Rectangle {
-                    radius: 14
-                    color: favorite.down ? "#46000000" : favorite.hovered || favorite.visualFocus ? "#33c9edff" : "transparent"
-                    border.color: favorite.visualFocus ? desk.accent : "transparent"
-                }
-                contentItem: Column {
-                    topPadding: 5
-                    spacing: 4
-                    Image {
-                        anchors.horizontalCenter: parent.horizontalCenter
-                        width: Math.min(favorite.height - 34, 55)
-                        height: width
-                        source: desk.icon(favorite.modelData)
-                        sourceSize: Qt.size(128, 128)
-                    }
-                    Text {
-                        anchors.horizontalCenter: parent.horizontalCenter
-                        text: favorite.text
-                        font.pixelSize: 14
-                        font.weight: Font.DemiBold
-                        color: "white"
-                        style: Text.Outline
-                        styleColor: "#65041323"
-                    }
-                }
-            }
-        }
+    DesktopIcons {
+        id: desktopIcons
+        objectName: "desktopIcons"
+        host: desk
+        width: desk.width
+        height: desk.floorY
+        clockBottom: timeBlock.visible ? timeBlock.y + timeBlock.height + 16 : desk.gap
+        clockRight: timeBlock.visible ? timeBlock.x + timeBlock.width + 16 : 0
     }
 
     ListModel { id: windows }
     Item {
+        id: windowLayer
         width: parent.width
         height: desk.floorY
         Repeater {
@@ -315,7 +288,13 @@ FocusScope {
         anchors.fill: parent
         visible: !!desk.panel
         acceptedButtons: Qt.AllButtons
-        onPressed: desk.panel = ""
+        onPressed: mouse => {
+            // A second right click can target the exposed wallpaper or another
+            // shortcut. Never send this dismissing click into a client window.
+            if (mouse.button === Qt.RightButton && !windowLayer.childAt(mouse.x, mouse.y))
+                mouse.accepted = false
+            else desk.panel = ""
+        }
     }
     Taskbar {
         id: bar
@@ -346,81 +325,55 @@ FocusScope {
         y: desk.floorY - height
         opacity: desk.panel === "calendar" ? 1 : 0
     }
-    GlassPanel {
+    DesktopMenu {
         id: appActions
+        host: desk
+        objectName: "applicationMenu"
+        opened: desk.panel === "application"
         property string key
         property var frame: null
-        property bool pinned: SevenSystem.pinnedApps.includes(key)
-        width: 246
-        height: options.height + 24
-        y: desk.floorY - height
-        radius: 18
-        opacity: desk.panel === "application" ? 1 : 0
-        enabled: desk.panel === "application"
-        Column {
-            id: options
-            x: 12; y: 12; spacing: 4
-            Row {
-                spacing: 12; leftPadding: 12
-                height: 43
-                Image {
-                    anchors.verticalCenter: parent.verticalCenter
-                    source: desk.icon(appActions.key)
-                    width: 30; height: width
-                    sourceSize: Qt.size(64, 64)
-                }
-                Text {
-                    anchors.verticalCenter: parent.verticalCenter
-                    width: 153
-                    text: appActions.key ? desk.label(appActions.key) : appActions.frame ? appActions.frame.caption : ""
-                    textFormat: Text.PlainText
-                    elide: Text.ElideRight
-                    color: desk.ink; font.pixelSize: 15; font.weight: Font.DemiBold
-                }
+        readonly property bool pinned: SevenSystem.pinnedApps.includes(key)
+        title: key ? desk.label(key) : frame ? frame.caption : ""
+        artwork: (frame && frame.clientIcon) || desk.icon(key)
+        MenuAction {
+            objectName: "appOpen"
+            glyph: appActions.frame ? "plus" : "play"
+            text: appActions.key === "seven-games" ? "Abrir Jogos" : appActions.frame ? "Nova janela" : "Abrir"
+            visible: !!appActions.key && appActions.key !== "seven-setup"
+            onClicked: {
+                if (appActions.key === "seven-browser" && appActions.frame) {
+                    if (SevenSystem.openBrowser("", true)) desk.panel = ""
+                } else desk.launch(appActions.key)
             }
-            Rectangle { width: 222; height: 1; color: desk.edge }
-            SidebarButton {
-                width: 222; glyph: "plus"; text: appActions.key === "seven-games" ? "Abrir Jogos" : "Nova janela"
-                visible: !!appActions.key && appActions.key !== "seven-setup"
-                onClicked: {
-                    if (appActions.key === "seven-browser") {
-                        if (SevenSystem.openBrowser("", true)) desk.panel = ""
-                    } else desk.launch(appActions.key)
-                }
-            }
-            SidebarButton {
-                width: 222; glyph: "moon"; text: "Janela privada"
-                visible: appActions.key === "seven-browser"
-                onClicked: if (SevenSystem.openPrivateBrowser()) desk.panel = ""
-            }
-            SidebarButton {
-                width: 222; glyph: "pin"
-                text: appActions.pinned ? "Desafixar da barra" : "Fixar na barra"
-                visible: !!desk.catalog[appActions.key] && appActions.key !== "seven-guard"
-                onClicked: { desk.panel = ""; desk.togglePin(appActions.key) }
-            }
-            SidebarButton {
-                width: 222; glyph: "close"; text: "Fechar janela"; danger: true
-                visible: !!appActions.frame
-                onClicked: { desk.panel = ""; if (appActions.frame) appActions.frame.closeWindow() }
-            }
+        }
+        MenuAction {
+            objectName: "appPrivate"
+            glyph: "moon"; text: "Janela privada"
+            visible: appActions.key === "seven-browser"
+            onClicked: if (SevenSystem.openPrivateBrowser()) desk.panel = ""
+        }
+        MenuAction {
+            objectName: "appPin"
+            glyph: "pin"
+            text: appActions.pinned ? "Desafixar da barra" : "Fixar na barra"
+            visible: !!desk.catalog[appActions.key] && appActions.key !== "seven-guard"
+            onClicked: { desk.panel = ""; desk.togglePin(appActions.key) }
+        }
+        MenuAction {
+            glyph: "close"; text: "Fechar janela"; danger: true
+            visible: !!appActions.frame
+            onClicked: { desk.panel = ""; if (appActions.frame) appActions.frame.closeWindow() }
         }
     }
-    GlassPanel {
+    DesktopContext {
         id: context
-        width: 260
-        height: contextRows.height + 20
-        radius: 16
-        opacity: desk.panel === "context" ? 1 : 0
-        Column {
-            id: contextRows
-            x: 10; y: 10; spacing: 4
-            SidebarButton { width: 240; glyph: "image"; text: "Trocar papel de parede"; onClicked: desk.changeWallpaper() }
-            SidebarButton { width: 240; glyph: "clock"; selected: SevenSystem.showClock; text: "Relógio na área de trabalho"; onClicked: SevenSystem.showClock = !SevenSystem.showClock }
-            SidebarButton { width: 240; glyph: "apps"; selected: SevenSystem.showShortcuts; text: "Atalhos na área de trabalho"; onClicked: SevenSystem.showShortcuts = !SevenSystem.showShortcuts }
-            Rectangle { width: 240; height: 1; color: desk.edge }
-            SidebarButton { width: 240; glyph: "system"; text: "Configurações"; onClicked: desk.launch("seven-settings") }
-        }
+        host: desk
+        anchors.fill: parent
+    }
+    DesktopFileMenu {
+        id: fileMenuLayer
+        host: desk
+        anchors.fill: parent
     }
     GlassPanel {
         width: Math.min(380, desk.width - 24)

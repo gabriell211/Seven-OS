@@ -1,5 +1,10 @@
 #include "SystemBridge.hpp"
 
+#include <QClipboard>
+#include <QCollator>
+#include <QDateTime>
+#include <QGuiApplication>
+#include <QMimeData>
 #include <QCoreApplication>
 #include <QDBusConnection>
 #include <QDBusMessage>
@@ -11,6 +16,8 @@
 #include <QFileInfo>
 #include <QLocale>
 #include <QLockFile>
+#include <QPoint>
+#include <QHash>
 #include <QProcessEnvironment>
 #include <QProcess>
 #include <QRegularExpression>
@@ -163,6 +170,9 @@ SystemBridge::SystemBridge(QObject *parent, Session session)
     connect(&m_volumeDelay, &QTimer::timeout, this, [this] { processControl(Control::Audio); });
     const auto appName = QCoreApplication::applicationName();
     if (appName == "Seven Desktop") {
+        connect(&m_desktopWatcher, &QFileSystemWatcher::directoryChanged,
+                this, &SystemBridge::desktopItemsChanged);
+        refreshDesktop();
         QDBusConnection::sessionBus().connect({}, "/org/seven/Desktop", "org.seven.Desktop",
                                              "AndroidMessage", this, SLOT(handleAndroidMessage(QString)));
         QDBusConnection::sessionBus().connect({}, "/org/seven/Desktop", "org.seven.Desktop",
@@ -255,6 +265,12 @@ void SystemBridge::reloadPreferences()
     const auto name = storedName.size() <= 40 ? storedName.simplified() : QString{};
     update(m_displayName, validName.match(name).hasMatch() ? name : QString{}, &SystemBridge::desktopUserChanged);
     update(m_lightTheme, flag("lightTheme", false), &SystemBridge::lightThemeChanged);
+    const int size = settings.value("desktopIconSize", 48).toInt();
+    update(m_iconSize, (size == 32 || size == 64) ? size : 48, &SystemBridge::desktopLayoutChanged);
+    update(m_autoArrange, flag("desktopAutoArrange", false), &SystemBridge::desktopLayoutChanged);
+    update(m_snapToGrid, flag("desktopSnapToGrid", true), &SystemBridge::desktopLayoutChanged);
+    update(m_desktopSort, choice("desktopSort", {"name", "size", "type", "modified"}),
+           &SystemBridge::desktopLayoutChanged);
     update(m_showClock, flag("showClock", true), &SystemBridge::showClockChanged);
     update(m_showShortcuts, flag("showShortcuts", false), &SystemBridge::showShortcutsChanged);
     update(m_wallpaper, choice("wallpaper", wallpapers), &SystemBridge::wallpaperChanged);
@@ -821,4 +837,296 @@ void SystemBridge::requestPower(const QString &method)
             emit operationFailed(tr("Falha no controle de energia. %1").arg(reply.error().message()));
         }
     });
+}
+
+// Desktop entries contain data or allow-listed application identifiers only.
+// Never interpret an arbitrary Exec field or a path as a shell command.
+namespace {
+const QStringList desktopApps{"seven-files", "seven-browser", "seven-settings"};
+const QString linkSuffix = QStringLiteral(".seven-link");
+QString desktopDirectory(bool create = false)
+{
+    const auto home = QDir::home().canonicalPath();
+    if (home.isEmpty()) return {};
+    const auto configured = QStandardPaths::writableLocation(QStandardPaths::DesktopLocation);
+    QString folder = QDir(home).filePath(QStringLiteral("Área de Trabalho"));
+    if (QFileInfo(configured).absolutePath() == home &&
+        (QFileInfo::exists(configured) || QFileInfo(configured).fileName() != "Desktop"))
+        folder = configured;
+    if (create && !QFileInfo::exists(folder) && !QDir().mkdir(folder)) return {};
+    const QFileInfo info(folder);
+    if (info.isSymLink() || !info.isDir() || info.ownerId() != getuid()
+        || info.canonicalFilePath() != folder || info.absolutePath() != home) return {};
+    return folder;
+}
+
+bool desktopFile(const QFileInfo &f)
+{
+    const auto dir = desktopDirectory();
+    return !dir.isEmpty() && f.isAbsolute() && f.absolutePath() == dir && !f.isHidden()
+        && f.canonicalFilePath() == f.filePath() && !f.isSymLink()
+        && f.ownerId() == getuid() && (f.isDir() || f.isFile());
+}
+
+QString shortcutTarget(const QFileInfo &f)
+{
+    if (!f.isFile() || !f.fileName().endsWith(linkSuffix) || f.size() > 100) return {};
+    const auto id = QString::fromUtf8(readValue(f.filePath()));
+    return programs.contains(id) ? id : QString{};
+}
+
+QString positionKey(const QString &id)
+{
+    return "desktopPositions/" + QString::fromLatin1(QFileInfo(id).fileName().toUtf8().toHex());
+}
+
+QByteArray desktopIdentity(const QString &path)
+{
+    struct stat st{};
+    if (path.isEmpty() || ::lstat(QFile::encodeName(path).constData(), &st)
+        || !(S_ISREG(st.st_mode) || S_ISDIR(st.st_mode))) return {};
+    return QByteArray::number(qulonglong(st.st_dev)) + '/' + QByteArray::number(qulonglong(st.st_ino))
+        + '/' + QByteArray::number(qlonglong(st.st_size)) + '/' + QByteArray::number(qlonglong(st.st_mtim.tv_sec))
+        + '/' + QByteArray::number(qlonglong(st.st_mtim.tv_nsec));
+}
+
+QString clipboardFile()
+{
+    if (!qobject_cast<QGuiApplication *>(QCoreApplication::instance())) return {};
+    const auto *mime = QGuiApplication::clipboard()->mimeData();
+    if (!mime || !mime->hasUrls()) return {};
+    const auto urls = mime->urls();
+    if (urls.size() != 1 || !urls.first().isLocalFile()) return {};
+    const QFileInfo file(urls.first().toLocalFile());
+    const auto path = file.canonicalFilePath();
+    if (!file.isFile() || file.isSymLink() || file.isHidden() || file.ownerId() != getuid()
+        || !path.startsWith(QDir::home().canonicalPath() + '/') || file.size() > 64LL * 1024 * 1024)
+        return {};
+    return path;
+}
+
+QString uniqueDesktopName(const QString &dir, const QString &base, const QString &extension)
+{
+    for (int i = 1; i < 10000; ++i) {
+        const auto name = base + (i == 1 ? QString{} : QStringLiteral(" (%1)").arg(i)) + extension;
+        const QFileInfo f(QDir(dir), name);
+        if (!f.exists() && !f.isSymLink()) return f.filePath();
+    }
+    return {};
+}
+}
+
+void SystemBridge::setDesktopIconSize(int size)
+{
+    if (size == 32 || size == 48 || size == 64) savePreference("desktopIconSize", size);
+}
+
+void SystemBridge::setDesktopAutoArrange(bool enabled)
+{
+    savePreference("desktopAutoArrange", enabled);
+    emit desktopItemsChanged();
+}
+
+void SystemBridge::setDesktopSnapToGrid(bool enabled)
+{
+    savePreference("desktopSnapToGrid", enabled);
+    emit desktopItemsChanged();
+}
+
+void SystemBridge::setDesktopSort(const QString &order)
+{
+    if (!QStringList{"name", "size", "type", "modified"}.contains(order)) return;
+    QSettings settings(m_settingsPath, QSettings::IniFormat);
+    settings.remove("desktopPositions");
+    settings.sync();
+    savePreference("desktopSort", order);
+    emit desktopItemsChanged();
+}
+
+void SystemBridge::refreshDesktop()
+{
+    const auto dir = desktopDirectory(true);
+    if (!dir.isEmpty() && !m_desktopWatcher.directories().contains(dir))
+        m_desktopWatcher.addPath(dir);
+    emit desktopItemsChanged();
+}
+
+QVariantList SystemBridge::desktopItems() const
+{
+    const QHash<QString, QString> names{{"seven-files", "Arquivos"}, {"seven-browser", "Seven Browser"},
+                                         {"seven-settings", "Configurações"}};
+    QSettings prefs(m_settingsPath, QSettings::IniFormat);
+    QVariantList items;
+    auto add = [&](const QString &name, const QString &kind, const QString &path,
+                   const QString &app, qint64 size, qint64 modified) {
+        const auto key = positionKey(path.isEmpty() ? app : path);
+        const auto pos = prefs.value(key, QPoint(-1, -1)).toPoint();
+        items.append(QVariantMap{{"name", name}, {"kind", kind}, {"path", path}, {"app", app},
+                                 {"size", size}, {"modified", modified},
+                                 {"x", m_autoArrange ? -1 : pos.x()}, {"y", m_autoArrange ? -1 : pos.y()}});
+    };
+    for (const auto &app : desktopApps) add(names.value(app), "app", {}, app, 0, 0);
+    const auto dir = desktopDirectory();
+    if (!dir.isEmpty()) {
+        const auto files = QDir(dir).entryInfoList(QDir::Dirs | QDir::Files | QDir::NoDotAndDotDot | QDir::NoSymLinks);
+        for (const auto &file : files) {
+            if (!desktopFile(file)) continue;
+            const auto app = shortcutTarget(file);
+            const QString kind = !app.isEmpty() ? "shortcut" : file.isDir() ? "folder"
+                : file.suffix().toLower() == "txt" ? "text" : "file";
+            add(app.isEmpty() ? file.fileName() : file.completeBaseName(), kind, file.filePath(), app,
+                file.isDir() ? 0 : file.size(), file.lastModified().toMSecsSinceEpoch());
+        }
+    }
+    QCollator collator(QLocale("pt_BR"));
+    collator.setCaseSensitivity(Qt::CaseInsensitive);
+    collator.setNumericMode(true);
+    std::stable_sort(items.begin(), items.end(), [&](const QVariant &a, const QVariant &b) {
+        const auto left = a.toMap(), right = b.toMap();
+        if (m_desktopSort == "size" || m_desktopSort == "modified") {
+            const auto x = left.value(m_desktopSort).toLongLong(), y = right.value(m_desktopSort).toLongLong();
+            if (x != y) return x > y;
+        } else if (m_desktopSort == "type") {
+            auto type = [](const QVariantMap &item) {
+                return item.value("kind").toString() + QFileInfo(item.value("path").toString()).suffix().toLower();
+            };
+            if (type(left) != type(right)) return type(left) < type(right);
+        }
+        return collator.compare(left.value("name").toString(), right.value("name").toString()) < 0;
+    });
+    return items;
+}
+
+bool SystemBridge::moveDesktopItem(const QString &id, int x, int y)
+{
+    if (m_autoArrange || x < 0 || y < 0 || x > 65535 || y > 65535
+        || (!desktopApps.contains(id) && !desktopFile(QFileInfo(id)))) return false;
+    QSettings settings(m_settingsPath, QSettings::IniFormat);
+    settings.setValue(positionKey(id), QPoint(x, y));
+    settings.sync();
+    return settings.status() == QSettings::NoError;
+}
+
+bool SystemBridge::desktopResult(bool ok, const QString &error)
+{
+    if (!ok) emit desktopError(error);
+    return ok;
+}
+
+bool SystemBridge::openDesktopItem(const QString &path)
+{
+    const QFileInfo file(path);
+    if (!desktopFile(file)) return desktopResult(false, "O item não está disponível.");
+    const auto app = shortcutTarget(file);
+    if (!app.isEmpty()) return launch(app);
+    if (file.isDir()) return desktopResult(startClient("/usr/bin/seven-files", {"--folder", path}),
+                                           "Não foi possível abrir a pasta.");
+    const auto suffix = file.suffix().toLower();
+    if (suffix == "apk")
+        return desktopResult(startClient(androidLauncher, {path}), "Não foi possível verificar o APK.");
+    if (suffix == "txt" && !file.isExecutable())
+        return desktopResult(startClient("/usr/libexec/seven-text", {path}), "Não foi possível abrir o documento.");
+    if (file.isExecutable() || suffix == "desktop" || suffix == "seven-link")
+        return desktopResult(false, "Abra o item em Arquivos para conferir seu conteúdo.");
+    return desktopResult(startClient("/usr/bin/gio", {"open", path}), "Não foi possível abrir o arquivo.");
+}
+
+bool SystemBridge::createDesktopItem(const QString &kind, const QString &target)
+{
+    const auto dir = desktopDirectory(true);
+    if (dir.isEmpty()) return desktopResult(false, "A pasta da área de trabalho não está disponível.");
+    QString name, suffix;
+    QByteArray content;
+    if (kind == "folder") name = "Nova pasta";
+    else if (kind == "text") { name = "Novo documento de texto"; suffix = ".txt"; }
+    else if (kind == "shortcut" && programs.contains(target) && isInstalled(target)) {
+        const QHash<QString, QString> labels{{"seven-browser", "Seven Browser"}, {"seven-files", "Arquivos"},
+            {"seven-terminal", "Terminal"}, {"seven-store", "Seven Store"}, {"seven-games", "Jogos"},
+            {"seven-settings", "Configurações"}, {"seven-monitor", "Monitor do Sistema"}, {"seven-mail", "Seven Mail"}};
+        name = labels.value(target) + " - Atalho";
+        content = target.toUtf8();
+        suffix = linkSuffix;
+    } else return desktopResult(false, "Escolha um aplicativo instalado.");
+    const auto path = uniqueDesktopName(dir, name, suffix);
+    bool ok = false;
+    if (!path.isEmpty() && kind == "folder") ok = QDir().mkdir(path);
+    else if (!path.isEmpty()) {
+        QFile out(path);
+        ok = out.open(QIODevice::WriteOnly | QIODevice::NewOnly)
+            && out.write(content) == content.size() && out.flush();
+    }
+    if (!ok) return desktopResult(false, "Não foi possível criar o item.");
+    m_undoPath = path;
+    m_undoIdentity = desktopIdentity(path);
+    setShowShortcuts(true);
+    refreshDesktop();
+    return true;
+}
+
+bool SystemBridge::desktopItemAction(const QString &path, const QString &action, const QString &value)
+{
+    const QFileInfo file(path);
+    if (!desktopFile(file)) return desktopResult(false, "O item não está mais disponível.");
+    if (action == "files") return desktopAction("files");
+    if (action == "copy" && file.isFile()) {
+        auto *mime = new QMimeData;
+        mime->setUrls({QUrl::fromLocalFile(path)});
+        QGuiApplication::clipboard()->setMimeData(mime);
+        return true;
+    }
+    if (action == "trash") {
+        const auto data = QStandardPaths::writableLocation(QStandardPaths::GenericDataLocation);
+        if (data.isEmpty() || !QDir().mkpath(data) || !QFile::moveToTrash(path))
+            return desktopResult(false, "Não foi possível mover o item para a lixeira.");
+    } else if (action == "rename") {
+        auto name = value.trimmed();
+        if (name.isEmpty() || name.startsWith('.') || name.contains('/') || name.contains(QChar::Null)
+            || name.toUtf8().size() > 230 || name.contains(QRegularExpression("[\\x00-\\x1f]")))
+            return desktopResult(false, "Escolha um nome válido.");
+        if (!shortcutTarget(file).isEmpty() && !name.endsWith(linkSuffix)) name += linkSuffix;
+        const auto dest = file.dir().filePath(name);
+        if (path == dest) return true;
+        if (QFileInfo::exists(dest) || QFileInfo(dest).isSymLink() || !QDir().rename(path, dest))
+            return desktopResult(false, "Não foi possível renomear. Confira se o nome já está em uso.");
+    } else return false;
+    if (m_undoPath == path) m_undoPath.clear();
+    refreshDesktop();
+    return true;
+}
+
+bool SystemBridge::desktopAction(const QString &action)
+{
+    if (action == "display" || action == "personalize")
+        return desktopResult(startClient("/usr/bin/seven-settings", {"--" + action}),
+                             "Não foi possível abrir as configurações.");
+    if (action == "canUndo" || action == "undo") {
+        const bool unchanged = !m_undoIdentity.isEmpty() && desktopIdentity(m_undoPath) == m_undoIdentity
+            && (!QFileInfo(m_undoPath).isDir() || QDir(m_undoPath).isEmpty(QDir::AllEntries | QDir::Hidden |
+                                                                         QDir::System | QDir::NoDotAndDotDot));
+        if (action == "canUndo") return unchanged;
+        return unchanged && desktopItemAction(m_undoPath, "trash", {});
+    }
+    if (action == "canPaste") return !clipboardFile().isEmpty();
+    const auto dir = desktopDirectory(true);
+    if (dir.isEmpty()) return desktopResult(false, "A pasta da área de trabalho não está disponível.");
+    if (action == "files")
+        return desktopResult(startClient("/usr/bin/seven-files", {"--folder", dir}), "Não foi possível abrir Arquivos.");
+    if (action == "terminal")
+        return desktopResult(startClient("/usr/libexec/seven-terminal-vte", {"--folder", dir}),
+                             "Não foi possível iniciar o Terminal.");
+    if (action == "paste") {
+        const QFileInfo source(clipboardFile());
+        if (!source.isFile()) return desktopResult(false, "Escolha um arquivo local de até 64 MiB para colar.");
+        const auto suffix = source.suffix().isEmpty() ? QString{} : "." + source.suffix();
+        const auto dest = uniqueDesktopName(dir, source.completeBaseName(), suffix);
+        if (dest.isEmpty() || !QFile::copy(source.filePath(), dest))
+            return desktopResult(false, "Não foi possível colar o arquivo.");
+        QFile::setPermissions(dest, QFileDevice::ReadOwner | QFileDevice::WriteOwner);
+        m_undoPath = dest;
+        m_undoIdentity = desktopIdentity(dest);
+        setShowShortcuts(true);
+        refreshDesktop();
+        return true;
+    }
+    return false;
 }

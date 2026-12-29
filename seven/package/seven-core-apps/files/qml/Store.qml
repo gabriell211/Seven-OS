@@ -118,6 +118,7 @@ Window {
         return app.command ? SevenSystem.isInstalled(app.command) : app.installed
     }
     function actionable(app) {
+        if (app.available === false) return false
         if (app.steam) return Steam.state === "ready" || (!busy && !["idle", "status", "launch"].includes(Steam.state))
         if (app.command) return installed(app)
         if (app.updateAvailable) return !busy && !Catalog.launching
@@ -125,6 +126,7 @@ Window {
         return !busy
     }
     function actionText(app) {
+        if (app.available === false) return "Indisponível"
         if (app.steam) {
             if (Steam.state === "ready") return "Abrir"
             if (Steam.state === "launch") return "Em uso"

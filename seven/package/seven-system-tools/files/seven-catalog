@@ -919,8 +919,8 @@ def serve():
 # User-only packages are never accepted by the administrative socket.
 DISCORD = Path("/usr/libexec/seven-discord")
 SEVEN_DESK = Path("/usr/libexec/seven-desk")
-USER_TIMEOUT = {"status": 5, "refresh": 65, "install": 420, "update": 420,
-                "launch": 20, "progress": 5, "cancel": 5}
+USER_TIMEOUT = {"status": 25, "refresh": 65, "install": 420, "update": 420,
+                "launch": 20, "progress": 25, "cancel": 25}
 
 
 def user_apps():
@@ -961,23 +961,45 @@ def user_app(key, action):
         return answer(False, f"Não foi possível confirmar o estado do {title}.")
 
 
+def user_status(key):
+    # Both helpers create an atomic "current" marker only on commit. On a
+    # fresh system there is no reason to start two more Python interpreters.
+    marker = Path.home() / ".local/share/seven" / key / "current"
+    try:
+        marker.lstat()
+    except FileNotFoundError:
+        return dict(ok=True, installed=False, updateAvailable=False)
+    except OSError:
+        pass
+    return user_app(key, "status")
+
+
 def client_listing():
     data = listing()
-    for key, (helper, title, description) in user_apps().items():
-        if not available(helper):
-            continue
-        state = user_app(key, "status")
-        if state["ok"]:
-            data["apps"].append({"id": key, "title": title, "category": "Internet",
-                                 "description": description, "installed": state["installed"],
-                                 "updateAvailable": state["installed"] and state["updateAvailable"]})
-        else:
-            data["message"] = state["message"]
+    present = {key: spec for key, spec in user_apps().items() if available(spec[0])}
+    if not present:
+        return data
+    from concurrent.futures import ThreadPoolExecutor
+    with ThreadPoolExecutor(max_workers=len(present)) as pool:
+        states = {key: pool.submit(user_status, key) for key in present}
+        for key, (_, title, description) in present.items():
+            state = states[key].result()
+            item = dict(id=key, title=title, category="Internet", description=description,
+                        installed=False, updateAvailable=False)
+            if state["ok"]:
+                item.update(installed=state["installed"],
+                            updateAvailable=state["installed"] and state["updateAvailable"])
+            else:
+                # A slow helper must not drop a card or enable a second install.
+                item["available"] = False
+                data["partial"] = True
+                data["message"] = state["message"]
+            data["apps"].append(item)
     return data
 
 
 def refresh_user_app(key):
-    state = user_app(key, "status")
+    state = user_status(key)
     if not state["ok"]:
         return state
     return user_app(key, "refresh") if state["installed"] else None

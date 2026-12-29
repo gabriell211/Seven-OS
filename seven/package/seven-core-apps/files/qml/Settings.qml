@@ -39,7 +39,7 @@ Window {
     readonly property var sections: [
         { name: "Sistema", icon: "system", details: "Memória, disco, armazenamento, processador, monitor, energia, desligar e reiniciar", terms: "ram cpu hd ssd", view: systemView },
         { name: "Personalização", icon: "palette", details: "Tema claro ou escuro, cor, papel de parede, relógio, atalhos e aplicativos fixados", terms: "fixar desafixar fundo cores", view: appearanceView },
-        { name: "Tela", icon: "display", details: "Resolução, escala e plataforma gráfica", view: displayView },
+        { name: "Tela", icon: "display", details: "Monitor, resolução, orientação, escala e tamanho dos ícones", terms: "exibição plataforma gráfica", view: displayView },
         { name: "Som", icon: "sound", details: "Áudio, volume e modo silencioso", terms: "mudo silenciar", view: audioView },
         { name: "Rede e Internet", icon: "wifi", details: "Wi-Fi, interfaces e endereços IP", view: networkView },
         { name: "Aplicativos", icon: "apps", details: "Seven Browser, Seven Mail, jogos, Steam, loja e compatibilidade com Windows", terms: "email e-mail correio mensagens mailto eml padrões", view: appsView },
@@ -48,7 +48,9 @@ Window {
         { name: "Sobre", icon: "info", details: "Computador, arquitetura, kernel e tempo ligado", view: aboutView },
         { name: "Seven Guard", icon: "seven-guard", details: "Central de Segurança, antivírus, quarentena, firewall, rede, portas e regras", terms: "vírus malware privacidade proteção bloquear IP navegador conexões automático exceções temporárias perfil atividade histórico auditoria UID", view: guardView }
     ]
-    property int page: Qt.application.arguments.includes("--guard") ? 9 : 0
+    property int page: Qt.application.arguments.includes("--guard") ? 9
+        : Qt.application.arguments.includes("--display") ? 2
+        : Qt.application.arguments.includes("--personalize") ? 1 : 0
     readonly property string query: normalize(search.text)
     readonly property var matches: sections.filter(section => {
         const terms = normalize(section.name + " " + section.details + " " + (section.terms || "")).split(/[^a-z0-9]+/)
@@ -202,6 +204,27 @@ Window {
             spacing: 2
             Caption { Layout.fillWidth: true; text: setting.title; font.weight: Font.DemiBold }
             Note { text: setting.description; visible: !!text }
+        }
+    }
+    component DesktopOptions: RowLayout {
+        spacing: root.narrow ? 14 : 24
+        Setting {
+            Layout.preferredWidth: 1
+            title: "Mostrar relógio"
+            Toggle {
+                Accessible.name: "Mostrar relógio"
+                value: SevenSystem.showClock
+                onClicked: SevenSystem.showClock = !value
+            }
+        }
+        Setting {
+            Layout.preferredWidth: 1
+            title: "Mostrar atalhos"
+            Toggle {
+                Accessible.name: "Mostrar atalhos"
+                value: SevenSystem.showShortcuts
+                onClicked: SevenSystem.showShortcuts = !value
+            }
         }
     }
     component Link: Clickable {
@@ -663,27 +686,7 @@ Window {
                     }
                 }
                 Rule {}
-                RowLayout {
-                    spacing: root.narrow ? 14 : 24
-                    Setting {
-                        Layout.preferredWidth: 1
-                        title: "Mostrar relógio"
-                        Toggle {
-                            Accessible.name: "Mostrar relógio"
-                            value: SevenSystem.showClock
-                            onClicked: SevenSystem.showClock = !value
-                        }
-                    }
-                    Setting {
-                        Layout.preferredWidth: 1
-                        title: "Mostrar atalhos"
-                        Toggle {
-                            Accessible.name: "Mostrar atalhos"
-                            value: SevenSystem.showShortcuts
-                            onClicked: SevenSystem.showShortcuts = !value
-                        }
-                    }
-                }
+                DesktopOptions {}
             }
             Panel {
                 Heading { text: "Aplicativos fixados" }
@@ -755,13 +758,37 @@ Window {
                         }
                     }
                     ColumnLayout {
-                        Heading { text: "Tela atual" }
+                        Heading { text: [Screen.manufacturer, Screen.model].join(" ").trim() || "Tela atual" }
                         Note { text: Screen.width + " × " + Screen.height + " pixels lógicos" }
                     }
                 }
                 Rule {}
+                Fact { title: "Orientação"; value: Screen.width >= Screen.height ? "Paisagem" : "Retrato" }
                 Fact { title: "Escala da tela"; value: Math.round(Screen.devicePixelRatio * 100) + "%" }
                 Fact { title: "Plataforma gráfica"; value: SevenSystem.platform }
+            }
+            Panel {
+                Heading { text: "Área de trabalho" }
+                DesktopOptions {}
+                Rule {}
+                Setting {
+                    title: "Tamanho dos ícones"
+                    RowLayout {
+                        Repeater {
+                            model: [{ label: "Pequenos", size: 32 }, { label: "Médios", size: 48 },
+                                    { label: "Grandes", size: 64 }]
+                            delegate: Action {
+                                required property var modelData
+                                text: modelData.label
+                                primary: SevenSystem.desktopIconSize === modelData.size
+                                Accessible.role: Accessible.RadioButton
+                                Accessible.name: "Ícones " + text.toLowerCase()
+                                Accessible.checked: primary
+                                onClicked: SevenSystem.desktopIconSize = modelData.size
+                            }
+                        }
+                    }
+                }
             }
             Link {
                 text: "Personalização"

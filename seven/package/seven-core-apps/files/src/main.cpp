@@ -74,6 +74,15 @@ int main(int argc, char *argv[])
 
     SystemInfo system;
     FileModel files;
+    if (app.applicationName() == QStringLiteral("seven-files")) {
+        const QStringList arguments = app.arguments();
+        if (arguments.contains(QStringLiteral("--folder"))
+            && (arguments.size() != 3 || arguments.at(1) != QStringLiteral("--folder")
+                || !files.openHomeFolder(arguments.at(2)))) {
+            qWarning().noquote() << "Escolha uma pasta acessível dentro da sua pasta pessoal.";
+            return EXIT_FAILURE;
+        }
+    }
 
 #ifdef SEVEN_STEAM
     Steam steam;

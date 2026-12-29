@@ -11,6 +11,10 @@
 class SystemBridge : public QObject
 {
     Q_OBJECT
+    Q_PROPERTY(int desktopIconSize READ desktopIconSize WRITE setDesktopIconSize NOTIFY desktopLayoutChanged)
+    Q_PROPERTY(bool desktopAutoArrange READ desktopAutoArrange WRITE setDesktopAutoArrange NOTIFY desktopLayoutChanged)
+    Q_PROPERTY(bool desktopSnapToGrid READ desktopSnapToGrid WRITE setDesktopSnapToGrid NOTIFY desktopLayoutChanged)
+    Q_PROPERTY(QString desktopSort READ desktopSort WRITE setDesktopSort NOTIFY desktopLayoutChanged)
     Q_PROPERTY(QString hostname READ hostname CONSTANT)
     Q_PROPERTY(QString osName READ osName CONSTANT)
     Q_PROPERTY(QString kernel READ kernel CONSTANT)
@@ -65,6 +69,22 @@ public:
     [[nodiscard]] int desktopVolume() const { return m_desktopVolume; }
     [[nodiscard]] bool desktopMuted() const { return m_desktopMuted; }
 
+    int desktopIconSize() const { return m_iconSize; }
+    bool desktopAutoArrange() const { return m_autoArrange; }
+    bool desktopSnapToGrid() const { return m_snapToGrid; }
+    QString desktopSort() const { return m_desktopSort; }
+    void setDesktopIconSize(int size);
+    void setDesktopAutoArrange(bool enabled);
+    void setDesktopSnapToGrid(bool enabled);
+    void setDesktopSort(const QString &order);
+    Q_INVOKABLE QVariantList desktopItems() const;
+    Q_INVOKABLE void refreshDesktop();
+    Q_INVOKABLE bool moveDesktopItem(const QString &id, int x, int y);
+    Q_INVOKABLE bool openDesktopItem(const QString &path);
+    Q_INVOKABLE bool desktopItemAction(const QString &path, const QString &action, const QString &value);
+    Q_INVOKABLE bool createDesktopItem(const QString &kind, const QString &target);
+    Q_INVOKABLE bool desktopAction(const QString &action);
+
     void setLightTheme(bool value);
     void setShowClock(bool value);
     void setShowShortcuts(bool value);
@@ -92,6 +112,9 @@ public:
     Q_INVOKABLE void reboot();
 
 signals:
+    void desktopItemsChanged();
+    void desktopLayoutChanged();
+    void desktopError(const QString &message);
     void androidScanProgress(int stage);
     void androidMessage(const QString &message);
     void guardAlert(const QString &kind);
@@ -122,6 +145,14 @@ private:
     enum class HistoryChange { Launch, Clear, Pause, Resume };
     void changeHistory(HistoryChange change, const QString &program = {}, int retries = 0);
 
+    int m_iconSize{48};
+    bool m_autoArrange{false};
+    bool m_snapToGrid{true};
+    QString m_desktopSort{"name"};
+    QFileSystemWatcher m_desktopWatcher;
+    QString m_undoPath;
+    QByteArray m_undoIdentity;
+    bool desktopResult(bool ok, const QString &error);
     QString m_settingsPath;
     QString m_displayName;
     const Session m_session;

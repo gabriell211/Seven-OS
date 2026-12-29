@@ -122,6 +122,7 @@ Item {
             delegate: AbstractButton {
                 id: task
                 required property var modelData
+                objectName: "dock-" + modelData.key
                 readonly property var frame: modelData.frame
                 readonly property bool current: !!frame && frame === bar.host.activeFrame
                 width: Math.max(36, Math.min(bar.tile, tasks.width / tasks.count))
@@ -129,7 +130,7 @@ Item {
                 hoverEnabled: true
                 Accessible.name: frame ? frame.caption : bar.host.label(modelData.key)
                 ToolTip.text: Accessible.name
-                ToolTip.visible: hovered && !pressed
+                ToolTip.visible: hovered && !pressed && bar.host.panel !== "application"
                 ToolTip.delay: 520
                 onClicked: {
                     if (!frame) bar.host.launch(modelData.key)

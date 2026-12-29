@@ -141,6 +141,7 @@ GlassPanel {
         delegate: AbstractButton {
             id: tile
             required property string modelData
+            objectName: "start-" + modelData
             required property int index
             readonly property bool android: modelData.startsWith("android:")
             readonly property bool pinnable: !android && modelData !== "seven-setup" && modelData !== "seven-guard"
@@ -155,7 +156,10 @@ GlassPanel {
             TapHandler {
                 enabled: tile.pinnable
                 acceptedButtons: Qt.RightButton
-                onTapped: start.host.togglePin(tile.modelData)
+                onTapped: {
+                    const at = tile.mapToItem(start.host, tile.width, 0)
+                    start.host.appMenu(tile.modelData, null, at.x, at.y)
+                }
             }
             background: Rectangle {
                 radius: 15

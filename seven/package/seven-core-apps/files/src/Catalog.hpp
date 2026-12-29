@@ -54,11 +54,13 @@ private:
     void finish(Task &task, int exitCode, QProcess::ExitStatus status);
     bool updateApps(const QJsonObject &reply);
 
-    Task m_task, m_launcher, m_probe;
+    Task m_task, m_launcher, m_list, m_refresh;
     bool m_reload = false;
     QVariantList m_apps;
     bool m_live = false;
     QTimer m_poll;
+    QTimer m_listRetry;
+    int m_listRetryMs = 5000;
     bool m_localFirst = true;
     int m_retryMs = 130000;
 };

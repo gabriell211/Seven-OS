@@ -36,6 +36,7 @@ public:
     [[nodiscard]] QStringList homeFolders() const { return m_homeFolders; }
     [[nodiscard]] QString filter() const { return m_filter; }
     void setFilter(const QString &value);
+    [[nodiscard]] bool openHomeFolder(const QString &path);
 
     Q_INVOKABLE void setPath(const QString &path);
     Q_INVOKABLE void back();

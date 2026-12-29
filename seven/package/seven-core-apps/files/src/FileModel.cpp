@@ -90,6 +90,22 @@ QString FileModel::currentPath() const
     return m_currentPath;
 }
 
+bool FileModel::openHomeFolder(const QString &path)
+{
+    // Desktop shortcuts may only select an existing folder in the user's home.
+    // Resolve links first and navigate to the resolved directory, never a file.
+    if (!QDir::isAbsolutePath(path)) {
+        return false;
+    }
+    const QString home = QDir::home().canonicalPath();
+    const QString folder = QFileInfo(path).canonicalFilePath();
+    if (home.isEmpty() || home == QStringLiteral("/")
+        || (folder != home && !folder.startsWith(home + QLatin1Char('/')))) {
+        return false;
+    }
+    return navigate(folder);
+}
+
 void FileModel::setPath(const QString &path)
 {
     navigate(path);
@@ -233,6 +249,22 @@ bool FileModel::activate(int row)
         }
         if (!SystemBridge::startClient(QStringLiteral("/usr/bin/seven-mail"), {resolved})) {
             emit error(tr("Não foi possível abrir a mensagem no Seven Mail."));
+            return false;
+        }
+        return true;
+    }
+
+    // A .txt document must never fall through to the executable handler.
+    if (extension.trimmed() == "txt" || targetExtension.trimmed() == "txt") {
+        const QString home = QDir::home().canonicalPath();
+        if (extension != "txt" || targetExtension != "txt" || home.isEmpty()
+            || !resolved.startsWith(home + QLatin1Char('/')) || resolved != entry.absoluteFilePath()
+            || !target.isFile() || !target.isReadable() || target.isExecutable()) {
+            emit error(tr("Escolha um documento .txt da sua pasta pessoal, sem links ou permissão de execução."));
+            return false;
+        }
+        if (!SystemBridge::startClient(QStringLiteral("/usr/libexec/seven-text"), {resolved})) {
+            emit error(tr("Não foi possível abrir o editor de texto."));
             return false;
         }
         return true;

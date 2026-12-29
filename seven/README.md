@@ -54,6 +54,12 @@ o ambiente de 32 e 64 bits. Reserve 8 GiB livres, além do espaço para jogos. O
 proprietário requer conexão à internet e confirmação separada. Consulte
 [instalação, compatibilidade e diagnóstico](package/seven-steam/README.md).
 
+## Menu da área de trabalho
+
+Clique com o botão direito no fundo para abrir **Exibir**, **Classificar por**, **Atualizar**, **Novo**, **Configurações de exibição**, **Personalizar**, **Abrir no Terminal** ou **Mostrar mais opções**. Para revelar os ícones, use **Exibir → Mostrar ícones**. É possível ajustar o tamanho, ativar a organização automática e alinhar à grade. Os objetos podem ser ordenados por nome, tamanho, tipo e data de modificação. Com a área de trabalho em foco, use **Shift+F10**, **F5** ou **Ctrl+Shift+N**.
+
+**Novo** cria pastas, atalhos para aplicativos do Seven e documentos de texto. O editor local abre arquivos de texto UTF-8 de até 1 MiB. Para colar, escolha um único arquivo local da conta, de até 64 MiB. Desfazer leva a última criação ou cópia inalterada para a lixeira. Arquivos e pastas têm ações próprias no botão direito. Aplicativos de outros sistemas podem ter extensões de menu que não fazem parte desta edição.
+
 ## Aplicativos Android
 
 O Android funciona em segundo plano e não possui painel ou atalho próprio.

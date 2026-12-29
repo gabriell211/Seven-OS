@@ -98,6 +98,16 @@ class Catalog(unittest.TestCase):
                 else:
                     self.assertEqual(args[1:], ["--ozone-platform=wayland"])
 
+    def test_fresh_user_helpers_do_not_need_subprocesses(self):
+        with tempfile.TemporaryDirectory() as home, patch.object(Path, "home", return_value=Path(home)), \
+                patch.dict(mod, installed_packages=dict, available=lambda path:True, snapshot=dict,
+                           user_app=Mock(side_effect=AssertionError("unexpected subprocess"))):
+            data = mod["client_listing"]()
+            self.assertEqual(len(data["apps"]), 25)
+            self.assertEqual({a["id"] for a in data["apps"][-2:]}, {"discord", "seven-desk"})
+            self.assertFalse(any(a["installed"] for a in data["apps"]))
+            self.assertNotIn("partial", data)
+
     def test_contract_and_categories(self):
         with patch.dict(mod, live=lambda: True, desktop=lambda key: Path("/shortcut"),
                         installed_packages=lambda: {"galculator": "1.0"}, snapshot=dict):
@@ -583,7 +593,7 @@ class DiscordClient(unittest.TestCase):
         self.helper.touch(mode=0o700)
         self.service = Mock(return_value=mod["answer"](True, "Catálogo consultado."))
         for fixture in (patch.dict(mod, DISCORD=self.helper, SEVEN_DESK=Path(directory.name) / "missing", installed_packages=dict, live=lambda: False,
-                                   snapshot=dict, request=self.service),
+                                   snapshot=dict, request=self.service, user_status=lambda key: mod["user_app"](key, "status")),
                         patch.object(os, "getresuid", return_value=(1000, 1000, 1000))):
             fixture.start()
             self.addCleanup(fixture.stop)
@@ -626,7 +636,7 @@ class DiscordClient(unittest.TestCase):
         self.assertTrue(all(call.args == ("refresh",) for call in self.service.call_args_list))
 
     def test_commands_do_not_use_the_privileged_socket(self):
-        for action, timeout in (("install", 420), ("update", 420), ("launch", 20), ("cancel", 5)):
+        for action, timeout in (("install", 420), ("update", 420), ("launch", 20), ("cancel", 25)):
             self.run_helper.side_effect = [self.result(ok=True, message="Pronto.")]
             self.assertEqual(mod["main"]([action, "discord"]), {"ok": True, "message": "Pronto."})
             args = self.run_helper.call_args
@@ -640,7 +650,7 @@ class DiscordClient(unittest.TestCase):
         valid = dict(ok=True, id="discord", phase="download", received=1, total=10, cancellable=True)
         self.run_helper.side_effect = [self.result(**valid)]
         self.assertEqual(mod["main"](["progress", "discord"]), valid)
-        self.assertEqual(self.run_helper.call_args.kwargs["timeout"], 5)
+        self.assertEqual(self.run_helper.call_args.kwargs["timeout"], 25)
         for invalid in ({"phase": "wrong"}, {"id": "vlc"}, {"received": True}, {"received": 11},
                         {"phase": "installing"}, {"phase": "idle"}, {"total": -1}, {"cancellable": "true"}):
             self.run_helper.side_effect = [self.result(**dict(valid, **invalid))]
@@ -671,7 +681,9 @@ class DiscordClient(unittest.TestCase):
         for _ in range(3):
             data = mod["main"](["list"])
             self.assertTrue(data["ok"])
-            self.assertEqual(len(data["apps"]), 23)
+            self.assertEqual(len(data["apps"]), 24)
+            self.assertTrue(data["partial"])
+            self.assertFalse(data["apps"][-1]["available"])
             self.assertIn("Discord", data["message"])
         self.run_helper.side_effect = [self.result(ok=False, message="Erro do Discord.")]
         self.assertFalse(mod["main"](["refresh"])["ok"])

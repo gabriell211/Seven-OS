@@ -48,6 +48,7 @@ seven_server_protocol(relative-pointer protocols/relative-pointer-unstable-v1.xm
 seven_server_protocol(pointer-constraints protocols/pointer-constraints-unstable-v1.xml)
 
 set(shell_components Main Desktop GlassPanel SidebarButton MetricCard
+    DesktopIcons DesktopFileMenu DesktopContext DesktopMenu MenuAction
     Taskbar StartMenu ControlCenter CalendarPanel WindowFrame)
 foreach(component IN LISTS shell_components)
     list(APPEND shell_files "qml/${component}.qml")

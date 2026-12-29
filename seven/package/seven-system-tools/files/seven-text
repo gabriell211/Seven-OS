@@ -1,0 +1,220 @@
+#!/usr/bin/python3 -I
+"""Editor de um documento de texto local do Seven OS."""
+import fcntl
+import os
+import secrets
+import stat
+import sys
+from contextlib import contextmanager
+from pathlib import Path
+
+import gi
+
+gi.require_version("Gtk", "3.0")
+gi.require_version("Gdk", "3.0")
+from gi.repository import Gdk, GLib, Gtk
+
+LIMIT = 1024 * 1024
+INVALID = "Escolha um documento .txt da sua pasta pessoal, sem links ou permissão de execução."
+CHANGED = "O arquivo mudou desde a abertura. Copie suas alterações antes de reabri-lo."
+TOO_LARGE = "O documento pode ter no máximo 1 MiB de texto UTF-8."
+
+
+@contextmanager
+def directory(path):
+    # Pin each directory without following links, including on subsequent saves.
+    home = Path.home()
+    if home == Path("/") or not path.is_relative_to(home) or ".." in path.parts:
+        raise ValueError(INVALID)
+    flags = os.O_DIRECTORY | os.O_NOFOLLOW | os.O_RDONLY
+    fd = os.open(home, flags)
+    try:
+        for part in path.parent.relative_to(home).parts:
+            child = os.open(part, flags, dir_fd=fd)
+            os.close(fd)
+            fd = child
+        yield fd
+    finally:
+        os.close(fd)
+
+
+def version(info):
+    if (not stat.S_ISREG(info.st_mode) or info.st_uid != os.getuid()
+            or info.st_nlink != 1 or info.st_mode & 0o111):
+        raise ValueError(INVALID)
+    return info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns, info.st_ctime_ns
+
+
+def read_document(path):
+    if path.suffix.lower() != ".txt" or not path.name.isprintable():
+        raise ValueError(INVALID)
+    with directory(path) as parent:
+        # Check the type before opening devices or FIFOs. Recheck the descriptor.
+        expected = version(os.stat(path.name, dir_fd=parent, follow_symlinks=False))
+        fd = os.open(path.name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=parent)
+        with os.fdopen(fd, "rb") as source:
+            if version(os.fstat(fd)) != expected:
+                raise ValueError(CHANGED)
+            data = source.read(LIMIT + 1)
+            if version(os.fstat(fd)) != expected:
+                raise ValueError(CHANGED)
+    if len(data) > LIMIT:
+        raise ValueError(TOO_LARGE)
+    if b"\0" in data:
+        raise ValueError("Este arquivo contém dados binários.")
+    try:
+        return data.decode("utf-8"), expected
+    except UnicodeError:
+        raise ValueError("Este documento não está em UTF-8.") from None
+
+
+def save_document(path, text, expected):
+    data = text.encode("utf-8")
+    if len(data) > LIMIT:
+        raise ValueError(TOO_LARGE)
+    if b"\0" in data:
+        raise ValueError("O texto contém caracteres inválidos.")
+    with directory(path) as parent:
+        # Serialize Seven editors and publish only a complete, private file.
+        fcntl.flock(parent, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        temporary = ".seven-text-" + secrets.token_hex(12)
+        fd = os.open(temporary, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW,
+                     0o600, dir_fd=parent)
+        try:
+            with os.fdopen(fd, "wb") as output:
+                output.write(data)
+                output.flush()
+                os.fsync(fd)
+                dest = os.stat(path.name, dir_fd=parent, follow_symlinks=False)
+                if version(dest) != expected:
+                    raise ValueError(CHANGED)
+                if not dest.st_mode & stat.S_IWUSR:
+                    raise ValueError("Este documento é somente leitura.")
+                os.replace(temporary, path.name, src_dir_fd=parent, dst_dir_fd=parent)
+                temporary = None
+                return version(os.fstat(fd))
+        finally:
+            if temporary:
+                os.unlink(temporary, dir_fd=parent)
+
+
+def error(parent, message):
+    dialog = Gtk.MessageDialog(transient_for=parent, modal=True,
+                               message_type=Gtk.MessageType.ERROR, text="Editor de texto")
+    dialog.format_secondary_text(message)
+    dialog.add_button("Fechar", Gtk.ResponseType.CLOSE)
+    dialog.run()
+    dialog.destroy()
+
+
+class Editor(Gtk.Window):
+    __gtype_name__ = "SevenTextEditor"
+
+    def __init__(self, path, text, stamp):
+        super().__init__(icon_name="text-x-generic")
+        self.path, self.stamp = path, stamp
+        self.set_default_size(720, 480)
+        if os.getenv("XDG_CURRENT_DESKTOP") == "Seven" and os.getenv("WAYLAND_DISPLAY"):
+            self.set_decorated(False)
+        box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
+        self.add(box)
+        bar = Gtk.Box(spacing=12, border_width=10)
+        box.pack_start(bar, False, False, 0)
+        self.status = Gtk.Label(xalign=0)
+        bar.pack_start(self.status, True, True, 2)
+        self.button = Gtk.Button(label="Salvar")
+        self.button.get_style_context().add_class("suggested-action")
+        self.button.set_tooltip_text("Salvar (Ctrl+S)")
+        self.button.connect("clicked", self.save)
+        bar.pack_end(self.button, False, False, 0)
+        box.pack_start(Gtk.Separator(), False, False, 0)
+        scroller = Gtk.ScrolledWindow()
+        box.pack_start(scroller, True, True, 0)
+        view = Gtk.TextView(monospace=True, wrap_mode=Gtk.WrapMode.WORD_CHAR,
+                            left_margin=16, right_margin=16, top_margin=14, bottom_margin=14)
+        scroller.add(view)
+        self.buffer = view.get_buffer()
+        self.buffer.set_text(text)
+        self.buffer.place_cursor(self.buffer.get_start_iter())
+        self.buffer.set_modified(False)
+        self.buffer.connect("modified-changed", self.update_state)
+        self.buffer.connect("insert-text", self.limit_input)
+        self.update_state()
+        self.connect("key-press-event", self.key)
+        self.connect("delete-event", self.confirm_close)
+        self.connect("destroy", Gtk.main_quit)
+        self.show_all()
+        view.grab_focus()
+
+    def text(self):
+        return self.buffer.get_text(*self.buffer.get_bounds(), True)
+
+    def update_state(self, *_):
+        dirty = self.buffer.get_modified()
+        self.set_title(("* " if dirty else "") + self.path.name + " — Editor de texto")
+        self.status.set_text("Alterações não salvas  ·  UTF-8" if dirty else "Documento de texto  ·  UTF-8")
+        self.button.set_sensitive(dirty)
+
+    def limit_input(self, buf, pos, text, size):
+        if buf.get_char_count() * 4 + size > LIMIT and len(self.text().encode("utf-8")) + size > LIMIT:
+            buf.stop_emission_by_name("insert-text")
+            error(self, TOO_LARGE)
+
+    def save(self, *_):
+        if not self.buffer.get_modified():
+            return True
+        try:
+            self.stamp = save_document(self.path, self.text(), self.stamp)
+        except (ValueError, OSError) as exc:
+            error(self, str(exc) if isinstance(exc, ValueError) else
+                  "Não foi possível salvar. Verifique a pasta e as permissões do documento.")
+            return False
+        self.buffer.set_modified(False)
+        return True
+
+    def key(self, widget, event):
+        if event.state & Gtk.accelerator_get_default_mod_mask() == Gdk.ModifierType.CONTROL_MASK:
+            key = Gdk.keyval_to_lower(event.keyval)
+            if key == Gdk.KEY_s:
+                self.save()
+                return True
+            if key == Gdk.KEY_w:
+                self.close()
+                return True
+        return False
+
+    def confirm_close(self, *_):
+        if not self.buffer.get_modified():
+            return False
+        dialog = Gtk.MessageDialog(transient_for=self, modal=True, message_type=Gtk.MessageType.QUESTION,
+                                   text="Salvar as alterações antes de fechar?")
+        dialog.add_button("Descartar", Gtk.ResponseType.REJECT)
+        dialog.add_button("Cancelar", Gtk.ResponseType.CANCEL)
+        dialog.add_button("Salvar", Gtk.ResponseType.ACCEPT)
+        dialog.set_default_response(Gtk.ResponseType.CANCEL)
+        response = dialog.run()
+        dialog.destroy()
+        if response == Gtk.ResponseType.ACCEPT:
+            return not self.save()
+        return response != Gtk.ResponseType.REJECT
+
+
+def main():
+    GLib.set_prgname("seven-text")
+    GLib.set_application_name("Editor de texto")
+    Gdk.set_program_class("seven-text")
+    try:
+        if len(sys.argv) != 2:
+            raise ValueError(INVALID)
+        path = Path(sys.argv[1])
+        text, stamp = read_document(path)
+    except (ValueError, OSError) as exc:
+        error(None, str(exc) if isinstance(exc, ValueError) else "Não foi possível acessar o documento.")
+        return 1
+    editor = Editor(path, text, stamp)
+    Gtk.main()
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

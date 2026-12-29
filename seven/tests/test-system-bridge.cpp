@@ -115,6 +115,60 @@ int main(int argc, char **argv)
 {
     QGuiApplication app(argc, argv);
     const QString mode = app.arguments().value(1);
+    if (mode == "desktop-items") {
+        SystemBridge bridge;
+        bridge.refreshDesktop();
+        CHECK(bridge.desktopItems().size() == 3);
+        CHECK(!bridge.createDesktopItem("shortcut", "bad-command"));
+        CHECK(!bridge.createDesktopItem("run", "/bin/false"));
+        CHECK(bridge.createDesktopItem("folder", {}));
+        CHECK(bridge.createDesktopItem("text", {}));
+        CHECK(bridge.createDesktopItem("text", {}));
+        CHECK(bridge.showShortcuts());
+        CHECK(bridge.desktopItems().size() == 6);
+        QString text, folder;
+        for (const auto &entry : bridge.desktopItems()) {
+            const auto item = entry.toMap();
+            if (item["name"] == "Novo documento de texto (2).txt") text = item["path"].toString();
+            if (item["kind"] == "folder") folder = item["path"].toString();
+        }
+        CHECK(!text.isEmpty() && !folder.isEmpty());
+        CHECK(bridge.desktopAction("canUndo"));
+        QFile f(text);
+        CHECK(f.open(QIODevice::Append));
+        CHECK(f.write("conteudo") == 8);
+        f.close();
+        CHECK(!bridge.desktopAction("undo") && f.exists());
+        CHECK(!bridge.desktopItemAction(text, "rename", "../fora.txt"));
+        CHECK(!bridge.desktopItemAction(text, "rename", "Novo documento de texto.txt"));
+        CHECK(bridge.desktopItemAction(text, "copy", {}));
+        CHECK(bridge.desktopAction("canPaste"));
+        CHECK(bridge.desktopAction("paste"));
+        CHECK(bridge.desktopItems().size() == 7);
+        CHECK(bridge.desktopAction("undo"));
+        CHECK(bridge.desktopItems().size() == 6);
+        CHECK(bridge.createDesktopItem("shortcut", "seven-files"));
+        CHECK(bridge.desktopItems().size() == 7);
+        CHECK(bridge.moveDesktopItem("seven-browser", 100, 90));
+        CHECK(!bridge.moveDesktopItem("../../foo", 1, 1));
+        CHECK(bridge.desktopItemAction(folder, "rename", "Minha pasta"));
+        CHECK(bridge.desktopItemAction(text, "rename", "Notas.txt"));
+        bridge.setDesktopIconSize(64);
+        bridge.setDesktopIconSize(450);
+        bridge.setDesktopSort("size");
+        bridge.setDesktopAutoArrange(true);
+        bridge.setDesktopSnapToGrid(false);
+        SystemBridge again;
+        CHECK(again.desktopIconSize() == 64 && again.desktopSort() == "size");
+        CHECK(again.desktopAutoArrange() && !again.desktopSnapToGrid());
+        CHECK(!again.moveDesktopItem("seven-files", 50, 60));
+        CHECK(again.desktopItems().first().toMap()["size"].toInt() > 0);
+        CHECK(!again.openDesktopItem("/etc/passwd"));
+        CHECK(!again.desktopItemAction(QDir::homePath(), "trash", {}));
+        CHECK(!again.desktopAction("arbitrary"));
+        qInfo("SEVEN_DESKTOP_ITEMS_OK");
+        return 0;
+    }
     if (mode == "session") {
         checkSession();
         return 0;

@@ -24,10 +24,18 @@ Catalog::Catalog(QObject *parent) : QObject(parent)
 {
     connectTask(m_task);
     connectTask(m_launcher);
-    connectTask(m_probe);
+    connectTask(m_list);
+    connectTask(m_refresh);
+    // Retrying local helper status must not wait for a network refresh or
+    // trigger a second transaction. A running install will reload on exit.
+    m_listRetry.setSingleShot(true);
+    connect(&m_listRetry, &QTimer::timeout, this, [this] {
+        if (m_task.operation.isEmpty() && m_list.operation.isEmpty()) load();
+    });
     m_poll.setSingleShot(true);
     connect(&m_poll, &QTimer::timeout, this, [this] {
-        if (!m_task.operation.isEmpty() || !m_probe.operation.isEmpty()) m_poll.start(30000);
+        if (!m_task.operation.isEmpty() || !m_list.operation.isEmpty() || !m_refresh.operation.isEmpty())
+            m_poll.start(30000);
         else if (m_localFirst) load();
         else refresh();
     });
@@ -69,7 +77,8 @@ void Catalog::launch(const QString &id) { start(QStringLiteral("launch"), id); }
 void Catalog::start(const QString &operation, const QString &id)
 {
     const bool probe = operation == "list" || operation == "refresh";
-    Task &task = probe ? m_probe : operation == "launch" ? m_launcher : m_task;
+    Task &task = operation == "list" ? m_list : operation == "refresh" ? m_refresh
+                        : operation == "launch" ? m_launcher : m_task;
     if (!task.operation.isEmpty()) {
         if (operation == "list" && task.operation == "list") m_reload = true;
         return;
@@ -81,7 +90,7 @@ void Catalog::start(const QString &operation, const QString &id)
         bool found = false;
         for (const auto &item : std::as_const(m_apps)) {
             const auto app = item.toMap();
-            if (app.value("id").toString() == id && id != "steam"
+            if (app.value("id").toString() == id && id != "steam" && app.value("available").toBool()
                 && app.value("installed").toBool() == (operation != "install")
                 && (operation != "update" || app.value("updateAvailable").toBool())) {
                 found = true;
@@ -99,12 +108,13 @@ void Catalog::start(const QString &operation, const QString &id)
     task.id = id;
     task.output.clear();
     task.invalid = false;
+    if (operation == "list") m_listRetry.stop();
     if (!probe) emit stateChanged();
     // The background probe checks installed publishers in sequence. Give the
     // service time to finish, even on emulated CPUs. Install/update have no
     // UI deadline and use a separate process from these probes.
     if (operation == "refresh") task.timeout.start(31 * 60 * 1000);
-    else if (operation == "list") task.timeout.start(45000);
+    else if (operation == "list") task.timeout.start(90000);
     else if (operation == "launch") task.timeout.start(30000);
     task.process.start(helper, arguments, QIODevice::ReadOnly);
 }
@@ -134,11 +144,12 @@ bool Catalog::updateApps(const QJsonObject &reply)
         if (!validId.match(id).hasMatch() || ids.contains(id) || !obj.value("installed").isBool()
             || title.isEmpty() || title.size() > 100 || description.size() > 800
             || category.isEmpty() || category.size() > 50) return false;
+        const bool available = !obj.contains("available") || obj.value("available").toBool();
         const bool installed = obj.value("installed").toBool();
-        const bool canUpdate = installed && obj.value("updateAvailable").toBool(false);
+        const bool canUpdate = available && installed && obj.value("updateAvailable").toBool(false);
         ids.insert(id);
         apps.append(QVariantMap{{"id", id}, {"title", title}, {"description", description},
-                                {"category", category}, {"installed", installed},
+                                {"category", category}, {"available", available}, {"installed", installed},
                                 {"updateAvailable", canUpdate}});
     }
     if (m_apps == apps && m_live == reply.value("live").toBool()) return true;
@@ -162,13 +173,22 @@ void Catalog::finish(Task &task, int exitCode, QProcess::ExitStatus status)
         load();
         return;
     }
-    if (ok && operation == "list") ok = updateApps(reply);
+    if (operation == "list") {
+        if (ok) ok = updateApps(reply);
+        if (!ok || reply.value("partial").toBool()) {
+            m_listRetry.start(m_listRetryMs);
+            m_listRetryMs = qMin(120000, m_listRetryMs * 2);
+        } else {
+            m_listRetryMs = 5000;
+        }
+    }
     if (ok && (operation == "install" || operation == "update")) {
         // The helper confirms success before returning. Apply that state now
         // so a slow status request cannot leave a second install button.
         for (auto &item : m_apps) {
             auto app = item.toMap();
             if (app.value("id").toString() != task.id) continue;
+            app.insert("available", true);
             app.insert("installed", true);
             app.insert("updateAvailable", false);
             item = app;
@@ -182,13 +202,13 @@ void Catalog::finish(Task &task, int exitCode, QProcess::ExitStatus status)
         message = tr("A loja não recebeu uma resposta válida.");
     task.id.clear();
     task.operation.clear();
-    if (&task != &m_probe) emit stateChanged();
+    if (&task == &m_task || &task == &m_launcher) emit stateChanged();
     if (operation != "refresh") emit result(operation, ok, message);
     // A successful index is cached for 15 minutes. The service limits
     // retries to one every two minutes. Only read-only operations repeat.
     constexpr int pollMs = 15 * 60 * 1000;
-    if (operation == "refresh" || (operation == "list" && !ok)) {
-        m_localFirst = operation == "list";
+    if (operation == "refresh") {
+        m_localFirst = false;
         m_poll.start(ok ? pollMs : m_retryMs);
         m_retryMs = ok ? 130000 : qMin(pollMs, m_retryMs * 2);
     }

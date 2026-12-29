@@ -121,7 +121,9 @@ void Transfer::request(bool cancel)
     connect(process, &QProcess::errorOccurred, this, [this, process, cancel](QProcess::ProcessError error) {
         if (process == m_request && error == QProcess::FailedToStart) handleReply(cancel, false, -1);
     });
-    QTimer::singleShot(20000, Qt::PreciseTimer, process, [this, process, cancel] {
+    // Account for the catalog helper's own 25 s subprocess timeout plus
+    // Python startup on a slow VM. A timed-out query never kills the installer.
+    QTimer::singleShot(45000, Qt::PreciseTimer, process, [this, process, cancel] {
         if (m_request == process) handleReply(cancel, false, -1);
     });
     const QString action = cancel ? QStringLiteral("cancel") : QStringLiteral("progress");

@@ -121,6 +121,11 @@ terminal.get_style_context().add_provider(style, Gtk.STYLE_PROVIDER_PRIORITY_APP
 window.add(terminal)
 window.show_all()
 terminal.grab_focus()
-terminal.spawn_async(Vte.PtyFlags.DEFAULT, os.path.expanduser("~"), ["/bin/bash", "-l"],
+folder = os.path.realpath(os.path.expanduser("~"))
+if len(sys.argv) == 3 and sys.argv[1] == "--folder":
+    candidate = os.path.realpath(sys.argv[2])
+    if os.path.dirname(candidate) == folder and os.path.isdir(candidate):
+        folder = candidate
+terminal.spawn_async(Vte.PtyFlags.DEFAULT, folder, ["/bin/bash", "-l"],
                      None, GLib.SpawnFlags.DEFAULT, None, None, -1, None, started)
 Gtk.main()
