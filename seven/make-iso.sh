@@ -33,7 +33,13 @@ mkdir -p "$staging/root/boot/grub" "$staging/root/seven"
 # Use hard links under the same build root to avoid duplicating multi-GB files.
 ln "$IMAGES/seven-kernel" "$IMAGES/$initrd" "$staging/root/boot/"
 ln "$IMAGES"/seven-os.img{,.sha256} "$staging/root/seven/"
+if [[ ${SEVEN_AB:-0} == 1 ]]; then
+    ln "$IMAGES"/seven-{A.efi,B.efi,update.json,update.sig,db.cer} "$staging/root/seven/"
+fi
 sed "s/seven-initramfs[.]cpio[.]gz/$initrd/g" "$SEVEN_DIR/board/seven/grub-live.cfg" >"$staging/root/boot/grub/grub.cfg"
+if [[ ${SEVEN_AB:-0} == 1 ]]; then
+    sed -i 's/seven.recovery=1 systemd.unit=rescue.target/seven.recovery=1 systemd.unit=multi-user.target/' "$staging/root/boot/grub/grub.cfg"
+fi
 # A missing host font should not make locally built media unbootable.
 font=/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf
 mono=/usr/share/fonts/truetype/dejavu/DejaVuSansMono.ttf

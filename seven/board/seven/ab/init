@@ -1,0 +1,296 @@
+#!/bin/sh
+# This file and the exact slot policy are included in one signed UKI.
+set -eu
+PATH=/bin
+export PATH
+slot=UNSET
+a_id=4e34a8f4-7ef0-48c8-b16a-860bd251e70a
+b_id=9a400ca3-6530-490a-a6f0-9563fd7645b2
+data_id=913470cf-3cb8-461c-858e-d5d38b0e869b
+slot_bytes=$((4608 * 1024 * 1024))
+
+check_cmdline() {
+    case "$slot" in
+        A) root_id=$a_id ;;
+        B) root_id=$b_id ;;
+        *) return 1 ;;
+    esac
+    cmp -s "$1" "$2" || return 1
+    printf 'root=PARTUUID=%s rootwait ro rootfstype=erofs seven.slot=%s seven.data=PARTUUID=%s quiet loglevel=3\n' \
+        "$root_id" "$slot" "$data_id" | cmp -s - "$1"
+}
+
+# Require the complete layout, on a single disk. Refuse duplicate IDs. Return
+# 1 if devices are still arriving, 2 for a conflicting layout.
+scan() {
+    a_dev='' b_dev='' data_dev='' disk=''
+    for part in "$1"/*/*; do
+        [ -f "$part/partition" ] || continue
+        IFS= read -r number < "$part/partition" || return 1
+        uuid=
+        while IFS= read -r line; do
+            case "$line" in
+                PARTUUID=*)
+                    [ -z "$uuid" ] || return 2
+                    uuid=${line#PARTUUID=}
+                    ;;
+            esac
+        done < "$part/uevent" || return 1
+        case "$uuid" in
+            "$a_id")
+                [ -z "$a_dev" ] && [ "$number" = 2 ] || return 2
+                a_dev=/dev/${part##*/}
+                ;;
+            "$b_id")
+                [ -z "$b_dev" ] && [ "$number" = 3 ] || return 2
+                b_dev=/dev/${part##*/}
+                ;;
+            "$data_id")
+                [ -z "$data_dev" ] && [ "$number" = 4 ] || return 2
+                data_dev=/dev/${part##*/}
+                ;;
+            *) continue ;;
+        esac
+        [ -z "$disk" ] || [ "$disk" = "${part%/*}" ] || return 2
+        disk=${part%/*}
+    done
+    [ -n "$a_dev" ] && [ -n "$b_dev" ] && [ -n "$data_dev" ] || return 1
+    case "$slot" in
+        A) root_dev=$a_dev ;;
+        B) root_dev=$b_dev ;;
+        *) return 2 ;;
+    esac
+}
+
+efi_byte() {
+    # efivarfs prepends four attribute bytes. Reject missing or longer values.
+    value=$(od -An -tu1 "$1") || return 1
+    required=$2
+    # Output from od contains only decimal numbers and whitespace.
+    # shellcheck disable=SC2086
+    set -- $value
+    [ "$#" = 5 ] && [ "$5" = "$required" ]
+}
+
+secure_boot() {
+    guid=8be4df61-93ca-11d2-aa0d-00e098032b8c
+    efi_byte "$1/SecureBoot-$guid" 1 &&
+        efi_byte "$1/SetupMode-$guid" 0
+}
+
+verify_platform() {
+    vars=/sys/firmware/efi/efivars
+    [ -d "$vars" ] || return 1
+    mount -t efivarfs -o ro,nodev,nosuid,noexec efivarfs "$vars" || return 1
+    secure_boot "$vars" || return 1
+    umount "$vars"
+}
+
+read_policy() {
+    IFS= read -r expected < "$1/seven-ab.sha256" || return 1
+    IFS= read -r bytes < "$1/seven-ab.bytes" || return 1
+    IFS= read -r verity_root < "$1/seven-ab.root" || return 1
+    case "$expected$verity_root" in *[!0-9a-f]*) return 1 ;; esac
+    case "$bytes" in ''|0*|*[!0-9]*) return 1 ;; esac
+    [ "${#expected}" = 64 ] && [ "${#verity_root}" = 64 ] || return 1
+    [ "${#bytes}" -le 10 ] && [ "$bytes" -le "$slot_bytes" ] && [ "$((bytes % 4096))" = 0 ]
+}
+
+device_size() {
+    actual=$(blockdev --getsize64 "$1") || return 1
+    [ "$actual" = "$2" ]
+}
+
+readonly_image() {
+    ro=$(blockdev --getro "$1") || return 1
+    [ "$ro" = 1 ] && device_size "$1" "$2"
+}
+
+activate_verity() {
+    readonly_image "$1" "$slot_bytes" || return 1
+    [ ! -e /dev/mapper/seven-system ] || return 1
+    # Keep the signed hash tree pinned by a read-only loop device even when
+    # switch_root unlinks the files of the early userspace.
+    loop=$(losetup -f) || return 1
+    case "$loop" in /dev/loop[0-9]*) ;; *) return 1 ;; esac
+    losetup -r "$loop" /lib/seven-ab.tree || return 1
+    # Default dm-verity behavior denies corrupted reads with EIO. Never
+    # skip zero blocks or restrict verification to a block's first read.
+    /usr/sbin/veritysetup open --no-superblock --format=1 --hash=sha256 \
+        --salt="$expected" --data-block-size=4096 --hash-block-size=4096 \
+        --data-blocks="$((bytes / 4096))" "$1" seven-system "$loop" "$verity_root" || return 1
+    [ -b /dev/mapper/seven-system ]
+}
+
+verify_root() {
+    readonly_image "$1" "$bytes" || return 1
+    result=$(sha256sum < "$1") || return 1
+    [ "${result%% *}" = "$expected" ]
+}
+
+unlock_data() {
+    # Only cryptsetup reads the secret. Never pass it through the init shell.
+    [ ! -e /dev/mapper/seven-data ] || return 1
+    [ -c /dev/tty1 ] || return 1
+    loadkmap </lib/abnt2.bmap >/dev/tty1 2>&1 || return 1
+    printf '%s\n' 'Seven OS • Base verificada. Digite a senha do volume pessoal.' \
+        'Teclado brasileiro ABNT2. Sua senha ficará oculta.' >/dev/tty1 || return 1
+    LC_ALL=pt_BR.UTF-8 LANGUAGE=pt_BR setsid -c /usr/sbin/cryptsetup open --type luks2 --disable-external-tokens \
+        --tries 3 "$1" seven-data </dev/tty1 >/dev/tty1 2>&1 || return 1
+    [ -b /dev/mapper/seven-data ]
+}
+
+prepare_home() {
+    # Populate only a missing account, never overwrite existing personal data.
+    [ -d "$1/home" ] && [ ! -L "$1/home" ] || return 1
+    [ -d "$1/home/seven" ] && [ ! -L "$1/home/seven" ] || return 1
+    [ -d "$2" ] && [ ! -L "$2" ] && [ ! -L "$2/seven" ] || return 1
+    if [ ! -e "$2/seven" ]; then
+        seed=$(mktemp -d "$2/.seven-home.XXXXXXXX") || return 1
+        cp -a "$1/home/seven" "$seed/seven" || return 1
+        mv "$seed/seven" "$2/seven" || return 1
+        rmdir "$seed" || return 1
+    fi
+    [ -d "$2/seven" ] && [ ! -L "$2/seven" ]
+}
+
+check_btrfs() {
+    # Btrfs prints the canonical subvolume path in /proc/mounts.
+    while read -r _ path fs flags _; do
+        [ "$path" = "$1" ] || continue
+        [ "$fs" = btrfs ] || return 1
+        for option in rw nodev nosuid "$2"; do
+            case ",$flags," in *",$option,"*) ;; *) return 1 ;; esac
+        done
+        return 0
+    done < "$3"
+    return 1
+}
+
+check_subvolumes() {
+    # A restore may have stopped between the two subvolume replacements.
+    # Check the recovery marker even if one of the live names is absent.
+    for subvol in @snapshots @home @apps; do
+        path=$1/$subvol
+        [ ! -L "$path" ] && [ -d "$path" ] || return 1
+        # A Btrfs subvolume root always has object ID 256.
+        [ "$(stat -c %i "$path")" = 256 ] || return 1
+        if [ "$subvol" = @snapshots ] && { [ -e "$path/.restaurando" ] || [ -L "$path/.restaurando" ]; }; then
+            return 2
+        fi
+    done
+}
+
+protected_layers() {
+    # The only writable system layer is a fresh tmpfs. Never trust an upper
+    # directory, a mount point or a boot script from the personal volume.
+    session=$base/session
+    mkdir -m 0700 "$session" || return 1
+    mount -t tmpfs -o mode=0700,nodev,nosuid tmpfs "$session" || return 1
+    mkdir "$session/upper" "$session/work" || return 1
+    mount -t overlay -o "lowerdir=$system,upperdir=$session/upper,workdir=$session/work" \
+        overlay "$1" || return 1
+    [ -d "$1/home" ] && [ ! -L "$1/home" ] || return 1
+    [ ! -L "$1/opt" ] && [ ! -L "$1/opt/seven-apps" ] || return 1
+    mkdir -p "$1/opt/seven-apps" || return 1
+
+    # Only privileged maintenance tools can reach the top level and snapshots.
+    volume=/dev/mapper/seven-data
+    mount -t btrfs -o rw,nodev,nosuid,noexec,subvolid=5 "$volume" "$data" || return 1
+    check_btrfs "$data" subvolid=5 "$2" || return 1
+    chown 0:0 "$data" && chmod 0700 "$data" || return 1
+    check_subvolumes "$data" || return "$?"
+    mount -t btrfs -o rw,nodev,nosuid,subvol=/@home "$volume" "$1/home" || return 1
+    check_btrfs "$1/home" subvol=/@home "$2" || return 1
+    chown 0:0 "$1/home" && chmod 0755 "$1/home" || return 1
+    prepare_home "$system" "$1/home" || return 1
+    mount -t btrfs -o rw,nodev,nosuid,subvol=/@apps "$volume" "$1/opt/seven-apps" || return 1
+    check_btrfs "$1/opt/seven-apps" subvol=/@apps "$2"
+}
+
+fail() {
+    echo "SEVEN_AB_FAILED $slot $*" >&2
+    case "$1" in
+        secure-boot|cmdline)
+            echo 'Ative o Secure Boot na UEFI, registre a chave de confiança e inicie a imagem assinada do Seven OS.' >&2 ;;
+        root-integrity|erofs|system-init)
+            echo 'Falha ao verificar o sistema. Selecione a outra versão no menu de inicialização ou use uma mídia de recuperação confiável.' >&2 ;;
+        unlock)
+            echo 'Não foi possível desbloquear o volume pessoal.' >&2 ;;
+        restore)
+            echo 'A restauração foi interrompida. Inicie pela mídia Live e retome a restauração com seven-snapshots.' >&2 ;;
+        *) echo 'Inicialização protegida interrompida. Verifique os volumes do Seven OS.' >&2 ;;
+    esac
+    sleep 10
+    sync
+    poweroff -f || :
+    while :; do sleep 3600; done
+}
+
+boot() {
+    [ "$$" = 1 ] || exit 1
+    mount -t devtmpfs -o nosuid devtmpfs /dev || fail devtmpfs
+    exec </dev/console >/dev/console 2>&1
+    mount -t proc -o nosuid,nodev,noexec proc /proc || fail proc
+    mount -t sysfs -o nosuid,nodev,noexec sysfs /sys || fail sysfs
+    mount -t tmpfs -o mode=0755,nosuid,nodev tmpfs /run || fail tmpfs
+
+    verify_platform || fail secure-boot
+    check_cmdline /proc/cmdline /lib/seven-ab.cmdline || fail cmdline
+    read_policy /lib || fail root-integrity
+
+    # Require two stable scans before trusting the device names.
+    attempts=30
+    previous=
+    while :; do
+        if scan /sys/block; then
+            if [ -b "$a_dev" ] && [ -b "$b_dev" ] && [ -b "$data_dev" ]; then
+                [ "$previous" != "$a_dev:$b_dev:$data_dev" ] || break
+                previous=$a_dev:$b_dev:$data_dev
+            else
+                previous=
+            fi
+        else
+            [ "$?" = 1 ] || fail ambiguous-partitions
+            previous=
+        fi
+        [ "$attempts" -gt 0 ] || fail missing-partitions
+        attempts=$((attempts - 1))
+        sleep 1
+    done
+
+    base=/run/seven-root
+    system=$base/system
+    data=$base/data
+    mkdir -m 0700 "$base" || fail run-directory
+    mkdir "$system" "$data" || fail mountpoints
+    device_size "$a_dev" "$slot_bytes" || fail slot-size
+    device_size "$b_dev" "$slot_bytes" || fail slot-size
+    blockdev --setro "$root_dev" || fail read-only
+    echo "Seven OS • Verificando a integridade do sistema $slot. Em mídia USB, isso pode levar alguns minutos."
+    activate_verity "$root_dev" || fail root-integrity
+    # Read only the signed N-byte mapping, never the remaining slot capacity.
+    # No filesystem or password prompt may precede this complete verification.
+    root_dev=/dev/mapper/seven-system
+    verify_root "$root_dev" || fail root-integrity
+    mount -t erofs -o ro,nodev "$root_dev" "$system" || fail erofs
+    [ -x "$system/sbin/init" ] || [ -L "$system/sbin/init" ] ||
+        [ -x "$system/usr/sbin/init" ] || [ -L "$system/usr/sbin/init" ] || fail system-init
+    unlock_data "$data_dev" || fail unlock
+    protected_layers /newroot /proc/mounts || {
+        [ "$?" != 2 ] || fail restore
+        fail protected-layers
+    }
+    printf '%s\n' "$slot" > "$base/slot" || fail slot
+
+    # /run must move last, with the backing mounts still attached.
+    for tree in dev proc sys run; do
+        [ ! -L "/newroot/$tree" ] || fail unsafe-mountpoint
+        mkdir -p "/newroot/$tree" || fail "$tree-directory"
+        mount -o move "/$tree" "/newroot/$tree" || fail "$tree-move"
+    done
+    echo "SEVEN_AB_PROTECTED_ROOT $slot"
+    exec switch_root /newroot /sbin/init
+}
+
+boot

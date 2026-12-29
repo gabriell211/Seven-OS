@@ -16,6 +16,8 @@ export PATH="$TEMP/bin:$PATH" SEVEN_ALLOW_INSTALL=1 SEVEN_INSTALL_IMAGE="$TEMP/s
 # Every mutating command is a stub. No root privileges or real disks are used.
 sed -e "s@/sys/class/block/@$TEMP/sys/@g" -e "s@/dev/@$TEMP/dev/@g" \
     -e "s@/etc/seven/encrypted-install@$TEMP/encrypted-install@g" -e 's/\[ -c /[ -f /g' \
+    -e "s@/etc/seven/ab-install@$TEMP/ab-install@g" -e "s@/sys/firmware/efi@$TEMP/efi@g" \
+    -e "s@/run/seven-install.XXXXXXXX@$TEMP/seven-install.XXXXXXXX@g" \
     -e "s@/proc/cmdline@$TEMP/cmdline@g" \
     -e "s@/run/seven-install.lock@$TEMP/seven-install.lock@g" \
     -e "s|^DD_BIN=/usr/bin/dd$|DD_BIN=$TEMP/bin/dd|" \
@@ -29,6 +31,8 @@ export DATA_UUID="913470cf-3cb8-461c-858e-d5d38b0e869b"
 export EXT4_TYPE="4f68bce3-e8cd-4db1-96e7-fbcaf984b709"
 export APFS_TYPE="7C3457EF-0000-11AA-AA11-00306543ECAC"
 export DATA_TYPE="0FC63DAF-8483-4772-8E79-3D69D8477DE4"
+export SLOT_B_UUID="9a400ca3-6530-490a-a6f0-9563fd7645b2"
+export REAL_STAT="$(command -v stat)"
 grep -q "ROOT_PARTUUID=\"$UUID\"" "$INSTALL"
 grep -q "DATA_PARTUUID=\"$DATA_UUID\"" "$INSTALL"
 
@@ -85,11 +89,42 @@ case "$cmd" in
             "$TEMP/dev/$DISK") source=disk ;;
             *) exit 1 ;;
         esac
+        if [ "$1" = --json ]; then
+            python3 -I -B - "$source" "$2" <<'PY'
+import json, os, sys
+source, path = sys.argv[1:]
+scenario = os.environ["SCENARIO"]
+parts = []
+start = 2048
+for i, (mib, kind, uuid) in enumerate([
+    (512, "c12a7328-f81f-11d2-ba4b-00a0c93ec93b", "40000000-0000-0000-0000-000000000001"),
+    (4608, os.environ["EXT4_TYPE"], os.environ["UUID"]),
+    (4608, os.environ["EXT4_TYPE"], os.environ["SLOT_B_UUID"]),
+    (512, os.environ["DATA_TYPE"], os.environ["DATA_UUID"]),
+], 1):
+    parts.append(dict(node=path + "p" + str(i), start=start, size=mib * 2048, type=kind, uuid=uuid))
+    start += mib * 2048
+if source == "image":
+    if scenario == "bad-esp": parts[0]["type"] = parts[1]["type"]
+    if scenario == "bad-size": parts[1]["size"] -= 2048
+    if scenario == "bad-offset": parts[2]["start"] += 2048
+    if scenario == "bad-slot": parts[2]["uuid"] = parts[3]["uuid"]
+    if scenario == "bad-type": parts[3]["type"] = parts[2]["type"]
+    if scenario == "missing-fourth": parts.pop()
+    if scenario == "bad-order": parts[2]["node"] = path + "p5"
+elif scenario == "changed-slot":
+    parts[2]["uuid"] = parts[1]["uuid"]
+print(json.dumps({"partitiontable":dict(label="gpt", unit="sectors", sectorsize=512,
+                                        partitions=parts, lastlba=start+(5000 if scenario == "unexpanded" else 1000))}))
+PY
+            exit $?
+        fi
         case "$1:$3" in
             --part-uuid:2) value="$UUID" ;;
             --part-type:2)
                 if [ "$FORMAT" = apfs ]; then value="$APFS_TYPE"; else value="$EXT4_TYPE"; fi ;;
-            --part-uuid:3) value="$DATA_UUID" ;;
+            --part-uuid:3)
+                if [ "$FORMAT" = erofs ]; then value="$SLOT_B_UUID"; else value="$DATA_UUID"; fi ;;
             --part-type:3) value="$DATA_TYPE" ;;
             *) exit 1 ;;
         esac
@@ -133,7 +168,53 @@ case "$cmd" in
         [ "$*" = "-E nodiscard -m 0 -L SEVENDATA $TEMP/dev/mapper/seven-install-data" ]
         echo "$cmd $*" >> "$TEMP/calls"
         [ "$SCENARIO" != mkfs ] ;;
+    mkfs.btrfs|btrfs)
+        if [ "$1" = --version ]; then [ "$SCENARIO" != missing-tools ]; exit; fi
+        echo "$cmd $*" >>"$TEMP/calls"
+        case "$cmd:$1" in
+            mkfs.btrfs:-K)
+                [ "$*" = "-K -L SEVENDATA $TEMP/dev/mapper/seven-install-data" ]
+                [ "$SCENARIO" != mkfs-ab ] ;;
+            btrfs:subvolume)
+                [ -e "$TEMP/mounted" ]
+                [ "$SCENARIO" != "$2-${3##*/}" ] || exit 1
+                case "$2" in create) mkdir "$3" ;; show) test -d "$3" ;; *) exit 2 ;; esac ;;
+            btrfs:filesystem)
+                [ "$2" = sync ] && [ "$SCENARIO" != sync-ab ] ;;
+            *) exit 2 ;;
+        esac ;;
+    mount)
+        echo "$cmd $*" >>"$TEMP/calls"
+        [ "$SCENARIO" != mount-ab ] || exit 1
+        [ "$*" = "-t btrfs -o nodev,nosuid,noexec,nodiscard,subvolid=5 $TEMP/dev/mapper/seven-install-data $6" ]
+        [ -d "$6" ] && touch "$TEMP/mounted" ;;
+    umount)
+        echo "$cmd $*" >>"$TEMP/calls"
+        [ -f "$TEMP/mounted" ]
+        if [ "$SCENARIO" = umount-ab ] && [ ! -f "$TEMP/retried" ]; then touch "$TEMP/retried"; exit 1; fi
+        for path in "$1"/@*; do
+            [ ! -d "$path" ] || mv "$path" "$TEMP/results-$SCENARIO/"
+        done
+        rm "$TEMP/mounted" ;;
+    stat)
+        if [ "$1" = -c ] && [ "$2" = '%u:%g:%a' ]; then
+            if [ "$SCENARIO" = bad-owner ]; then echo 1000:1000:700
+            else "$REAL_STAT" -c '0:0:%a' "$3"; fi
+        else
+            exec "$REAL_STAT" "$@"
+        fi ;;
     blkid)
+        if [ "$FORMAT" = erofs ]; then
+            case "$*" in
+                "-p -O 1MiB -S 512MiB -s TYPE -o value "*) echo vfat; exit 0 ;;
+                "-p -O 1MiB -S 512MiB -s VERSION -o value "*) [ "$SCENARIO" = bad-fat ] || echo FAT32; exit 0 ;;
+                "-p -O 513MiB -S 4608MiB -s TYPE -o value "*) [ "$SCENARIO" = bad-root ] || echo erofs; exit 0 ;;
+                "-p -D -o export -O 5121MiB "*) [ "$SCENARIO" = used-slot ] || exit 2; echo TYPE=ext4; exit 0 ;;
+                "-p -D -o export -O 9729MiB "*) [ "$SCENARIO" = used-image ] || exit 2; echo TYPE=ext4; exit 0 ;;
+                "-p -D -o export $EXPECTED_PARTITION") [ "$SCENARIO" = used-target ] || exit 2; echo TYPE=ext4; exit 0 ;;
+                "-p -s TYPE -o value $TEMP/dev/mapper/seven-install-data") [ "$SCENARIO" = inner-ab ] || echo btrfs; exit 0 ;;
+            esac
+        fi
         if [ "$*" = "-p -s TYPE -o value $TEMP/dev/mapper/seven-install-data" ]; then
             [ "$SCENARIO" != innerprobe ] || exit 2
             echo ext4
@@ -173,7 +254,7 @@ case "$cmd" in
 esac
 STUB
 chmod +x "$TEMP/bin/stub"
-for command in id uname lsblk findmnt sfdisk dd sgdisk parted blockdev blkid e2fsck resize2fs sync udevadm mount umount cryptsetup mkfs.ext4; do
+for command in id uname lsblk findmnt sfdisk dd sgdisk parted blockdev blkid e2fsck resize2fs sync udevadm mount umount cryptsetup mkfs.ext4 btrfs mkfs.btrfs; do
     ln -s stub "$TEMP/bin/$command"
 done
 
@@ -383,6 +464,73 @@ run_case ok nvme0n1 apfs progress
     rm "$TEMP/encrypted-install"
 )
 echo "Protected installer: 10 cases passed."
+
+# An A/B installation may only format the fourth partition. Use fake
+# subvolumes so each injected failure also checks unmount/close ordering.
+(
+    export FORMAT=erofs EXPECTED_PARTITION="$TEMP/dev/${DISK}p4" SCENARIO=ok
+    target="$TEMP/dev/$DISK"
+    sys="$TEMP/sys/$DISK/${DISK}p4"
+    mkdir -p "$sys/holders" "$TEMP/efi"
+    touch "$TEMP/ab-install" "$TEMP/encrypted-install" "$EXPECTED_PARTITION"
+    ln -s stub "$TEMP/bin/stat"
+    echo 4 > "$sys/partition"
+    echo 19924992 > "$sys/start"
+    echo 1048576 > "$sys/size"
+    [[ "$(sh "$TEMP/install" --image-layout)" == erofs ]]
+    scenarios=(no-efi no-protection no-password missing-tools bad-esp bad-size bad-offset bad-slot bad-type
+               missing-fourth bad-order bad-fat bad-root used-slot used-image changed-slot stale-start stale-size unexpanded used-target
+               mkfs-ab inner-ab mount-ab bad-owner create-@home create-@apps create-@snapshots show-@snapshots
+               sync-ab umount-ab ok)
+    for SCENARIO in "${scenarios[@]}"; do
+        : > "$TEMP/calls"
+        mkdir "$TEMP/results-$SCENARIO"
+        args=(--progress-encrypted "$target" 1 17)
+        case "$SCENARIO" in
+            no-efi) rmdir "$TEMP/efi" ;;
+            no-protection) rm "$TEMP/encrypted-install" ;;
+            no-password) args=(--progress "$target" 1) ;;
+            stale-start) echo 0 > "$sys/start" ;;
+            stale-size) echo 4096 > "$sys/size" ;;
+        esac
+        status=0
+        sh "$TEMP/install" "${args[@]}" 17<"$TEMP/synthetic" <<<"INSTALL SEVEN TO $target" >"$TEMP/out" 2>"$TEMP/log" || status=$?
+        mkdir -p "$TEMP/efi"
+        touch "$TEMP/encrypted-install"
+        echo 19924992 > "$sys/start"
+        echo 1048576 > "$sys/size"
+        [[ ! -e "$TEMP/dev/mapper/seven-install-data" && ! -e "$TEMP/mounted" ]]
+        if compgen -G "$TEMP/seven-install.????????" >/dev/null; then exit 1; fi
+        if grep -Eq 'synthetic123|resize2fs|e2fsck|mkfs.ext4' "$TEMP/calls" "$TEMP/out" "$TEMP/log"; then exit 1; fi
+        if [[ $SCENARIO == ok ]]; then
+            [[ $status == 0 ]] || { cat "$TEMP/log"; exit 1; }
+            grep -Fxq 'SEVEN_PROGRESS done' "$TEMP/out"
+            grep -Fxq "parted -s $target resizepart 4 100%" "$TEMP/calls"
+            for dir in @home @apps @snapshots; do
+                mode=755
+                if [[ $dir == @snapshots ]]; then mode=700; fi
+                [[ "$(stat -c %a "$TEMP/results-ok/$dir")" == "$mode" ]]
+                [[ -z "$(ls -A "$TEMP/results-ok/$dir")" ]]
+            done
+        else
+            [[ $status != 0 ]] && ! grep -q 'SEVEN_PROGRESS done' "$TEMP/out" || exit 1
+        fi
+        case "$SCENARIO" in
+            changed-slot|stale-start|stale-size|unexpanded|used-target)
+                grep -q '^dd ' "$TEMP/calls"
+                if grep -q '^cryptsetup luksFormat' "$TEMP/calls"; then exit 1; fi ;;
+            mkfs-ab|inner-ab|mount-ab)
+                grep -Fxq 'cryptsetup close seven-install-data' "$TEMP/calls" ;;
+            bad-owner|create-*|show-*|sync-ab|umount-ab|ok)
+                awk '/^umount / { unmount=NR } /^cryptsetup close / { close_at=NR }
+                    END { exit !(unmount>0 && close_at>unmount) }' "$TEMP/calls" ;;
+            *)
+                if grep -Eq '^(dd|sgdisk|parted|mkfs.btrfs|cryptsetup luksFormat) ' "$TEMP/calls"; then exit 1; fi ;;
+        esac
+    done
+    echo "A/B installer: ${#scenarios[@]} cases passed."
+    rm "$TEMP/ab-install" "$TEMP/encrypted-install" "$TEMP/bin/stat"
+)
 
 # A metadata query must never start hashing, listing disks or writing.
 mkdir "$TEMP/metadata"

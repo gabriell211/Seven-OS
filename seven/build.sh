@@ -140,6 +140,7 @@ prepare_llvm_mingw() {
 }
 
 stage="${1:-all}"
+if [[ $stage == ab ]]; then exec bash "$SEVEN_DIR/scripts/build-ab.sh"; fi
 case "$stage" in
     all|kernel|configure|base|tools|llvm|graphics|qt-tools|desktop|web-deps|webkit|wine|image) ;;
     *) die "Unknown build stage: $stage" ;;

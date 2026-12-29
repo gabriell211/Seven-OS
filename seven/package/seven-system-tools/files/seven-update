@@ -1,0 +1,300 @@
+#!/usr/bin/python3 -I
+"""Atualizador local do Seven OS. Somente o sistema inativo recebe a imagem."""
+import contextlib
+import fcntl
+import hashlib
+import json
+import os
+from pathlib import Path
+import re
+import stat
+import struct
+import uuid
+import subprocess
+import sys
+import tempfile
+import time
+
+RUN = Path("/run/seven-root")
+KEY = RUN / "system/etc/seven/release.pub"
+CERT = RUN / "system/etc/seven/release.pem"
+SLOTS = {"A": "4e34a8f4-7ef0-48c8-b16a-860bd251e70a", "B": "9a400ca3-6530-490a-a6f0-9563fd7645b2"}
+DATA = "913470cf-3cb8-461c-858e-d5d38b0e869b"
+ESP = "c12a7328-f81f-11d2-ba4b-00a0c93ec93b"
+CAPACITY = 4608 << 20
+OFFSET = 513 << 20
+PATTERN = re.compile(r"seven-([0-9]{8})-([ab])(?:\+([0-3])(?:-([1-3]))?)?\.conf", re.I)
+
+
+def ensure(ok, message):
+    if not ok:
+        raise ValueError(message)
+
+
+def run(*args):
+    return subprocess.check_output(args, env={"PATH": "/usr/sbin:/usr/bin", "LC_ALL": "C"},
+                                   text=True, stderr=subprocess.PIPE).strip()
+
+
+def current():
+    slot = (RUN / "slot").read_text().strip()
+    ensure(slot in SLOTS and f"seven.slot={slot}" in Path("/proc/cmdline").read_text().split(),
+           "Inicie pelo sistema instalado para usar esta ferramenta.")
+    return slot
+
+
+def devices(active):
+    # Resolve the actual slaves of the two active mappings. Never select an
+    # inactive partition by label alone, even if a cloned disk is attached.
+    def slave(name):
+        info = Path("/dev/mapper", name).stat()
+        ensure(stat.S_ISBLK(info.st_mode), "Mapeamento inválido.")
+        dev = Path("/sys/dev/block", f"{os.major(info.st_rdev)}:{os.minor(info.st_rdev)}", "slaves")
+        parts = list(dev.iterdir())
+        (part,) = [p for p in parts if (p / "partition").is_file()]
+        if name == "seven-system":
+            (tree,) = [p for p in parts if p != part]
+            ensure(re.fullmatch("loop[0-9]+", tree.name) and (tree / "ro").read_text().strip() == "1",
+                   "A árvore de integridade precisa estar protegida contra gravação.")
+        else:
+            ensure(len(parts) == 1, "Configuração de dados inesperada.")
+        return part.resolve(strict=True)
+    root, data = slave("seven-system"), slave("seven-data")
+    ensure(root.parent == data.parent, "Os volumes estão em discos diferentes.")
+    parts = {int((p / "partition").read_text()): p for p in root.parent.iterdir()
+             if (p / "partition").is_file()}
+    ensure(set(parts) == {1, 2, 3, 4} and data == parts[4] and root == parts[2 if active == "A" else 3],
+           "Disco incompatível com a atualização A/B.")
+    disk = "/dev/" + root.parent.name
+    for i, uuid in ((2, SLOTS["A"]), (3, SLOTS["B"]), (4, DATA)):
+        ensure(run("sfdisk", "--part-uuid", disk, str(i)).lower() == uuid, "Identificador de volume incorreto.")
+    ensure(run("sfdisk", "--part-type", disk, "1").lower() == ESP, "Partição de inicialização inválida.")
+    target = parts[3 if active == "A" else 2]
+    ensure(int((target / "size").read_text()) * 512 == CAPACITY, "Tamanho da partição incorreto.")
+    for p in (parts[1], target):
+        ensure(not list((p / "holders").iterdir()), "O volume está em uso.")
+        number = (p / "dev").read_text().strip()
+        ensure(not any(row.split()[2] == number for row in Path("/proc/self/mountinfo").read_text().splitlines()),
+               "Desmonte os volumes de manutenção antes de continuar.")
+    return Path("/dev", parts[1].name), Path("/dev", target.name)
+
+
+@contextlib.contextmanager
+def mounted(dev):
+    # Never recursively clean a mount point, even if unmounting fails.
+    tmp = Path(tempfile.mkdtemp(dir=RUN))
+    run("mount", "-t", "vfat", "-o", "rw,nodev,nosuid,noexec,umask=0077", dev, tmp)
+    try:
+        yield tmp
+    finally:
+        run("umount", tmp)
+        tmp.rmdir()
+
+
+def read_file(path, limit):
+    with path.open("rb") as f:
+        ensure(stat.S_ISREG(os.fstat(f.fileno()).st_mode), "O pacote contém um arquivo inválido.")
+        data = f.read(limit + 1)
+    ensure(0 < len(data) <= limit, "Tamanho de arquivo inválido.")
+    return data
+
+
+def enrolled(db, certificate):
+    # EFI_SIGNATURE_LIST entries contain a 16-byte owner GUID before the data.
+    # Only allow a complete, byte-identical X.509 enrollment, never a CN,
+    # a partial match, a firmware hash or an arbitrary CA on the ISO.
+    x509 = uuid.UUID("a5c059a1-94e4-4aa7-87b5-ab155c2bf072").bytes_le
+    offset, found = 4, False  # efivarfs attributes
+    while offset < len(db):
+        if len(db) - offset < 28:
+            return False
+        kind, length, header, size = struct.unpack_from("<16sIII", db, offset)
+        start = offset + 28 + header
+        end = offset + length
+        if end > len(db) or end < start or size <= 16 or (end - start) % size:
+            return False
+        if kind == x509 and size == len(certificate) + 16:
+            for pos in range(start, end, size):
+                if db[pos+16:pos+size] == certificate:
+                    found = True
+        offset = end
+    return found
+
+
+def trusted_signer(der, tmp, confirm=False):
+    current_der = RUN / "system/etc/seven/release.cer"
+    if der == current_der.read_bytes():
+        return KEY, CERT
+    firmware = Path("/sys/firmware/efi/efivars/db-d719b2cb-3d3a-4596-a3bc-dad00e67656f")
+    ensure(firmware.is_file() and enrolled(read_file(firmware, 4 << 20), der),
+           "O novo certificado precisa estar cadastrado no firmware. Preserve o anterior.")
+    if confirm:
+        ensure(sys.stdin.isatty(), "A mudança de certificado exige confirmação no console.")
+        print("O certificado mudou. Confira a impressão completa por um canal confiável.")
+        ensure(input("Digite o SHA-256 publicado do novo certificado. ").strip().lower() ==
+               hashlib.sha256(der).hexdigest(), "Certificado não confirmado.")
+    binary, cert, key = tmp / "new.cer", tmp / "new.pem", tmp / "new.pub"
+    binary.write_bytes(der)
+    run("openssl", "x509", "-inform", "DER", "-in", binary, "-out", cert)
+    run("openssl", "x509", "-in", cert, "-pubkey", "-noout", "-out", key)
+    return key, cert
+
+
+def verified(source, slot, tmp):
+    # Parse the same private copies which were verified. Replacing a source
+    # file during deployment cannot change the manifest or signed UKI in use.
+    info = tmp / "manifest"
+    signature = tmp / "signature"
+    info.write_bytes(read_file(source / "seven-update.json", 4096))
+    signature.write_bytes(read_file(source / "seven-update.sig", 1024))
+    der = read_file(source / "seven-db.cer", 16384)
+    key, cert = trusted_signer(der, tmp, confirm=True)
+    run("openssl", "dgst", "-sha256", "-verify", key, "-signature", signature, info)
+    meta = json.loads(info.read_bytes())
+    ensure(meta["format"] == "seven-ab-1" and type(meta["bytes"]) is int and
+           8192 <= meta["bytes"] <= CAPACITY and meta["bytes"] % 4096 == 0 and
+           re.fullmatch(r"[a-f0-9]{64}", meta["sha256"]), "Manifesto incompatível.")
+    image = tmp / "slot.efi"
+    payload = read_file(source / f"seven-{slot}.efi", 150 << 20)
+    ensure(hashlib.sha256(payload).hexdigest() == meta[slot], "Assinatura de inicialização divergente.")
+    image.write_bytes(payload)
+    run("sbverify", "--cert", cert, image)
+    return meta, payload, der
+
+
+def transfer(src, count, expected, dest=None):
+    digest = hashlib.sha256()
+    while count:
+        chunk = src.read(min(4 << 20, count))
+        ensure(chunk, "Imagem truncada.")
+        digest.update(chunk)
+        if dest is not None:
+            ensure(dest.write(chunk) == len(chunk), "Gravação incompleta.")
+        count -= len(chunk)
+    ensure(digest.hexdigest() == expected, "A imagem não corresponde ao manifesto assinado.")
+
+
+def entry(gen, slot):
+    return (f"title Seven OS ({slot})\nsort-key seven\nversion {gen:08d}\n"
+            f"efi /EFI/Seven/seven-{slot}.efi\n").encode()
+
+
+def records(directory):
+    result = {}
+    for path in directory.iterdir():
+        m = PATTERN.fullmatch(path.name)
+        if not m:
+            continue
+        gen, slot = int(m[1]), m[2].upper()
+        ensure(slot not in result and read_file(path, 1024) == entry(gen, slot),
+               "Configuração de partida inconsistente.")
+        result[slot] = gen, path, m[3]
+    return result
+
+
+def publish(path, data):
+    with tempfile.NamedTemporaryFile(dir=path.parent, delete=False) as f:
+        f.write(data)
+        f.flush()
+        os.fsync(f.fileno())
+    os.replace(f.name, path)
+    os.sync()
+    ensure(path.read_bytes() == data, "Falha ao verificar a gravação na partição de inicialização.")
+
+
+def activate(esp, entries, slot, gen, payload):
+    ensure(gen <= 99999999, "Limite de versões atingido.")
+    publish(esp / f"EFI/Seven/seven-{slot}.efi", payload)
+    # The counted BLS entry is published last. Without it, only the known
+    # good slot boots. systemd-boot demotes it after three unsuccessful boots.
+    publish(entries / f"seven-{gen:08d}-{slot.lower()}+3.conf", entry(gen, slot))
+
+
+def promote(entries, slot, gen, path):
+    os.replace(path, entries / f"seven-{gen:08d}-{slot.lower()}.conf")
+    os.sync()
+
+
+def perform(action, source=None):
+    active = current()
+    other = "B" if active == "A" else "A"
+    if action == "estado":
+        print(f"Sistema em uso: {active}. Partição alternativa: {other}.")
+        return
+    if action == "confirmar":
+        for _ in range(90):
+            if Path("/run/seven/wayland-0").is_socket():
+                time.sleep(5)
+                if Path("/run/seven/wayland-0").is_socket():
+                    break
+            time.sleep(1)
+        else:
+            raise ValueError("A área de trabalho ainda não está disponível.")
+        run("systemctl", "is-active", "seven-desktop.service")
+        for mountpoint in ("/home", "/opt/seven-apps"):
+            ensure(run("findmnt", "-nr", "-M", mountpoint, "-o", "FSTYPE") == "btrfs",
+                   "O volume pessoal não está pronto.")
+    boot, target = devices(active)
+    with mounted(boot) as esp:
+        entries = esp / "loader/entries"
+        rec = records(entries)
+        gen, path, pending = rec[active]
+        if action == "confirmar":
+            if pending is not None:
+                promote(entries, active, gen, path)
+            print(f"Sistema {active} confirmado.")
+            return
+        if action == "reverter":
+            ensure(other in rec and rec[other][2] is None and rec[other][0] < gen,
+                   "Não há uma versão anterior confirmada.")
+            ensure(pending is None and gen < 99999999, "Aguarde a confirmação da versão em uso.")
+            with tempfile.TemporaryDirectory(dir=RUN) as tmp:
+                der = read_file(esp / f"EFI/Seven/seven-{other}.cer", 16384)
+                _, cert = trusted_signer(der, Path(tmp))
+                run("sbverify", "--cert", cert, esp / f"EFI/Seven/seven-{other}.efi")
+            # Reversion is also a trial. Never disable the known good boot.
+            rec[other][1].unlink()
+            os.sync()
+            publish(entries / f"seven-{gen+1:08d}-{other.lower()}+3.conf", entry(gen+1, other))
+            print(f"A próxima partida usará o sistema {other}.")
+            return
+        ensure(action == "aplicar" and pending is None, "Aguarde a confirmação do sistema atual.")
+        with tempfile.TemporaryDirectory(dir=RUN) as tmp:
+            meta, payload, der = verified(source, other, Path(tmp))
+            with (source / "seven-os.img").open("rb") as src:
+                ensure(stat.S_ISREG(os.fstat(src.fileno()).st_mode), "Imagem inválida.")
+                src.seek(OFFSET)
+                transfer(src, meta["bytes"], meta["sha256"])
+                src.seek(OFFSET)
+                fd = os.open(target, os.O_RDWR | os.O_EXCL | os.O_NOFOLLOW)
+                with os.fdopen(fd, "r+b", buffering=0) as dst:
+                    ensure(stat.S_ISBLK(os.fstat(fd).st_mode), "Destino inválido.")
+                    if other in rec:
+                        rec[other][1].unlink()
+                        os.sync()
+                    transfer(src, meta["bytes"], meta["sha256"], dst)
+                    os.fsync(fd)
+                    dst.seek(0)
+                    transfer(dst, meta["bytes"], meta["sha256"])
+            publish(esp / f"EFI/Seven/seven-{other}.cer", der)
+            activate(esp, entries, other, gen + 1, payload)
+    print(f"Sistema {other} preparado. Reinicie para testar a atualização.")
+
+
+def main(args):
+    if args not in (["estado"], ["reverter"], ["confirmar"]) and not (len(args) == 2 and args[0] == "aplicar"):
+        sys.exit("Use seven-update estado, aplicar PASTA ou reverter.")
+    ensure(os.geteuid() == 0, "Use uma conta de administração.")
+    os.umask(0o077)
+    with (RUN / "update.lock").open("a") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        perform(args[0], Path(args[1]) if len(args) > 1 else None)
+
+
+if __name__ == "__main__":
+    try:
+        main(sys.argv[1:])
+    except subprocess.CalledProcessError:
+        sys.exit("Não foi possível validar a assinatura, os volumes ou a sessão do Seven OS.")
+    except (OSError, KeyError, ValueError, TypeError) as error:
+        sys.exit(f"Operação interrompida. {error}")

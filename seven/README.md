@@ -1,4 +1,4 @@
-# Seven OS Aura · Developer Preview
+# Seven OS Aura · Prévia de desenvolvimento
 
 O Seven OS combina o kernel x86-64 deste repositório com o Buildroot 2026.08,
 systemd, Qt 6, Wayland, WebKitGTK e Wine 11. Na edição Aura Cloud, a
@@ -6,6 +6,15 @@ systemd, Qt 6, Wayland, WebKitGTK e Wine 11. Na edição Aura Cloud, a
 para instalar e atualizar programas.
 
 ![Área de trabalho do Seven OS Aura em máquina virtual](docs/aura-desktop.jpg)
+
+## Edição protegida 0.4
+
+A [instalação A/B](docs/instalacao-ab.md) usa UEFI com FAT32, EROFS com dm-verity,
+OverlayFS temporário e um volume pessoal Btrfs protegido por LUKS2. A inicialização
+instalada requer Secure Boot e o certificado da edição. A tecla **M** após o
+desbloqueio abre a manutenção. Consulte os [pontos de restauração](docs/snapshots.md)
+e o [processo de compilação](docs/compilacao-ab.md). As instruções de APFS e ext4
+mais abaixo descrevem os perfis anteriores.
 
 ## Área de trabalho
 
@@ -182,7 +191,7 @@ Clique no relógio da barra para abrir o calendário. Os controles rápidos
 usam o NetworkManager para o rádio Wi-Fi e o WirePlumber para a saída de som.
 As opções ficam inativas quando o serviço ou dispositivo está indisponível.
 
-## Partição principal APFS
+## Perfil anterior com partição principal APFS
 
 O perfil padrão de disco UEFI usa três partições GPT. A primeira contém o
 GRUB, o kernel e o initramfs de partida. A segunda contém a árvore do sistema

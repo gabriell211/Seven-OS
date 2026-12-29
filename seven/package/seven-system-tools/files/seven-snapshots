@@ -1,0 +1,306 @@
+#!/usr/bin/python3 -I
+"""Pares de snapshots locais do Seven OS. Não monta discos nem executa programas."""
+import ctypes
+import fcntl
+import os
+from pathlib import Path
+import re
+import secrets
+import stat
+import struct
+import sys
+import time
+from contextlib import ExitStack, contextmanager
+from typing import NamedTuple
+
+INSTALLED = "/run/seven-root/data"
+RESCUE = "/run/seven-resgate"
+NAMES = ("@home", "@apps")
+PENDING = ".restaurando"
+ID = r"[0-9]{8}T[0-9]{6}Z-[0-9a-f]{12}"
+PLAN = re.compile(rf"\.plano-({ID})-({ID})" + r"-([1-9][0-9]{0,19})" * 4)
+HELP = """Seven OS · Snapshots de @home e @apps
+  seven-snapshots criar          Cria um par somente para leitura.
+  seven-snapshots listar         Mostra os pares disponíveis.
+  seven-snapshots restaurar ID   Restaura pela mídia Live e guarda os originais.
+
+Execute como administrador. Na sessão Live, use o volume já desbloqueado
+e montado em /run/seven-resgate com subvolid=5,rw,nosuid,nodev,noexec."""
+DIR = os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC | os.O_RDONLY
+# UAPI Linux x86-64, include/uapi/linux/{btrfs,btrfs_tree}.h.
+GET_INFO = 0x81F8943C
+ROOTREF = 0xD000943D
+FS_INFO = 0x8400941F
+SNAP_CREATE = 0x50009417
+SYNC = 0x9408
+RENAME_NOREPLACE = 1
+RENAME_EXCHANGE = 2
+
+
+class Refusal(Exception):
+    pass
+
+
+def require(ok, message="Estrutura do volume inválida. Nenhum caminho alternativo será usado."):
+    if not ok:
+        raise Refusal(message)
+
+
+def new_id():
+    return time.strftime("%Y%m%dT%H%M%SZ", time.gmtime()) + "-" + secrets.token_hex(6)
+
+
+def device(source):
+    require(re.fullmatch(r"/dev/(?:mapper/[A-Za-z0-9_.+-]+|dm-[0-9]+)", source),
+            "A origem precisa ser um volume criptografado desbloqueado.")
+    entry = os.stat(source)
+    require(stat.S_ISBLK(entry.st_mode))
+    return entry.st_rdev
+
+
+def verify_mount(path, mount_id, live):
+    rows = []
+    for line in Path("/proc/self/mountinfo").read_text(errors="replace").splitlines():
+        head, tail = line.split(" - ", 1)
+        h, t = head.split(), tail.split()
+        rows.append((h[0], h[3], h[4], set(h[5].split(",")), t[0], t[1]))
+    here = [row for row in rows if row[2] == path]
+    require(len(here) == 1, "Monte o nível superior do volume pessoal em " + path + ".")
+    mid, root, _, flags, fs, source = here[0]
+    needed = {"rw", "nosuid", "nodev", "noexec"}
+    require(mid == mount_id and fs == "btrfs" and root == "/" and needed <= flags,
+            "Confira o Btrfs, subvolid=5 e as opções de montagem.")
+    dev = device(source)
+    dm = Path(f"/sys/dev/block/{os.major(dev)}:{os.minor(dev)}/dm/uuid").read_text().strip()
+    require(re.fullmatch(r"CRYPT-LUKS2-[0-9a-fA-F]{32}-.+", dm), "O volume precisa usar LUKS2.")
+    for other, _, where, _, kind, disk in rows:
+        require(not where.startswith(path + "/"), "Há outra montagem dentro do volume.")
+        if live and other != mid and kind == "btrfs":
+            require(device(disk) != dev, "Desmonte os outros pontos deste Btrfs antes de continuar.")
+
+
+def mount_number(fd):
+    for line in Path(f"/proc/self/fdinfo/{fd}").read_text().splitlines():
+        if line.startswith("mnt_id:"):
+            return line.split()[1]
+    raise Refusal("Não foi possível validar a montagem.")
+
+
+@contextmanager
+def directory(parent, name, modes=(0o700,)):
+    fd = os.open(name, DIR, dir_fd=parent)
+    try:
+        st = os.fstat(fd)
+        require(st.st_uid == st.st_gid == 0 and stat.S_IMODE(st.st_mode) in modes,
+                "Proprietário ou permissões incompatíveis no volume pessoal.")
+        if parent is not None:
+            require(mount_number(fd) == mount_number(parent), "Montagem inesperada no volume.")
+        yield fd
+    finally:
+        os.close(fd)
+
+
+class Tree(NamedTuple):
+    fd: int
+    number: int
+    uuid: bytes
+    origin: bytes
+
+
+def inspect_tree(fd, parent_id, name, readonly=False):
+    # A regular directory reports its *containing* subvolume. Check both inode
+    # and parent tree ID, and require the kernel's own name for this root.
+    require(os.fstat(fd).st_ino == 256, "Era esperado um subvolume Btrfs.")
+    buf = bytearray(504)
+    fcntl.ioctl(fd, GET_INFO, buf)
+    number, label, parent, _, _, flags, uuid, origin = struct.unpack_from("<Q256sQQQQ16s16s", buf)
+    require(label.split(b"\0", 1)[0] == name.encode() and parent == parent_id)
+    require(number == 5 if not name else number >= 256)
+    require(bool(flags & 1) == readonly, "O modo de leitura do subvolume está incorreto.")
+    if name in NAMES:
+        # Btrfs snapshots are not recursive. Never silently omit nested data.
+        refs = bytearray(4096)
+        fcntl.ioctl(fd, ROOTREF, refs)
+        require(not refs[4088], "Há subvolumes aninhados. Faça uma cópia separada deles.")
+        require(any(uuid) and (not readonly or any(origin)))
+    return Tree(fd, number, uuid, origin)
+
+
+@contextmanager
+def volume(live):
+    path = RESCUE if live else INSTALLED
+    # Both paths are fixed, under the system-owned /run. Check every component.
+    with ExitStack() as stack:
+        run = stack.enter_context(directory(None, "/run", (0o755, 0o700)))
+        parent = run if live else stack.enter_context(directory(run, "seven-root"))
+        fd = os.open(os.path.basename(path), DIR, dir_fd=parent)
+        stack.callback(os.close, fd)
+        verify_mount(path, mount_number(fd), live)
+        st = os.fstat(fd)
+        require(st.st_uid == st.st_gid == 0 and stat.S_IMODE(st.st_mode) == 0o700)
+        fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        info = bytearray(1024)
+        fcntl.ioctl(fd, FS_INFO, info)
+        require(struct.unpack_from("<Q", info, 8)[0] == 1, "É necessário um Btrfs de dispositivo único.")
+        top = inspect_tree(fd, 0, "")
+        store = stack.enter_context(directory(fd, "@snapshots"))
+        yield top, inspect_tree(store, top.number, "@snapshots")
+
+
+@contextmanager
+def pair(parent_fd, parent_id, readonly):
+    with ExitStack() as stack:
+        result = []
+        for name in NAMES:
+            fd = stack.enter_context(directory(parent_fd, name, (0o755,)))
+            result.append(inspect_tree(fd, parent_id, name, readonly))
+        require(result[0].number != result[1].number)
+        yield result
+
+
+def move(src, old, dst, new, flags=RENAME_NOREPLACE):
+    # Linux supports RENAME_EXCHANGE for two Btrfs subvolume roots. There is
+    # never a point where either original is deleted or its path is absent.
+    libc = ctypes.CDLL(None, use_errno=True)
+    if libc.renameat2(src, old.encode(), dst, new.encode(), flags):
+        raise OSError(ctypes.get_errno(), "renameat2")
+
+
+def snapshot(source, destination, name, readonly):
+    # BTRFS_SUBVOL_RDONLY for creation is bit 1, unlike root flags (bit 0).
+    buf = bytearray(4096)
+    struct.pack_into("<qQQ32x", buf, 0, source.fd, 0, 2 if readonly else 0)
+    buf[56:56 + len(name)] = name.encode()
+    fcntl.ioctl(destination, SNAP_CREATE, buf)
+
+
+def stage(store, sources, originals=None):
+    ident = new_id()
+    work = ".preparando-" + ident
+    os.mkdir(work, 0o700, dir_fd=store.fd)
+    with directory(store.fd, work) as fd:
+        for name, source in zip(NAMES, sources):
+            snapshot(source, fd, name, originals is None)
+        with pair(fd, store.number, originals is None) as copies:
+            require(all(b.origin == a.uuid for a, b in zip(sources, copies)))
+            if originals is not None:
+                # The journal is one validated directory name. No config file
+                # or script is ever read from the unlocked volume.
+                target, old = originals
+                ids = "-".join(str(t.number) for t in old + copies)
+                os.mkdir(f".plano-{target}-{ident}-{ids}", 0o700, dir_fd=fd)
+    fcntl.ioctl(store.fd, SYNC)
+    move(store.fd, work, store.fd, ident if originals is None else PENDING)
+    fcntl.ioctl(store.fd, SYNC)
+    return ident
+
+
+def journal(fd):
+    other = set(os.listdir(fd)) - set(NAMES)
+    require(len(other) == 1)
+    match = PLAN.fullmatch(other.pop())
+    require(match, "Registro de restauração inválido. Preserve os subvolumes.")
+    target, backup, *ids = match.groups()
+    numbers = [int(number) for number in ids]
+    require(len(set(numbers)) == 4)
+    return target, "anteriores-" + backup, numbers[:2], numbers[2:]
+
+
+def complete(top, store, target, sources):
+    with directory(store.fd, PENDING) as work:
+        requested, backup, before, after = journal(work)
+        require(requested == target and backup not in os.listdir(store.fd))
+        with pair(top.fd, top.number, False) as current, pair(work, store.number, False) as staged:
+            remaining = []
+            for i, name in enumerate(NAMES):
+                active, spare = current[i], staged[i]
+                if active.number == before[i]:
+                    remaining.append(name)
+                    active, spare = spare, active
+                require(active.number == after[i] and spare.number == before[i]
+                        and active.origin == sources[i].uuid, "Os subvolumes mudaram durante a recuperação.")
+            for name in remaining:
+                move(top.fd, name, work, name, RENAME_EXCHANGE)
+                fcntl.ioctl(top.fd, SYNC)
+        with pair(top.fd, top.number, False) as current, pair(work, store.number, False) as prior:
+            require([t.number for t in current] == after and [t.number for t in prior] == before)
+    move(store.fd, PENDING, store.fd, backup)
+    fcntl.ioctl(store.fd, SYNC)
+    print(f"Restauração concluída. Originais preservados em @snapshots/{backup}.")
+
+
+def listing(store):
+    available = 0
+    for name in sorted(os.listdir(store.fd), reverse=True):
+        if re.fullmatch(ID, name):
+            try:
+                with directory(store.fd, name) as folder, pair(folder, store.number, True):
+                    require(set(os.listdir(folder)) == set(NAMES))
+            except (OSError, Refusal):
+                print(f"{name}  inválido ou incompleto")
+            else:
+                print(f"{name}  @home e @apps · somente leitura")
+                available += 1
+        elif re.fullmatch("anteriores-" + ID, name):
+            print(f"{name}  originais preservados")
+        elif name == PENDING:
+            with directory(store.fd, name) as folder:
+                print("Restauração pendente. Retome na sessão Live com o ID", journal(folder)[0])
+        elif re.fullmatch(r"\.preparando-" + ID, name):
+            print(f"{name}  preparação incompleta, preservada")
+    if not available:
+        print("Nenhum par disponível para restauração.")
+
+
+def main(args):
+    if args in ([], ["-h"], ["--help"], ["ajuda"]):
+        print(HELP)
+        return
+    restoring = len(args) == 2 and args[0] == "restaurar" and re.fullmatch(ID, args[1])
+    require(restoring or args in (["criar"], ["listar"]), HELP)
+    require(os.geteuid() == 0, "A administração de snapshots exige privilégios de administrador.")
+    os.umask(0o077)
+    words = Path("/proc/cmdline").read_text().split()
+    live = "seven.live=1" in words
+    if live:
+        require("rootfstype=ramfs" in words and "seven.setup=1" not in words,
+                "Inicie a sessão Live de recuperação sem o instalador.")
+        require(os.path.samefile("/proc/1/ns/mnt", "/proc/self/ns/mnt"),
+                "Use o console administrativo da sessão Live.")
+    require(live or not restoring, "A restauração exige inicialização pela mídia Live.")
+    with volume(live) as (top, store):
+        if args == ["listar"]:
+            listing(store)
+            return
+        pending = PENDING in os.listdir(store.fd)
+        if pending:
+            with directory(store.fd, PENDING) as folder:
+                target = journal(folder)[0]
+                require(restoring and target == args[1], "Retome a restauração pendente com o ID " + target)
+        with pair(top.fd, top.number, False) as current:
+            if not restoring:
+                print("Snapshot criado:", stage(store, current))
+                return
+            target = args[1]
+            with directory(store.fd, target) as folder, pair(folder, store.number, True) as source:
+                require(set(os.listdir(folder)) == set(NAMES))
+                require(sys.stdin.isatty(), "Use o console local para confirmar a restauração.")
+                print("A restauração troca @home e @apps e mantém os originais em @snapshots.")
+                require(input(f"Digite RESTAURAR {target} para confirmar: ") == "RESTAURAR " + target,
+                        "Operação cancelada.")
+                verify_mount(RESCUE, mount_number(top.fd), True)
+                if not pending:
+                    stage(store, source, (target, current))
+                complete(top, store, target, source)
+
+
+if __name__ == "__main__":
+    try:
+        main(sys.argv[1:])
+    except Refusal as error:
+        sys.exit(str(error))
+    except (KeyboardInterrupt, EOFError):
+        sys.exit("Interrompido. Consulte a lista antes de reiniciar.")
+    except OSError as error:
+        sys.exit(f"Operação interrompida (erro {error.errno}). Confira o volume e o espaço. "
+                 "Consulte a lista antes de reiniciar.")

@@ -1,0 +1,58 @@
+#!/bin/sh
+# The Live system and the installed A slot read exactly the same EROFS bytes.
+set -eu
+export PATH=/bin
+mount -t devtmpfs -o nosuid devtmpfs /dev
+exec </dev/console >/dev/console 2>&1
+fail() {
+    echo "Seven OS • Não foi possível ler a mídia. Confira a ISO e reinicie." >&2
+    sleep 12
+    poweroff -f
+    while :; do sleep 60; done
+}
+mount -t proc -o nosuid,nodev,noexec proc /proc || fail
+mount -t sysfs -o nosuid,nodev,noexec sysfs /sys || fail
+mount -t tmpfs -o mode=0755,nodev,nosuid tmpfs /run || fail
+media=/run/seven-install-media
+base=/run/seven-live
+mkdir "$media"
+mkdir -m 0700 "$base"
+mkdir "$base/system" "$base/upper" "$base/work"
+find_media() {
+    for dev in /dev/sr* /dev/sd? /dev/vd? /dev/nvme*n? /dev/mmcblk?; do
+        [ -b "$dev" ] || continue
+        mount -t iso9660 -o ro,nodev,nosuid,noexec "$dev" "$media" 2>/dev/null || continue
+        if [ -f "$media/seven/seven-os.img" ] && cmp -s /manifest "$media/seven/seven-os.img.sha256"; then
+            return 0
+        fi
+        umount "$media" || fail
+    done
+    return 1
+}
+tries=25
+until find_media; do
+    [ "$tries" -gt 0 ] || fail
+    tries=$((tries-1))
+    sleep 1
+done
+# 1 MiB alignment followed by the 512 MiB ESP. No writable loop or GPT scan.
+loop=$(losetup -f) || fail
+losetup -r -o 537919488 "$loop" "$media/seven/seven-os.img" || fail
+# The matching manifest identifies the medium, not its integrity. Check every
+# EROFS read against the same verity tree embedded in the A boot image.
+IFS= read -r bytes < /lib/seven-ab.bytes || fail
+IFS= read -r salt < /lib/seven-ab.sha256 || fail
+IFS= read -r digest < /lib/seven-ab.root || fail
+tree=$(losetup -f) || fail
+losetup -r "$tree" /lib/seven-ab.tree || fail
+/usr/sbin/veritysetup open --no-superblock --format=1 --hash=sha256 --salt="$salt" \
+    --data-block-size=4096 --hash-block-size=4096 --data-blocks="$((bytes / 4096))" \
+    "$loop" seven-live "$tree" "$digest" || fail
+mount -t erofs -o ro,nodev /dev/mapper/seven-live "$base/system" || fail
+mount -t overlay -o "lowerdir=$base/system,upperdir=$base/upper,workdir=$base/work" overlay /newroot || fail
+for t in dev proc sys run; do
+    [ ! -L "/newroot/$t" ] || fail
+    mkdir -p "/newroot/$t" || fail
+    mount -o move "/$t" "/newroot/$t" || fail
+done
+exec switch_root /newroot /sbin/init

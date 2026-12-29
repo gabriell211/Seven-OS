@@ -163,13 +163,13 @@ void Setup::reply(const QString &method, const QJsonObject &result)
         const auto size = result.value("size").toInteger();
         // Só serviços antigos omitem o campo. Uma nova inspeção não pode
         // remover a proteção anunciada antes, inclusive depois de uma falha.
-        if (result.contains("encryption")) m_encrypted = true;
+        if (layout == "erofs" || result.contains("encryption")) m_encrypted = true;
         if (error.isEmpty() && m_encrypted &&
-            (layout != "apfs" || result.value("encryption").toString() != "luks2")) {
+            ((layout != "apfs" && layout != "erofs") || result.value("encryption").toString() != "luks2")) {
             issue("Não foi possível confirmar a proteção do volume pessoal. Verifique a mídia de instalação.");
             return;
         }
-        if (!error.isEmpty() || (layout != "apfs" && layout != "ext4") ||
+        if (!error.isEmpty() || (layout != "apfs" && layout != "ext4" && layout != "erofs") ||
             size <= 0 || !result.value("disks").isArray()) {
             issue(error.isEmpty() ? "A imagem de instalação está indisponível." : error);
             return;

@@ -4,6 +4,7 @@
 from contextlib import suppress
 from email.utils import parsedate_to_datetime
 import fcntl
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -15,6 +16,7 @@ import stat
 import struct
 import subprocess
 import sys
+import tempfile
 import threading
 import time
 from urllib.parse import unquote, urlsplit
@@ -136,6 +138,9 @@ VENDORS = {
 RUN = Path("/run/seven-catalog")
 SOCKET = str(RUN / "control.sock")
 CACHE = Path("/var/cache/seven-catalog")
+APPS_VOLUME = Path("/opt/seven-apps")
+MOUNTS = Path("/proc/self/mounts")
+MAPPER = Path("/dev/mapper/seven-data")
 DESKTOP = Path("/usr/share/applications")
 KEYRING = Path("/usr/share/keyrings/debian-archive-keyring.pgp")
 DPKG_STATUS = Path("/var/lib/dpkg/status")
@@ -176,6 +181,171 @@ def app(key):
     if key not in APPS:
         raise Problem("Escolha um aplicativo disponível na Seven Store.")
     return APPS[key]
+
+
+# The A/B system layer is recreated on every boot. Only explicitly listed
+# Debian applications can be requested again without user interaction. New
+# catalog entries, third-party repositories and services require a review.
+RESTORABLE = frozenset("""
+    libreoffice-writer libreoffice-calc mousepad vlc audacity mpv gimp inkscape
+    krita firefox-esr thunderbird filezilla keepassxc geany galculator gnome-mines
+    gnome-sudoku gnome-mahjongg python3-full git build-essential cargo cmake
+    sqlite3 sqlitebrowser golang-go default-jdk maven gradle php-cli composer
+    ruby-full lua5.4 perl clang gdb valgrind ninja-build meson gitg vim neovim
+    emacs-gtk codeblocks qtcreator kdevelop gnome-builder mariadb-client jq
+    shellcheck yarnpkg gh subversion jupyter-notebook r-base mono-devel nasm
+    gfortran elixir rustfmt
+""".split()) & (APPS.keys() - VENDORS.keys())
+
+
+def apps_mount():
+    # Match the exact encrypted subvolume used by Seven's A/B initramfs.
+    matches = []
+    for line in MOUNTS.read_text().splitlines():
+        fields = line.split()
+        if len(fields) != 6:
+            continue
+        if fields[1] == str(APPS_VOLUME):
+            matches.append(fields)
+        elif fields[1].startswith(str(APPS_VOLUME) + "/"):
+            return False
+    if len(matches) != 1:
+        return False
+    source, _, kind, flags, _, _ = matches[0]
+    return (kind == "btrfs" and {"rw", "nosuid", "nodev", "subvol=/@apps"} <= set(flags.split(","))
+            and re.fullmatch(r"/dev/(?:mapper/seven-data|dm-[0-9]+)", source)
+            and stat.S_ISBLK(MAPPER.stat().st_mode) and MAPPER.samefile(source))
+
+
+def personal_store():
+    # No user home, APT configuration, index or executable is loaded from
+    # this volume. A missing or unexpected mount never becomes a fallback
+    # directory on the system partition.
+    try:
+        if live() or not apps_mount():
+            return None
+        info = APPS_VOLUME.lstat()
+        if (info.st_ino != 256 or info.st_uid or info.st_gid or not stat.S_ISDIR(info.st_mode)
+                or stat.S_IMODE(info.st_mode) != 0o755 or APPS_VOLUME.parent.is_symlink()):
+            return None
+        folder = APPS_VOLUME / ".seven-store"
+        folder.mkdir(mode=0o700, exist_ok=True)
+        private = folder.lstat()
+        if (stat.S_ISDIR(private.st_mode) and not private.st_uid and not private.st_gid
+                and private.st_dev == info.st_dev and stat.S_IMODE(private.st_mode) == 0o700):
+            return folder
+    except (OSError, ValueError):
+        pass
+    return None
+
+
+def private_file(path, size):
+    info = path.lstat()
+    if (not stat.S_ISREG(info.st_mode) or info.st_nlink != 1 or info.st_size != size
+            or info.st_uid or info.st_gid or stat.S_IMODE(info.st_mode) != 0o600
+            or info.st_dev != path.parent.stat().st_dev):
+        raise OSError("Arquivo de cache inválido.")
+    fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+    if not os.path.samestat(info, os.fstat(fd)):
+        os.close(fd)
+        raise OSError("O arquivo de cache mudou.")
+    return os.fdopen(fd, "rb")
+
+
+def publish_file(folder, name, write):
+    # The destination is generated from a catalog key or an authenticated
+    # package record. Never open an existing destination for writing.
+    with tempfile.NamedTemporaryFile(dir=folder, delete=False) as output:
+        try:
+            write(output)
+            output.flush()
+            os.fsync(output.fileno())
+            os.replace(output.name, folder / name)
+        finally:
+            Path(output.name).unlink(missing_ok=True)
+
+
+def remember(folder, key):
+    if key in RESTORABLE:
+        publish_file(folder, "app-" + key, lambda out: out.write((key + "\n").encode("ascii")))
+
+
+def remembered(folder, key):
+    if key in RESTORABLE:
+        with suppress(OSError):
+            with private_file(folder / ("app-" + key), len(key) + 1) as marker:
+                return marker.read(len(key) + 2) == (key + "\n").encode("ascii")
+    return False
+
+
+def copy_verified(source, size, digest, output=None):
+    checksum = hashlib.sha256()
+    remaining = size
+    while remaining:
+        chunk = source.read(min(remaining, MIB))
+        if not chunk:
+            break
+        checksum.update(chunk)
+        if output is not None:
+            output.write(chunk)
+        remaining -= len(chunk)
+    if remaining or source.read(1) or checksum.hexdigest() != digest:
+        raise Problem("O pacote não corresponde ao índice autenticado da loja.")
+
+
+def reuse_archives(folder, records):
+    # Treat every byte from the personal volume as untrusted, including
+    # exact-sized files. APT and dpkg only see validated copies in /var/cache.
+    reused = set()
+    for name, (size, digest) in records.items():
+        ACTIVE.check()
+        with suppress(OSError, Problem):
+            with private_file(folder / (digest + ".deb"), size) as src:
+                publish_file(CACHE / "archives", name, lambda out: copy_verified(src, size, digest, out))
+                reused.add(digest)
+    return reused
+
+
+def cache_budget(folder):
+    # This is an optional download cache shared by snapshots. Keep a reserve
+    # for personal files and never rewrite identical data on each boot.
+    try:
+        space = os.statvfs(folder)
+        remaining = 2048 * MIB
+        with os.scandir(folder) as entries:
+            for index, entry in enumerate(entries):
+                if index >= 8192:
+                    return 0
+                if re.fullmatch(r"[0-9a-f]{64}\.deb", entry.name):
+                    remaining -= entry.stat(follow_symlinks=False).st_size
+        return min(remaining, space.f_bavail * space.f_frsize - 512 * MIB)
+    except OSError:
+        return 0
+
+
+def save_archives(folder, records, restoring, reused=()):
+    budget = cache_budget(folder)
+    for name, (size, digest) in records.items():
+        ACTIVE.check()
+        path = CACHE / "archives" / name
+        if not stat.S_ISREG(path.lstat().st_mode):
+            raise Problem("Arquivo de instalação inválido.")
+        with path.open("rb") as src:
+            # Always verify the final archive, even when APT accepted a
+            # preexisting file and the personal cache cannot be written.
+            copy_verified(src, size, digest)
+            if digest not in reused and budget >= size:
+                with suppress(OSError):
+                    src.seek(0)
+                    publish_file(folder, digest + ".deb", lambda out: copy_verified(src, size, digest, out))
+                    budget -= size
+        if restoring:
+            contents = command(["/usr/bin/dpkg-deb", "--contents", str(path)], 120)
+            if not contents or re.search(
+                    r"(?:^\S*[sS]\S* |\./(?:(?:usr/)?lib/(?:systemd/system|udev/rules.d)|"
+                    r"etc/(?:init.d|systemd/system|cron[^/]*|sudoers.d|pam.d)|usr/share/dbus-1/system-services)/)",
+                    contents, re.M):
+                raise Problem("Esta instalação exige confirmação na Seven Store.")
 
 
 CANCELLED = "Operação cancelada."
@@ -750,7 +920,7 @@ def prepare():
     (RUN / "preferences").write_text(f"Package: {excluded}\nPin: version *\nPin-Priority: -1\n")
 
 
-def plan(text, key):
+def plan(text, key, new_only=False):
     refused = "A operação alteraria componentes protegidos do sistema. Nenhuma alteração foi feita."
     versions = {}
     configured = set()
@@ -769,6 +939,8 @@ def plan(text, key):
         if (name in VENDORS and name != key) or name.startswith(OTHER_STORES) or any(name == p or name.startswith(p + "-") for p in PROTECTED):
             raise Problem(refused)
         if old:
+            if new_only:
+                raise Problem(refused)
             try:
                 command(["/usr/bin/dpkg", "--compare-versions", old, "le", version], 10)
             except Problem:
@@ -779,7 +951,7 @@ def plan(text, key):
     return versions
 
 
-def sizes(versions, text, archives=None):
+def sizes(versions, text, archives=None, records=None):
     # Use the compressed and unpacked sizes from the authenticated package indices,
     # not a catalog estimate or a translated APT summary.
     entries = {}
@@ -797,8 +969,13 @@ def sizes(versions, text, archives=None):
                 and re.fullmatch("[0-9a-f]{64}", fields.get("SHA256", ""))
                 and size.isdigit() and unpacked.isdigit()):
             entries[name] = int(size), int(unpacked) * 1024
+            archive = f"{name}_{versions[name]}_{fields['Architecture']}.deb"
             if archives is not None:
-                archives[f"{name}_{versions[name]}_{fields['Architecture']}.deb"] = int(size)
+                archives[archive] = int(size)
+            if records is not None:
+                identity = int(size), fields["SHA256"]
+                if not int(size) or records.setdefault(archive.replace(":", "%3a"), identity) != identity:
+                    raise Problem("O índice contém versões incompatíveis de um mesmo pacote.")
     if entries.keys() != versions.keys():
         raise Problem("Não foi possível validar os pacotes do repositório assinado. Tente novamente mais tarde.")
     return sum(a for a, b in entries.values()), sum(b for a, b in entries.values())
@@ -851,9 +1028,14 @@ def run_install(key, updating=False):
         ACTIVE.finish()
 
 
-def transaction(key, updating):
+def transaction(key, updating, restore_until=None):
     title, _, _, _, *extras = app(key)
     temporary = live()
+    folder = None if temporary else personal_store()
+    restoring = restore_until is not None
+    if restoring and (updating or folder is None or not remembered(folder, key)
+                      or time.time() >= restore_until):
+        raise Problem("A restauração não pôde ser confirmada.")
     note = LIVE_NOTE if temporary else ""
     installed = installed_packages()
     missing = [p for p in components(key) if p not in installed]
@@ -871,7 +1053,8 @@ def transaction(key, updating):
     if key in VENDORS:
         options = vendor_options(key, options, True)
     apt = ["/usr/bin/apt-get", *options, "-q"]
-    command([*apt, "update"], 300)
+    if not restoring:
+        command([*apt, "update"], 300)
     target = key
     anchor = key if updating else missing[0]
     expected = {}
@@ -902,16 +1085,25 @@ def transaction(key, updating):
     before = dpkg_revision()
     if not expected and (updating or key in VENDORS):
         expected[key] = candidate
-    versions = plan(command([*apt, "--simulate", *requested], 180), anchor)
+    versions = plan(command([*apt, "--simulate", *requested], 180), anchor, new_only=restoring)
+    if restoring and (set(versions).intersection(installed) or set(versions).intersection(VENDORS)):
+        raise Problem("A restauração alteraria componentes já instalados.")
     if any(versions.get(p) != v for p, v in expected.items()):
         raise Problem("A versão selecionada mudou. Consulte as atualizações novamente.")
     records = command(["/usr/bin/apt-cache", *options, "show",
                        *(f"{n}={v}" for n, v in versions.items())], 180)
     archives = {}
-    download, unpacked = sizes(versions, records, archives)
+    authenticated = {} if folder else None
+    download, unpacked = sizes(versions, records, archives, authenticated)
     check_space(download, unpacked, temporary)
     ACTIVE.download(archives)
+    reused = reuse_archives(folder, authenticated) if folder else ()
     command([*apt, "--download-only", *requested], 1200)
+    if folder:
+        save_archives(folder, authenticated, restoring, reused)
+    if restoring and (time.time() >= restore_until or personal_store() != folder
+                      or not remembered(folder, key)):
+        raise Problem("A autorização de restauração expirou.")
     check_space(0, unpacked, temporary)
     if dpkg_revision() != before:
         raise Problem("O sistema de pacotes mudou durante o download. Tente novamente.")
@@ -930,9 +1122,18 @@ def transaction(key, updating):
         raise Problem("A instalação terminou sem um atalho válido. Peça ao administrador para conferir o pacote.")
     if key in VENDORS and final[key] != candidate:
         raise Problem("Não foi possível confirmar a versão instalada.")
+    if updating and any(final.get(p) != v for p, v in expected.items()):
+        raise Problem("Não foi possível confirmar a nova versão. Consulte a loja novamente.")
+    if folder and not restoring:
+        if key not in RESTORABLE:
+            note = " Para usar após reiniciar, reinstale pela Seven Store."
+        else:
+            try:
+                remember(folder, key)
+                note = " A restauração após reiniciar requer conexão para verificar os pacotes."
+            except OSError:
+                note = " Não foi possível registrar o aplicativo para a próxima inicialização."
     if updating:
-        if any(final.get(p) != v for p, v in expected.items()):
-            raise Problem("Não foi possível confirmar a nova versão. Consulte a loja novamente.")
         return answer(True, f"{title} foi atualizado." + note)
     return answer(True, f"{title} foi instalado." + note)
 
@@ -1027,12 +1228,56 @@ def send(peer, result):
             pass  # Closing the store does not cancel an installation.
 
 
+def restore_apps(stop):
+    """Rebuild the disposable system layer from fresh signed Debian indices.
+
+    This runs only in the serialized service worker. Offline boots keep the
+    markers and retry later. No APT lists or commands are persisted.
+    """
+    folder = personal_store()
+    if not folder or stop.is_set():
+        return
+    wanted = [key for key in sorted(RESTORABLE) if remembered(folder, key)]
+    if not wanted:
+        return
+    # A previous interactive cancellation should not cancel a future pass.
+    CONTEXT.job = Transfer()
+    installed = installed_packages()
+    missing = [key for key in wanted if any(p not in installed for p in components(key))]
+    if not missing:
+        return
+    prepare()
+    check_space(48 * MIB, 0, False)
+    options = apt_options()
+    command(["/usr/bin/apt-get", *options, "-q", "-o", "Acquire::Retries=0",
+             "-o", "Acquire::https::Timeout=12", "update"], 180)
+    until = expiry(int(time.time()))
+    CONTEXT.job = ACTIVE
+    for key in missing:
+        if stop.is_set() or time.time() >= until:
+            return
+        ACTIVE.start(key)
+        try:
+            safe_call(transaction, key, False, until)
+        finally:
+            ACTIVE.finish()
+
+
 class Jobs:
     """Only the socket accept loop submits jobs. Never overlap APT operations."""
 
     def __init__(self):
         self.worker = None
         self.lookup = None
+        self.restore_at = time.monotonic() + 20
+
+    def idle(self, stop):
+        if time.monotonic() < self.restore_at or (self.worker and self.worker.is_alive()):
+            return
+        self.restore_at = time.monotonic() + 300
+        self.lookup = None
+        self.worker = threading.Thread(target=safe_call, args=(restore_apps, stop))
+        self.worker.start()
 
     @staticmethod
     def run_refresh(peer, lookup):
@@ -1095,6 +1340,7 @@ def serve():
             try:
                 peer, _ = server.accept()
             except socket.timeout:
+                jobs.idle(stop)
                 continue
             try:
                 key = receive(peer, account.pw_uid)

@@ -1,0 +1,144 @@
+#!/usr/bin/python3 -I
+"""Console físico de manutenção. Não fornece terminal nem aceita caminhos livres."""
+import contextlib
+import os
+from pathlib import Path
+import signal
+import subprocess
+import sys
+import select
+import termios
+import tty
+import tempfile
+import time
+
+ROOT = Path("/run/seven-root")
+MAPPER = Path("/dev/mapper/seven-data")
+DATA = "913470cf-3cb8-461c-858e-d5d38b0e869b"
+
+
+def run(*args, **kwargs):
+    subprocess.run(args, check=True, **kwargs)
+
+
+def require(ok, info):
+    if not ok:
+        raise ValueError(info)
+
+
+def personal(live):
+    paths = []
+    for entry in Path("/sys/class/block").glob("*/partition"):
+        if entry.read_text().strip() == "4" and "PARTUUID=" + DATA in (entry.parent / "uevent").read_text().splitlines():
+            paths.append(entry.parent)
+    require(len(paths) == 1, "Conecte somente um disco com o Seven OS instalado.")
+    part = paths[0]
+    if not live:
+        num = MAPPER.stat().st_rdev
+        slave = Path("/sys/dev/block") / f"{os.major(num)}:{os.minor(num)}" / "slaves"
+        require([i.name for i in slave.iterdir()] == [part.name], "Volume pessoal divergente.")
+    return "/dev/" + part.name
+
+
+@contextlib.contextmanager
+def authorize(live):
+    device = personal(live)
+    if not live:
+        # The installed console runs once, immediately after the boot unlock,
+        # before the desktop or its input devices are given to the user.
+        yield
+        return
+    print("Confirme a senha do volume pessoal. Teclado ABNT2.", flush=True)
+    cmd = ["/usr/sbin/cryptsetup", "open", "--type", "luks2", "--disable-external-tokens", "--tries", "1"]
+    point = Path("/run/seven-resgate")
+    point.mkdir(mode=0o700, exist_ok=True)
+    require(not point.is_symlink() and not point.is_mount() and not MAPPER.exists(), "O volume já está em uso.")
+    run(*cmd, device, "seven-data")
+    try:
+        run("mount", "-t", "btrfs", "-o", "subvolid=5,rw,nodev,nosuid,noexec", MAPPER, point)
+        try:
+            yield
+        finally:
+            run("umount", point)
+    finally:
+        run("/usr/sbin/cryptsetup", "close", "seven-data")
+
+
+def update():
+    print("Conecte a nova ISO do Seven OS à unidade óptica.")
+    if input("Digite ATUALIZAR para gravar apenas a partição alternativa. ") != "ATUALIZAR":
+        return
+    tmp = Path(tempfile.mkdtemp(dir=ROOT))
+    run("mount", "-t", "iso9660", "-o", "ro,nodev,nosuid,noexec", "/dev/sr0", tmp)
+    try:
+        run("seven-update", "aplicar", tmp / "seven")
+    finally:
+        run("umount", tmp)
+        tmp.rmdir()
+
+
+def requested():
+    print("\n    Seven OS   •   Pressione M para manutenção ou Enter para iniciar.", flush=True)
+    original = termios.tcgetattr(0)
+    try:
+        tty.setcbreak(0)
+        return bool(select.select([0], [], [], 4)[0]) and os.read(0, 1) in (b"m", b"M")
+    finally:
+        termios.tcsetattr(0, termios.TCSAFLUSH, original)
+
+
+def menu(live):
+    while True:
+        print("\033[H\033[2J\n    Seven OS     /     " + ("Recuperação" if live else "Manutenção") + "\n")
+        print("    1   Criar ponto de restauração\n    2   Ver pontos salvos")
+        if live:
+            print("    3   Restaurar arquivos e aplicativos\n\n    0   Desligar")
+        else:
+            print("    3   Aplicar atualização assinada\n    4   Voltar ao sistema anterior")
+            print("\n    0   Iniciar a área de trabalho     5   Reiniciar")
+        try:
+            choice = input("\n    Escolha uma opção   ").strip()
+            if not live and choice in ("0", "5"):
+                if choice == "5":
+                    run("systemctl", "--no-block", "reboot")
+                return
+            if live and choice == "0":
+                run("systemctl", "--no-block", "poweroff")
+                return
+            if choice not in (("1", "2", "3") if live else ("1", "2", "3", "4")):
+                continue
+            with authorize(live):
+                if choice == "1":
+                    print("Feche os aplicativos antes de criar o ponto.")
+                    if input("Digite CRIAR para continuar. ") == "CRIAR":
+                        run("seven-snapshots", "criar")
+                elif choice == "2":
+                    run("seven-snapshots", "listar")
+                elif live:
+                    run("seven-snapshots", "listar")
+                    name = input("Informe o identificador completo do ponto salvo. ").strip()
+                    run("seven-snapshots", "restaurar", name)
+                elif choice == "3":
+                    update()
+                elif input("Digite VOLTAR para selecionar a versão anterior na próxima partida. ") == "VOLTAR":
+                    run("seven-update", "reverter")
+        except (ValueError, OSError, subprocess.CalledProcessError):
+            print("A operação não foi concluída. Confira a senha, o disco e a mídia.")
+            time.sleep(2)
+        input("\n    Pressione Enter para voltar. ")
+
+
+if __name__ == "__main__":
+    os.umask(0o077)
+    os.environ.update(PATH="/usr/sbin:/usr/bin:/sbin:/bin", LANG="pt_BR.UTF-8", LANGUAGE="pt_BR")
+    rescue = "seven.recovery=1" in Path("/proc/cmdline").read_text().split()
+    if os.geteuid() != 0 or os.fstat(0).st_rdev != os.stat("/dev/tty1").st_rdev:
+        sys.exit("Use o console local de manutenção.")
+    if not rescue and not (ROOT / "slot").is_file():
+        sys.exit("Inicie pelo Seven OS instalado.")
+    signal.signal(signal.SIGINT, signal.SIG_IGN)
+    signal.signal(signal.SIGTSTP, signal.SIG_IGN)
+    with open("/usr/share/seven/abnt2.bmap", "rb") as layout:
+        run("/bin/busybox", "loadkmap", stdin=layout)
+    if rescue or requested():
+        menu(rescue)

@@ -1,0 +1,13 @@
+[Unit]
+Description=Confirmar a inicialização do Seven OS
+ConditionPathExists=/run/seven-root/slot
+After=seven-desktop.service
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/seven-update confirmar
+TimeoutStartSec=155
+UMask=0077
+
+[Install]
+WantedBy=graphical.target

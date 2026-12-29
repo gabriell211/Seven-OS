@@ -4,7 +4,9 @@ export LC_ALL=C
 
 MEDIA_MOUNT="/run/seven-install-media"
 ROOT_PARTUUID="4e34a8f4-7ef0-48c8-b16a-860bd251e70a"
+ROOT_B_PARTUUID="9a400ca3-6530-490a-a6f0-9563fd7645b2"
 DATA_PARTUUID="913470cf-3cb8-461c-858e-d5d38b0e869b"
+ESP_TYPE="c12a7328-f81f-11d2-ba4b-00a0c93ec93b"
 APFS_TYPE="7c3457ef-0000-11aa-aa11-00306543ecac"
 LINUX_DATA_TYPE="0fc63daf-8483-4772-8e79-3d69d8477de4"
 LINUX_ROOT_TYPE="4f68bce3-e8cd-4db1-96e7-fbcaf984b709"
@@ -85,10 +87,71 @@ partition_guid() {
 	printf '%s' "$guid" | tr 'A-F' 'a-f'
 }
 
-# Only the writable partition grows. Both image formats use the same root UUID.
+# A ausência de uma assinatura é esperada em um slot ainda não usado.
+# Uma sondagem ambígua ou com falha de leitura não autoriza a formatação.
+blank_volume() {
+	result=0
+	signatures="$(env blkid -p -D -o export "$@")" || result=$?
+	[ "$result" = 2 ] && [ -z "$signatures" ]
+}
+
+check_ab_layout() (
+	# p2 tem o mesmo tipo e identificador da antiga raiz expansível. Exigir
+	# todos os limites e números da GPT, sem confiar nos nomes dos volumes.
+	table="$(sfdisk --json "$1")" || die "Não foi possível ler a tabela de partições."
+	python3 -I -B - "$table" "$1" "$2" "$ESP_TYPE" "$LINUX_ROOT_TYPE" "$LINUX_DATA_TYPE" \
+		"$ROOT_PARTUUID" "$ROOT_B_PARTUUID" "$DATA_PARTUUID" <<'PY' || die "Tabela de partições incompatível com o sistema A/B."
+import json
+import sys
+
+_, table, path, phase, esp, root, data, slot_a, slot_b, personal = sys.argv
+gpt = json.loads(table)["partitiontable"]
+parts = gpt["partitions"]
+if (gpt["label"] != "gpt" or gpt["unit"] != "sectors" or gpt["sectorsize"] != 512
+        or len(parts) != 4 or len({p["uuid"].lower() for p in parts}) != 4):
+    sys.exit(1)
+prefix = path + ("p" if path[-1].isdigit() else "")
+start = 2048
+for i, (part, kind, uuid, mib) in enumerate(zip(parts, (esp, root, root, data),
+        (None, slot_a, slot_b, personal), (512, 4608, 4608, 512)), 1):
+    size = part["size"]
+    if (part["node"] != prefix + str(i) or part["start"] != start
+            or part["type"].lower() != kind or (uuid and part["uuid"].lower() != uuid)
+            or size < mib * 2048 or (size != mib * 2048 and (i != 4 or phase == "image"))):
+        sys.exit(1)
+    start += size
+if start - 1 > gpt["lastlba"]:
+    sys.exit(1)
+if phase == "ready":
+    if gpt["lastlba"] - (start - 1) >= 2048:
+        sys.exit(1)
+    device = path.rsplit("/", 1)[1]
+    partition = parts[3]["node"].rsplit("/", 1)[1]
+    sysfs = "/sys/class/block/" + device + "/" + partition
+    for key in ("start", "size"):
+        with open(sysfs + "/" + key) as stream:
+            if int(stream.read()) != parts[3][key]:
+                sys.exit(1)
+PY
+	[ "$2" = image ] || exit 0
+	{ [ "$(env blkid -p -O 1MiB -S 512MiB -s TYPE -o value "$1")" = vfat ] &&
+		[ "$(env blkid -p -O 1MiB -S 512MiB -s VERSION -o value "$1")" = FAT32 ]; } ||
+		die "A partição de inicialização é inválida."
+	[ "$(env blkid -p -O 513MiB -S 4608MiB -s TYPE -o value "$1")" = erofs ] ||
+		die "A imagem do sistema é inválida."
+	blank_volume -O 5121MiB -S 4608MiB "$1" || die "O slot de atualização não está vazio."
+	blank_volume -O 9729MiB -S 512MiB "$1" || die "A partição de dados da imagem não está vazia."
+)
+
+# Only the writable partition grows. All formats share the first root UUID.
 writable_partition() {
 	[ "$(partition_guid --part-uuid "$1" 2)" = "$ROOT_PARTUUID" ] ||
 		die "$2 root partition UUID differs from the Seven layout."
+	if [ "$ab_install" = 1 ] || [ "$(partition_guid --part-uuid "$1" 3 2>/dev/null)" = "$ROOT_B_PARTUUID" ]; then
+		check_ab_layout "$1" "$2" || exit 1
+		echo 4
+		return
+	fi
 	case "$(partition_guid --part-type "$1" 2)" in
 		"$LINUX_ROOT_TYPE") echo 2 ;;
 		"$APFS_TYPE")
@@ -103,7 +166,7 @@ writable_partition() {
 }
 
 check_written_layout() {
-	written="$(writable_partition "$target" installed)" || exit 1
+	written="$(writable_partition "$target" "${1:-installed}")" || exit 1
 	[ "$written" = "$expand_number" ] || die "installed partition layout differs from image."
 }
 
@@ -159,10 +222,63 @@ END_TREE
 	check_identity
 }
 
+personal_subvolumes() {
+    mkfs.btrfs -K -L SEVENDATA "$volume" || die "Falha ao formatar o volume pessoal."
+    [ "$(env blkid -p -s TYPE -o value "$volume")" = btrfs ] ||
+        die "Não foi possível confirmar a formatação do volume pessoal."
+    work="$(mktemp -d /run/seven-install.XXXXXXXX)" || die "Não foi possível preparar a montagem."
+    mount -t btrfs -o nodev,nosuid,noexec,nodiscard,subvolid=5 "$volume" "$work" ||
+        die "Falha ao montar o volume pessoal."
+    mounted=1
+    [ "$interrupted" = 0 ] || exit 1
+    chmod 0700 "$work" || die "Não foi possível restringir o volume pessoal."
+    [ "$(stat -c '%u:%g:%a' "$work")" = 0:0:700 ] || die "Permissões inválidas no volume pessoal."
+    for subvolume in @home @apps @snapshots; do
+        [ "$interrupted" = 0 ] || exit 1
+        directory="$work/$subvolume"
+        mode=755
+        if [ "$subvolume" = @snapshots ]; then mode=700; fi
+        btrfs subvolume create "$directory" >/dev/null ||
+            die "Não foi possível preparar o armazenamento pessoal."
+        chmod "$mode" "$directory" || die "Não foi possível aplicar as permissões do volume pessoal."
+        { [ "$(stat -c '%u:%g:%a' "$directory")" = "0:0:$mode" ] &&
+            btrfs subvolume show "$directory" >/dev/null; } ||
+            die "Não foi possível confirmar o armazenamento pessoal."
+    done
+    btrfs filesystem sync "$work" || die "Não foi possível sincronizar o volume pessoal."
+}
+
+close_personal_volume() {
+    result=$?
+    trap - EXIT
+    trap '' HUP INT TERM
+    if [ "$mounted" = 1 ]; then
+        if ! umount "$work"; then
+            result=1
+            sync || :
+            umount "$work" || echo "Falha ao desmontar o volume pessoal." >&2
+        fi
+    fi
+    if [ -n "$work" ]; then rmdir "$work" || result=1; fi
+    if [ "$opened" = 1 ]; then
+        cryptsetup close "$mapper" || { echo "Falha ao fechar o volume pessoal." >&2; result=1; }
+    fi
+    [ "$interrupted" = 0 ] || result=1
+    exit "$result"
+}
+
 encrypt_data() (
     mapper=seven-install-data
     volume="/dev/mapper/$mapper"
-    [ ! -e "$volume" ] || die "O volume de destino já está em uso."
+    { [ ! -e "$volume" ] && [ ! -L "$volume" ]; } || die "O volume de destino já está em uso."
+    work=
+    opened=0
+    mounted=0
+    interrupted=0
+    # Complete a pending open/mount before handling cancellation. Never close
+    # an existing mapping, and always unmount before closing our mapping.
+    trap close_personal_volume EXIT
+    trap 'interrupted=1' HUP INT TERM
     # No password is stored in argv, the environment, or the ISO. Each open
     # obtains an independent position in the sealed, anonymous descriptor.
     cryptsetup luksFormat --batch-mode --type luks2 --cipher aes-xts-plain64 \
@@ -170,22 +286,27 @@ encrypt_data() (
         --pbkdf-parallel 2 --key-file "$keyfile" "$partition" ||
         die "Falha ao criar o volume criptografado."
     cryptsetup isLuks --type luks2 "$partition" || die "Não foi possível confirmar a proteção do volume pessoal."
+    [ "$interrupted" = 0 ] || exit 1
     cryptsetup open --type luks2 --disable-external-tokens --key-file "$keyfile" \
         "$partition" "$mapper" || die "Não foi possível abrir o volume pessoal."
-    trap 'cryptsetup close "$mapper"' EXIT
-    trap 'exit 1' HUP INT TERM
+    opened=1
+    [ "$interrupted" = 0 ] || exit 1
     [ -b "$volume" ] || die "Mapeamento do volume pessoal indisponível."
-    mkfs.ext4 -E nodiscard -m 0 -L SEVENDATA "$volume" ||
-        die "Falha ao formatar o volume pessoal."
-    [ "$(env blkid -p -s TYPE -o value "$volume")" = ext4 ] ||
-        die "O volume pessoal não contém ext4."
+    if [ "$ab_install" = 1 ]; then
+        personal_subvolumes
+    else
+        mkfs.ext4 -E nodiscard -m 0 -L SEVENDATA "$volume" ||
+            die "Falha ao formatar o volume pessoal."
+        [ "$(env blkid -p -s TYPE -o value "$volume")" = ext4 ] ||
+            die "O volume pessoal não contém ext4."
+    fi
     sync
-    cryptsetup close "$mapper" || die "Não foi possível fechar o volume pessoal."
-    trap - EXIT HUP INT TERM
 )
 
 keyfile=
 report=0
+ab_install=0
+if [ -f /etc/seven/ab-install ]; then ab_install=1; fi
 [ "$(id -u)" -eq 0 ] || die "must run as root."
 if ! grep -Eq '(^|[[:space:]])seven\.live=1([[:space:]]|$)' /proc/cmdline && [ "${SEVEN_ALLOW_INSTALL:-0}" != "1" ]; then
 	die "installation is only enabled from Seven Live media."
@@ -202,6 +323,7 @@ case "${1:-}" in
 			case "$expand_number" in
 				2) echo ext4 ;;
 				3) echo apfs ;;
+				4) echo erofs ;;
 				*) die "unknown image layout." ;;
 			esac
 		fi
@@ -241,31 +363,46 @@ Usage:
 
 Include the matching .sha256 file alongside the image.
 --image-size checks the manifest and reports bytes without hashing the image.
---image-layout checks the manifest and reports apfs or ext4 from the GPT.
+--image-layout checks the manifest and reports apfs, ext4 or erofs from the GPT.
 --progress requires the selected disk sequence and the same confirmation on stdin.
 The target must be a whole disk, not a partition.
 On APFS images the system stays read-only and only the ext4 data partition grows.
 On ext4 images the root partition grows.
+On A/B images only the personal volume grows. Use the UEFI installer.
 ALL DATA ON THE TARGET DISK WILL BE DESTROYED.
 HELP
 		exit 0
 		;;
 esac
 
+if [ "$ab_install" = 1 ]; then
+	[ -d /sys/firmware/efi ] || die "Inicie a mídia em modo UEFI para instalar o Seven OS."
+	[ -f /etc/seven/encrypted-install ] || die "Esta mídia não oferece a proteção do volume pessoal."
+	for tool in python3 mkfs.btrfs btrfs mount umount mktemp chmod rmdir; do
+		command -v "$tool" >/dev/null 2>&1 || die "Ferramenta de instalação ausente: $tool"
+	done
+	{ mkfs.btrfs --version >/dev/null && btrfs --version >/dev/null; } ||
+		die "Ferramentas do volume pessoal indisponíveis."
+fi
 if [ -f /etc/seven/encrypted-install ]; then
 	[ -n "$keyfile" ] || die "Use o instalador protegido para criar a senha do volume pessoal."
 	[ -c /dev/mapper/control ] || die "O kernel não disponibilizou o mapeador de volumes."
 	[ ! -e /dev/mapper/seven-install-data ] || die "O volume de destino já está em uso."
-	command -v mkfs.ext4 >/dev/null || die "O formatador ext4 está ausente."
+	[ "$ab_install" = 1 ] || command -v mkfs.ext4 >/dev/null || die "O formatador ext4 está ausente."
 	cryptsetup --version >/dev/null || die "A ferramenta de criptografia está ausente."
 elif [ -n "$keyfile" ]; then
 	die "Esta mídia não oferece instalação protegida."
 fi
 [ "$#" -eq 1 ] || die "specify exactly one target disk."
 [ "$(uname -s)" = Linux ] || die "installation requires Linux."
-for tool in flock lsblk findmnt stat sha256sum sfdisk sync sgdisk parted blockdev blkid e2fsck resize2fs; do
+for tool in flock lsblk findmnt stat sha256sum sfdisk sync sgdisk parted blockdev blkid; do
 	command -v "$tool" >/dev/null 2>&1 || die "missing required tool: $tool"
 done
+if [ -z "$keyfile" ]; then
+	for tool in e2fsck resize2fs; do
+		command -v "$tool" >/dev/null 2>&1 || die "missing required tool: $tool"
+	done
+fi
 if ! "$DD_BIN" --help 2>/dev/null | grep -Fq nocreat; then
 	die "GNU dd is required at $DD_BIN."
 fi
@@ -303,7 +440,9 @@ echo "[Seven Installer] Verifying image checksum..."
 printf '%s  %s\n' "$expected" "$image_fd" | sha256sum -c - || die "installation image checksum failed."
 expand_number="$(writable_partition "$image_fd" image)" || exit 1
 
-if [ -n "$keyfile" ] && [ "$expand_number" != 3 ]; then
+if [ "$expand_number" = 4 ]; then
+	{ [ "$ab_install" = 1 ] && [ -n "$keyfile" ]; } || die "Use a mídia protegida de instalação do sistema A/B."
+elif [ -n "$keyfile" ] && [ "$expand_number" != 3 ]; then
 	die "A imagem protegida exige uma partição de dados separada."
 fi
 
@@ -348,14 +487,18 @@ case "$name" in
 	*) partition="${target}$expand_number" ;;
 esac
 check_target
-check_written_layout
+check_written_layout ready
 [ -b "$partition" ] || die "missing partition device: $partition"
 [ ! -L "$partition" ] || die "refusing linked partition device: $partition"
 partno="$(cat "/sys/class/block/$name/${partition##*/}/partition")" || die "cannot identify writable partition."
 [ "$partno" = "$expand_number" ] || die "unexpected writable partition."
-# Probe the disk directly. A GPT type or cached udev entry cannot prove ext4.
-filesystem="$(env blkid -p -s TYPE -o value "$partition")" || die "cannot identify filesystem on $partition."
-[ "$filesystem" = ext4 ] || die "expected ext4 on $partition."
+if [ "$expand_number" = 4 ]; then
+	blank_volume "$partition" || die "Não foi possível confirmar a partição vazia do volume pessoal."
+else
+	# Probe the disk directly. A GPT type or cached udev entry cannot prove ext4.
+	filesystem="$(env blkid -p -s TYPE -o value "$partition")" || die "cannot identify filesystem on $partition."
+	[ "$filesystem" = ext4 ] || die "expected ext4 on $partition."
+fi
 
 check_target
 progress resize

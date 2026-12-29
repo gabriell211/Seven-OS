@@ -54,7 +54,7 @@ def command_line(archive):
             if path == b"TRAILER!!!":
                 require(size == 0 and not stream.read().strip(b"\0"), "Dados extras após o CPIO.")
                 break
-            if path == b"lib/seven-apfs.cmdline":
+            if path in (b"lib/seven-apfs.cmdline", b"lib/seven-ab.cmdline"):
                 require(command is None and stat.S_ISREG(mode) and 2 <= size <= 2048,
                         "Linha de inicialização inválida ou repetida.")
                 data = read(size)
@@ -64,7 +64,7 @@ def command_line(archive):
             else:
                 stream.seek(size, 1)
             read(-size % 4)
-    require(command is not None, "Faltou /lib/seven-apfs.cmdline no sistema inicial.")
+    require(command is not None, "Faltou /lib/seven-apfs.cmdline ou /lib/seven-ab.cmdline no sistema inicial.")
     return command
 
 

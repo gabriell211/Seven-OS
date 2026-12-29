@@ -112,6 +112,37 @@ class TestService(unittest.TestCase):
         self.assertIn("error", self.inspect())
         self.spawn.assert_not_called()
 
+    def test_ab_requires_uefi_and_protected_media(self):
+        self.layout = "erofs"
+        with patch.object(service, "ab_install", return_value=True):
+            with patch.object(service, "uefi", return_value=False):
+                self.assertIn("UEFI", self.inspect()["error"])
+            with patch.object(service, "uefi", return_value=True):
+                with patch.object(service, "protected", return_value=False):
+                    self.assertIn("error", self.inspect())
+                with patch.object(service, "protected", return_value=True):
+                    for self.layout in ("apfs", "ext4"):
+                        self.assertIn("error", self.inspect())
+                    self.layout = "erofs"
+                    self.assertEqual(self.inspect()["encryption"], "luks2")
+                    self.assertEqual(self.start()["stage"], "failed")
+                    self.assertEqual(self.inspect()["layout"], "erofs")
+                    with patch.object(service, "uefi", return_value=False):
+                        self.assertEqual(self.submit_secret(b"abcdef123456")["stage"], "failed")
+        with patch.object(service, "ab_install", return_value=False):
+            self.assertIn("error", self.inspect())
+        self.spawn.assert_not_called()
+
+    @patch.object(service, "ab_install", return_value=True)
+    @patch.object(service, "uefi", return_value=True)
+    @patch.object(service, "protected", return_value=True)
+    def test_ab_secure_start(self, *_):
+        self.layout = "erofs"
+        self.assertEqual(self.inspect()["layout"], "erofs")
+        self.assertEqual(self.submit_secret(b"abcdef123456")["stage"], "verify")
+        self.assertEqual(self.finished()["stage"], "done")
+        self.assertEqual(self.spawn.call_args.args[0][1], "--progress-encrypted")
+
     @patch.object(service, "protected", return_value=True)
     def test_invalid_password_channel(self, _):
         for secret in (b"", b"a1", b"0"*12, b"a"*20, b"abc def123456",

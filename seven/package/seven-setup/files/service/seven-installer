@@ -39,7 +39,10 @@ def live():
 
 
 def query(*args):
-    result = subprocess.run(args, env=ENV, check=True, timeout=5, stdin=subprocess.DEVNULL,
+    # A/B checks four ranges of a cold optical image. Keep the entire probe
+    # under the client's 30 second deadline even if all queries run slowly.
+    timeout = 12 if args == (HELPER, "--image-layout") and ab_install() else 5
+    result = subprocess.run(args, env=ENV, check=True, timeout=timeout, stdin=subprocess.DEVNULL,
                             stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
     return result.stdout.decode("utf-8", "replace").strip()
 
@@ -124,6 +127,14 @@ def protected():
     return Path("/etc/seven/encrypted-install").is_file()
 
 
+def ab_install():
+    return Path("/etc/seven/ab-install").is_file()
+
+
+def uefi():
+    return Path("/sys/firmware/efi").is_dir()
+
+
 def sealed_secret(fd):
     """Read a complete single write from an anonymous pipe, never a path."""
     if not stat.S_ISFIFO(os.fstat(fd).st_mode):
@@ -156,12 +167,18 @@ def sealed_secret(fd):
 def probe():
     if not live():
         raise Rejected("Inicie o Seven OS pela mídia de instalação.")
+    ab = ab_install()
+    if ab and not uefi():
+        raise Rejected("Reinicie a mídia em modo UEFI para instalar o Seven OS.")
+    if ab and not protected():
+        raise Rejected("Não foi possível confirmar a proteção do volume pessoal.")
     try:
         # This also locates and mounts the live media, before enumerating disks.
         size = int(query(HELPER, "--image-size"))
         identity = media()
         layout = query(HELPER, "--image-layout")
-        if layout not in ("ext4", "apfs") or size != identity[1][2]:
+        if (layout not in ("ext4", "apfs", "erofs") or (layout == "erofs") != ab
+                or size != identity[1][2]):
             raise Rejected("A imagem de instalação não é válida.")
     except (OSError, ValueError, subprocess.SubprocessError) as exc:
         raise Rejected("Verifique a mídia de instalação e o arquivo de verificação.") from exc
@@ -179,7 +196,7 @@ def probe():
         raise Rejected("A mídia de instalação mudou. Atualize a lista.")
     result = {"size": size, "layout": layout, "disks": disks}
     if protected():
-        if layout != "apfs":
+        if layout != ("erofs" if ab else "apfs"):
             raise Rejected("A mídia não contém a base protegida.")
         result["encryption"] = "luks2"
     return result, identity

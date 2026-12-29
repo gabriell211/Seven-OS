@@ -24,7 +24,7 @@ bool delivered = false;
 QVariantList submitted;
 const QByteArray sample = QByteArray(11, '7') + 'A';
 const QString example = QString::fromLatin1(sample);
-const QRegularExpression technicalNames("LUKS|APFS|ext4", QRegularExpression::CaseInsensitiveOption);
+const QRegularExpression technicalNames("LUKS|APFS|ext4|EROFS|Btrfs", QRegularExpression::CaseInsensitiveOption);
 const QByteArray inventory = R"({
  "size":5680000000,"layout":"apfs","disks":[
  {"model":"Samsung SSD 980","path":"/dev/nvme0n1","size":500100000000,"reason":"","serial":"S64A-0129","transport":"NVMe","seq":"12"},
@@ -213,8 +213,20 @@ private slots:
         QVERIFY(!delivered);
     }
 
+    void protectedImageOnly()
+    {
+        advertisedLayout = "erofs";
+        encryption = QString();
+        Setup setup(false, QDBusConnection("unused"));
+        setup.connectInstaller();
+        QCOMPARE(setup.stage(), "failed");
+        QVERIFY(setup.disks().isEmpty());
+        QCOMPARE(attempts, 0);
+    }
+
     void install()
     {
+        advertisedLayout = "erofs";
         Setup setup(false, QDBusConnection("unused"));
         QQmlApplicationEngine engine;
         auto *window = show(engine, &setup);
