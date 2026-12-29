@@ -193,7 +193,7 @@ Window {
             LabelText { text: "Preparar a Steam?"; font.pixelSize: 21; font.bold: true }
             LabelText {
                 Layout.fillWidth: true
-                text: "O Seven vai baixar e instalar as bibliotecas do Debian para jogos de 32 e 64 bits. Reserve 8 GiB livres, além do espaço dos jogos. A instalação do cliente da Valve será confirmada separadamente."
+                text: "O Seven vai baixar e instalar as bibliotecas para jogos de 32 e 64 bits. Reserve 8 GiB livres, além do espaço dos jogos. A instalação do cliente da Valve será confirmada separadamente."
             }
             RowLayout {
                 Layout.alignment: Qt.AlignRight

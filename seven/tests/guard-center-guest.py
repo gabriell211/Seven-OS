@@ -35,7 +35,8 @@ def visible():
     if not center.data:
         return True
     print("SEVEN_CENTER_SHOWN",center.headline.get_text(),flush=True)
-    state.append(center.window.get_mapped() and center.hero_picture.get_pixbuf() is not None)
+    state.append(center.window.get_mapped() and not center.window.get_decorated()
+                 and center.hero_picture.get_pixbuf() is not None)
     GLib.timeout_add_seconds(18, close)
     return False
 def close():

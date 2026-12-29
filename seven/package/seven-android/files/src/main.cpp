@@ -1,3 +1,6 @@
+#include <QLibraryInfo>
+#include <QLocale>
+#include <QTranslator>
 #include "Phone.hpp"
 
 #include <QDBusConnection>
@@ -32,6 +35,13 @@ int main(int argc, char **argv)
     QGuiApplication::setOrganizationName("Seven OS");
     QGuiApplication::setApplicationName("seven-android");
     QGuiApplication app(argc, argv);
+    // Load the system dictionaries for the native controls inside file dialogs.
+    const auto translations = QLibraryInfo::path(QLibraryInfo::TranslationsPath);
+    QTranslator controls, dialogs;
+    if (controls.load(QLocale(), QStringLiteral("qtbase"), QStringLiteral("_"), translations))
+        app.installTranslator(&controls);
+    if (dialogs.load(QLocale(), QStringLiteral("qtdeclarative"), QStringLiteral("_"), translations))
+        app.installTranslator(&dialogs);
     const auto args = app.arguments();
     const bool launch = args.size() == 3 && args.at(1) == "--launch" && Device::validId(args.last());
     if ((!launch && args.size() > 2) || geteuid() == 0) return EXIT_FAILURE;

@@ -1,0 +1,421 @@
+#!/usr/bin/python3 -I
+# SPDX-License-Identifier: MIT
+"""Seven Store for the Debian image. Only the installation worker runs as root."""
+import fcntl
+import json
+import os
+from pathlib import Path
+import pwd
+import re
+import signal
+import socket
+import stat
+import struct
+import subprocess
+import sys
+import threading
+
+# Only a key from this table may select a package. Desktop IDs and Wayland
+# integration packages are fixed here, independent of user preferences.
+APPS = {
+    "libreoffice-writer": ("LibreOffice Writer", "Escreva e formate textos, cartas e relatórios.", "Produtividade", "libreoffice-writer", "libreoffice-gtk3", "libreoffice-l10n-pt-br", "hunspell-pt-br", "hyphen-pt-br"),
+    "libreoffice-calc": ("LibreOffice Calc", "Organize planilhas, fórmulas e gráficos.", "Produtividade", "libreoffice-calc", "libreoffice-gtk3", "libreoffice-l10n-pt-br", "hunspell-pt-br"),
+    "mousepad": ("Mousepad", "Edite textos simples em várias abas.", "Produtividade", "org.xfce.mousepad"),
+    "vlc": ("VLC", "Reproduza vídeos, músicas e transmissões.", "Multimídia", "vlc", "qtwayland5", "vlc-l10n", "qttranslations5-l10n"),
+    "audacity": ("Audacity", "Grave, corte e misture faixas de áudio.", "Multimídia", "audacity"),
+    "mpv": ("mpv", "Assista a vídeos com controles simples e legendas.", "Multimídia", "mpv"),
+    "gimp": ("GIMP", "Retoque fotos e combine imagens em camadas.", "Criação", "gimp"),
+    "inkscape": ("Inkscape", "Desenhe ilustrações vetoriais e logotipos.", "Criação", "org.inkscape.Inkscape"),
+    "krita": ("Krita", "Pinte e ilustre com pincéis digitais.", "Criação", "org.kde.krita", "qtwayland5", "krita-l10n", "qttranslations5-l10n"),
+    "firefox-esr": ("Firefox ESR", "Navegue na web com a edição de suporte prolongado.", "Internet", "firefox-esr", "firefox-esr-l10n-pt-br", "hunspell-pt-br"),
+    "thunderbird": ("Thunderbird", "Reúna contas de e-mail, contatos e calendários.", "Internet", "thunderbird", "thunderbird-l10n-pt-br", "hunspell-pt-br"),
+    "filezilla": ("FileZilla", "Transfira arquivos por FTP, FTPS ou SFTP.", "Internet", "filezilla"),
+    "keepassxc": ("KeePassXC", "Organize suas senhas em um cofre local.", "Utilitários", "org.keepassxc.KeePassXC", "qtwayland5", "qttranslations5-l10n"),
+    "geany": ("Geany", "Edite código e organize projetos de programação.", "Utilitários", "geany"),
+    "galculator": ("Galculator", "Faça contas simples e cálculos científicos.", "Utilitários", "galculator"),
+    "gnome-mines": ("Minas", "Use as pistas para localizar as minas do tabuleiro.", "Jogos", "org.gnome.Mines"),
+    "gnome-sudoku": ("Sudoku", "Complete as grades em diferentes níveis de dificuldade.", "Jogos", "org.gnome.Sudoku"),
+    "gnome-mahjongg": ("Mahjongg", "Combine pares de peças para limpar o tabuleiro.", "Jogos", "org.gnome.Mahjongg"),
+}
+
+RUN = Path("/run/seven-catalog")
+SOCKET = str(RUN / "control.sock")
+CACHE = Path("/var/cache/seven-catalog")
+DESKTOP = Path("/usr/share/applications")
+KEYRING = Path("/usr/share/keyrings/debian-archive-keyring.pgp")
+DPKG_STATUS = Path("/var/lib/dpkg/status")
+ENV = {"PATH": "/usr/sbin:/usr/bin:/sbin:/bin", "HOME": "/root", "LC_ALL": "C",
+       "DEBIAN_FRONTEND": "noninteractive", "DEBIAN_PRIORITY": "critical",
+       "APT_LISTCHANGES_FRONTEND": "none", "NEEDRESTART_MODE": "l"}
+MIB = 1024**2
+LIVE_NOTE = " Na sessão Live, o aplicativo será perdido ao reiniciar."
+OTHER_STORES = ("gnome-software", "gnome-packagekit", "plasma-discover", "discover-notifier",
+                "synaptic", "apper", "gdebi", "software-center", "snap-store", "snapd",
+                "flatpak", "mintinstall", "muon", "appgrid")
+PROTECTED = ("seven", "steam", "wine", "wine64", "wine32", "waydroid", "xwayland", "grub", "linux-image")
+BUSY = "Outra instalação está em andamento. Aguarde a conclusão e tente novamente."
+UNAVAILABLE = "O serviço da Seven Store não respondeu. Reinicie o Seven OS e tente novamente."
+
+
+class Problem(Exception):
+    pass
+
+
+def answer(ok, message):
+    return {"ok": ok, "message": message}
+
+
+def encode(value):
+    return json.dumps(value, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
+
+
+def live():
+    return "seven.live=1" in Path("/proc/cmdline").read_text().split()
+
+
+def app(key):
+    if key not in APPS:
+        raise Problem("Escolha um aplicativo disponível na Seven Store.")
+    return APPS[key]
+
+
+def command(argv, timeout):
+    try:
+        p = subprocess.run(argv, env=ENV, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+                           stderr=subprocess.PIPE, timeout=timeout)
+    except subprocess.TimeoutExpired:
+        raise Problem("Tempo de espera esgotado. Confira a conexão e tente novamente.") from None
+    if p.returncode:
+        detail = p.stderr.decode("utf-8", "replace").lower()
+        if any(s in detail for s in ("could not get lock", "unable to acquire", "is locked")):
+            raise Problem(BUSY)
+        if "no space left" in detail or "not enough free space" in detail:
+            raise Problem("Espaço insuficiente. Libere espaço e tente novamente.")
+        if any(s in detail for s in ("signature", "signed", "certificate", "not valid", "expired",
+                                     "unauthenticated", "hash sum", "public key", "authentication")):
+            raise Problem("Não foi possível autenticar os arquivos do repositório. Confira a data e a hora e tente novamente.")
+        if "dpkg was interrupted" in detail or "dpkg returned an error" in detail:
+            raise Problem("O sistema de pacotes precisa de reparo. Peça ajuda ao administrador antes de continuar.")
+        if any(s in detail for s in ("unmet dependencies", "held broken", "not going to be installed",
+                                     "cannot be installed", "unable to locate", "no installation candidate")):
+            raise Problem("Não há versão compatível deste aplicativo para o sistema atual.")
+        raise Problem("A operação não foi concluída. Confira a conexão com a internet e tente novamente.")
+    return p.stdout.decode("utf-8", "replace")
+
+
+def installed_packages():
+    text = command(["/usr/bin/dpkg-query", "-W", r"-f=${Package}\t${Architecture}\t${Status}\n"], 15)
+    return {name for line in text.splitlines() if line.count("\t") == 2
+            for name, arch, state in [line.split("\t")]
+            if arch in ("amd64", "all") and state.endswith(" ok installed")}
+
+
+def desktop(key):
+    path = DESKTOP / (app(key)[3] + ".desktop")
+    try:
+        info = path.stat()
+        if (path.resolve().is_relative_to("/usr") and stat.S_ISREG(info.st_mode)
+                and info.st_uid == 0 and not info.st_mode & 0o022):
+            return path
+    except (OSError, RuntimeError):
+        pass
+    return None
+
+
+def listing():
+    installed = installed_packages()
+    return {"ok": True, "live": live(), "apps": [
+        {"id": key, "title": value[0], "description": value[1], "category": value[2],
+         "installed": key in installed and desktop(key) is not None}
+        for key, value in APPS.items()]}
+
+
+def launch(key):
+    title = app(key)[0]
+    if os.geteuid() == 0:
+        raise Problem("Abra o aplicativo na sessão gráfica do usuário.")
+    path = desktop(key)
+    if key not in installed_packages() or path is None:
+        raise Problem("O aplicativo não está instalado ou não tem um atalho válido.")
+    env = os.environ.copy()
+    if env.get("WAYLAND_DISPLAY"):
+        env.update(QT_QPA_PLATFORM="wayland", MOZ_ENABLE_WAYLAND="1", SAL_USE_VCLPLUGIN="gtk3")
+    # GIO handles desktop field codes without a shell. Close all pipes so the
+    # graphical child does not keep the store's QProcess open.
+    try:
+        subprocess.run(["/usr/bin/gio", "launch", str(path)], env=env, stdin=subprocess.DEVNULL,
+                       stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                       start_new_session=True, timeout=12, check=True)
+    except (OSError, subprocess.SubprocessError):
+        raise Problem("Não foi possível abrir o aplicativo. Confira a sessão gráfica.") from None
+    return answer(True, f"Abertura de {title} solicitada.")
+
+
+def apt_options():
+    # Retain /etc/apt/apt.conf.d for the administrator's network proxy.
+    # Use only the store's signed sources, pinning, package lists and archives.
+    settings = {
+        "Dir::Etc::sourcelist": RUN / "debian.sources", "Dir::Etc::sourceparts": RUN / "empty",
+        "Dir::Etc::preferences": RUN / "preferences", "Dir::Etc::preferencesparts": RUN / "empty",
+        "Dir::State::lists": CACHE / "lists", "Dir::Cache::archives": CACHE / "archives",
+        "Dir::Cache::pkgcache": "", "Dir::Cache::srcpkgcache": "",
+        "Acquire::Languages": "none", "Acquire::GzipIndexes": "true",
+        "Acquire::https::Verify-Peer": "true", "Acquire::https::Verify-Host": "true",
+        "Acquire::https::AllowRedirect": "false", "Acquire::http::AllowRedirect": "false",
+        "Acquire::AllowInsecureRepositories": "false",
+        "Acquire::AllowDowngradeToInsecureRepositories": "false",
+        "Acquire::Check-Date": "true", "Acquire::Check-Valid-Until": "true",
+        "Acquire::Retries": "2", "Acquire::https::Timeout": "30",
+        "APT::Update::Error-Mode": "any", "APT::Get::AllowUnauthenticated": "false",
+        "APT::Get::allow-downgrades": "false", "APT::Get::allow-remove-essential": "false",
+        "APT::Get::allow-change-held-packages": "false", "APT::Install-Suggests": "false",
+        "DPkg::Lock::Timeout": "15", "Dpkg::Use-Pty": "false", "APT::Color": "false",
+    }
+    return [part for k, v in settings.items() for part in ("-o", f"{k}={v}")]
+
+
+def prepare():
+    info = KEYRING.stat()
+    if not stat.S_ISREG(info.st_mode) or info.st_uid or info.st_mode & 0o022 or not info.st_size:
+        raise Problem("Peça ao administrador para conferir as chaves do repositório assinado.")
+    for name in ("lists", "archives"):
+        (CACHE / name).mkdir(mode=0o755, exist_ok=True)
+    (RUN / "empty").mkdir(mode=0o755, exist_ok=True)
+    sources = ""
+    for path, suites in (("debian", "trixie trixie-updates"), ("debian-security", "trixie-security")):
+        sources += ("Types: deb\n" + f"URIs: https://deb.debian.org/{path}\nSuites: {suites}\n"
+                    "Components: main\nArchitectures: amd64\n" + f"Signed-By: {KEYRING}\n\n")
+    (RUN / "debian.sources").write_text(sources)
+    excluded = " ".join(name + "*" for name in OTHER_STORES)
+    (RUN / "preferences").write_text(f"Package: {excluded}\nPin: version *\nPin-Priority: -1\n")
+
+
+def plan(text, key):
+    refused = "A operação alteraria componentes protegidos do sistema. Nenhuma alteração foi feita."
+    versions = {}
+    configured = set()
+    for row in text.splitlines():
+        if row.startswith(("Remv ", "Purg ")):
+            raise Problem(refused)
+        if row.startswith("Conf "):
+            configured.add(row.split()[1].split(":")[0])
+        if not row.startswith("Inst "):
+            continue
+        match = re.match(r"Inst ([a-z0-9][a-z0-9+.-]*)(?::amd64)? (?:\[([^]]+)\] )?"
+                         r"\(([A-Za-z0-9+.:~-]+) [^)]*\[(?:amd64|all)\]\)", row)
+        if not match:
+            raise Problem(refused)
+        name, old, version = match.groups()
+        if name.startswith(OTHER_STORES) or any(name == p or name.startswith(p + "-") for p in PROTECTED):
+            raise Problem(refused)
+        if old:
+            try:
+                command(["/usr/bin/dpkg", "--compare-versions", old, "le", version], 10)
+            except Problem:
+                raise Problem(refused) from None
+        versions[name] = version
+    if key not in versions or configured.difference(versions):
+        raise Problem("Não foi possível confirmar a instalação. Confira o estado do sistema de pacotes.")
+    return versions
+
+
+def sizes(versions, text):
+    # Use the compressed and unpacked sizes from the authenticated package indices,
+    # not a catalog estimate or a translated APT summary.
+    entries = {}
+    for paragraph in text.split("\n\n"):
+        fields = dict(line.split(": ", 1) for line in paragraph.splitlines()
+                      if ": " in line and not line.startswith(" "))
+        name = fields.get("Package")
+        size = fields.get("Size", "")
+        unpacked = fields.get("Installed-Size", "")
+        if (name in versions and fields.get("Version") == versions[name]
+                and fields.get("Architecture") in ("amd64", "all")
+                and fields.get("Filename", "").startswith(("pool/main/", "pool/updates/main/"))
+                and re.fullmatch("[0-9a-f]{64}", fields.get("SHA256", ""))
+                and size.isdigit() and unpacked.isdigit()):
+            entries[name] = int(size), int(unpacked) * 1024
+    if entries.keys() != versions.keys():
+        raise Problem("Não foi possível validar os pacotes do repositório assinado. Tente novamente mais tarde.")
+    return sum(a for a, b in entries.values()), sum(b for a, b in entries.values())
+
+
+def ram_available():
+    # ramfs reports zero blocks. Reserve headroom for the shell, APT and a
+    # possible in-progress ClamAV startup, discounting memory already charged.
+    for line in Path("/proc/meminfo").read_text().splitlines():
+        if line.startswith("MemAvailable:"):
+            available = int(line.split()[1]) * 1024
+            try:
+                used = int(Path("/sys/fs/cgroup/system.slice/seven-clamd.service/memory.current").read_text())
+            except (OSError, ValueError):
+                used = 0
+            return available - 384*MIB - max(0, 1280*MIB - used)
+    return 0
+
+
+def check_space(download, unpacked, temporary):
+    need = download + unpacked * 5 // 4 + 96*MIB
+    # Both the final partition and the cache must have space. Reserve the
+    # combined amount on shared file systems as well.
+    space = os.statvfs("/")
+    if temporary or space.f_blocks == 0:
+        if ram_available() < need:
+            raise Problem("Memória insuficiente na sessão Live. Instale o Seven OS em disco ou escolha um aplicativo menor.")
+    for path in ("/", "/usr", CACHE):
+        fs = os.statvfs(path)
+        if fs.f_blocks and fs.f_bavail * fs.f_frsize < need:
+            raise Problem(f"Espaço insuficiente. Disponibilize pelo menos {(need+MIB-1)//MIB} MiB e tente novamente.")
+
+
+def dpkg_revision():
+    info = DPKG_STATUS.stat()
+    return info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns, info.st_ctime_ns
+
+
+def install(key):
+    title, _, _, _, *extras = app(key)
+    temporary = live()
+    note = LIVE_NOTE if temporary else ""
+    if key in installed_packages():
+        if desktop(key):
+            return answer(True, f"{title} já está instalado." + note)
+        raise Problem("O pacote está instalado, mas o atalho está ausente. Peça ao administrador para reparar o pacote.")
+    prepare()
+    check_space(48*MIB, 0, temporary)
+    if command(["/usr/bin/dpkg", "--audit"], 30).strip():
+        raise Problem("Há pacotes incompletos. Peça ao administrador para reparar o sistema de pacotes.")
+    options = apt_options()
+    apt = ["/usr/bin/apt-get", *options, "-q"]
+    command([*apt, "update"], 300)
+    requested = ["--no-remove", "--no-upgrade", "--no-install-recommends", "--assume-yes",
+                 "-o", "Dpkg::Options::=--force-confold", "-o", "Dpkg::Options::=--no-force-unsafe-io",
+                 "install", key, *extras]
+    before = dpkg_revision()
+    versions = plan(command([*apt, "--simulate", *requested], 90), key)
+    records = command(["/usr/bin/apt-cache", *options, "show",
+                       *(f"{n}={v}" for n, v in versions.items())], 90)
+    download, unpacked = sizes(versions, records)
+    check_space(download, unpacked, temporary)
+    command([*apt, "--download-only", *requested], 1200)
+    check_space(0, unpacked, temporary)
+    if dpkg_revision() != before:
+        raise Problem("O sistema de pacotes mudou durante o download. Tente novamente.")
+    # The network stage has ended. Never kill dpkg in the middle of a write.
+    # Clients have their own deadline and can reopen the store to see completion.
+    command([*apt, "--no-download", "-o", "APT::Keep-Downloaded-Packages=false", *requested], None)
+    if key not in installed_packages() or desktop(key) is None:
+        raise Problem("A instalação terminou sem um atalho válido. Peça ao administrador para conferir o pacote.")
+    return answer(True, f"{title} foi instalado." + note)
+
+
+def safe_call(operation, *args):
+    try:
+        return operation(*args)
+    except Problem as exc:
+        return answer(False, str(exc))
+    except (OSError, ValueError, subprocess.SubprocessError):
+        return answer(False, "Não foi possível concluir a operação. Confira o sistema de pacotes do Seven OS.")
+
+
+def request(key):
+    app(key)
+    with socket.socket(socket.AF_UNIX, socket.SOCK_SEQPACKET) as peer:
+        try:
+            peer.settimeout(5)
+            peer.connect(SOCKET)
+            if credentials(peer) != 0:
+                raise Problem(UNAVAILABLE)
+            peer.sendall(key.encode("ascii"))
+            peer.settimeout(2100)
+            result = json.loads(peer.recv(8192))
+        except socket.timeout:
+            raise Problem("A instalação demorou mais que o esperado. Aguarde e consulte a Seven Store novamente.") from None
+        except (OSError, ValueError):
+            raise Problem(UNAVAILABLE) from None
+    if not isinstance(result, dict) or type(result.get("ok")) is not bool or not isinstance(result.get("message"), str):
+        raise Problem(UNAVAILABLE)
+    return result
+
+
+def credentials(peer):
+    return struct.unpack("3i", peer.getsockopt(socket.SOL_SOCKET, socket.SO_PEERCRED, 12))[1]
+
+
+def receive(peer, uid):
+    peer.settimeout(3)
+    if credentials(peer) != uid:
+        raise Problem("Instale pela sessão do usuário seven.")
+    raw, _, flags, _ = peer.recvmsg(64, 0)
+    if flags & (socket.MSG_TRUNC | socket.MSG_CTRUNC):
+        raise Problem("Pedido inválido.")
+    key = raw.decode("ascii")
+    app(key)
+    return key
+
+
+def send(peer, result):
+    with peer:
+        try:
+            peer.sendall(encode(result))
+        except OSError:
+            pass  # Closing the store does not cancel an installation.
+
+
+def process(peer, key):
+    result = safe_call(install, key)
+    send(peer, result)
+
+
+def serve():
+    account = pwd.getpwnam("seven")
+    if not account.pw_uid or os.geteuid() != 0:
+        raise Problem("Conta inválida para a Seven Store.")
+    stop = threading.Event()
+    signal.signal(signal.SIGTERM, lambda *_: stop.set())
+    os.umask(0o022)
+    with (RUN / "lock").open("a") as lock, socket.socket(socket.AF_UNIX, socket.SOCK_SEQPACKET) as server:
+        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        Path(SOCKET).unlink(missing_ok=True)
+        server.bind(SOCKET)
+        os.chown(SOCKET, 0, account.pw_gid)
+        os.chmod(SOCKET, 0o660)
+        server.listen(8)
+        server.settimeout(1)
+        worker = None
+        while not stop.is_set():
+            try:
+                peer, _ = server.accept()
+            except socket.timeout:
+                continue
+            try:
+                key = receive(peer, account.pw_uid)
+            except (Problem, OSError, ValueError):
+                send(peer, answer(False, "Pedido inválido. Escolha um aplicativo na Seven Store."))
+                continue
+            if worker and worker.is_alive():
+                send(peer, answer(False, BUSY))
+                continue
+            worker = threading.Thread(target=process, args=(peer, key))
+            worker.start()
+        if worker:
+            worker.join()
+
+
+def main(args):
+    if args == ["list"]:
+        return listing()
+    if len(args) == 2 and args[0] == "launch":
+        return launch(args[1])
+    if len(args) == 2 and args[0] == "install":
+        return request(args[1])
+    return answer(False, "Use seven-catalog list, install ID ou launch ID.")
+
+
+if __name__ == "__main__":
+    if sys.argv[1:] == ["--serve"] and os.geteuid() == 0:
+        serve()
+    else:
+        value = safe_call(main, sys.argv[1:])
+        sys.stdout.buffer.write(encode(value) + b"\n")
+        sys.exit(0 if value["ok"] else 1)

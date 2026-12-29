@@ -44,14 +44,14 @@ def download(path):
     digest = hashlib.sha256()
     with urllib.request.urlopen(URL, timeout=90) as response, path.open("xb") as out:
         if response.geturl() != URL:
-            raise ValueError("Unexpected Debian image redirect")
+            raise ValueError("Unexpected runtime image redirect")
         while block := response.read(1024 * 1024):
             if out.tell() + len(block) > SIZE:
-                raise ValueError("Debian image too large")
+                raise ValueError("runtime image too large")
             digest.update(block)
             out.write(block)
         if out.tell() != SIZE or digest.hexdigest() != SHA256:
-            raise ValueError("Debian image checksum mismatch")
+            raise ValueError("runtime image checksum mismatch")
 
 
 def unpack(path, root):
@@ -103,7 +103,7 @@ def install(root):
     run("dpkg", "--add-architecture", "i386")
     apt = ["apt-get", "-o", "Acquire::https::CAInfo=/run/ca.crt",
            "-o", "Acquire::Retries=3", "-o", "Acquire::Languages=none"]
-    progress("Verificando os repositórios assinados do Debian…")
+    progress("Verificando os repositórios assinados…")
     run(*apt, "update", "--error-on=any")
     progress("Instalando bibliotecas de 32 e 64 bits, vídeo e áudio…")
     run(*apt, "-y", "--no-install-recommends", "install", *PACKAGES)
@@ -134,7 +134,7 @@ def main():
         return 2
     with tempfile.TemporaryDirectory(dir=STATE) as tmp:
         archive, root = Path(tmp) / "base.tar.gz", Path(tmp) / "root"
-        progress("Baixando e verificando a base do Debian…")
+        progress("Baixando e verificando a base de jogos…")
         download(archive)
         unpack(archive, root)
         install(root)

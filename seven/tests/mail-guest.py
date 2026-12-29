@@ -2,6 +2,7 @@
 import os
 from pathlib import Path
 import re
+import secrets
 import signal
 import subprocess
 import tempfile
@@ -37,6 +38,25 @@ with tempfile.TemporaryDirectory() as home:
     finally:
         terminal.terminate()
         terminal.wait(timeout=10)
+    upstream = Path("/usr/share/doc/seven-mail/SHA256SUMS").is_file()
+    if upstream:
+        # Test-only home and keyring. No credentials or user account required.
+        control = Path(home, "keyring")
+        control.mkdir(mode=0o700)
+        os.environ.update(GNOME_KEYRING_CONTROL=str(control), XDG_DATA_HOME=home + "/.local/share")
+        keyring = subprocess.Popen(["/usr/bin/gnome-keyring-daemon", "--foreground",
+                                    "--components=secrets", "--unlock", f"--control-directory={control}"],
+                                   stdin=subprocess.PIPE, stdout=subprocess.DEVNULL)
+        keyring.stdin.write(secrets.token_urlsafe(32).encode())
+        keyring.stdin.close()
+        for _ in range(120):
+            if keyring.poll() is not None:
+                raise RuntimeError("Test keyring stopped")
+            if (control / "control").is_socket():
+                break
+            time.sleep(.25)
+        time.sleep(2)
+        diagnostics = Path(home, ".local/share/seven-mail/Diagnostics/startup.log")
     eml = Path(home, "teste.eml")
     eml.write_bytes(b"From: Seven <test@example.invalid>\r\nSubject: Seven OS\r\n\r\nEmail no Seven OS.")
     for case, arg in (("MAILTO", "mailto:test@example.invalid?subject=Seven%20OS"), ("EML", str(eml))):
@@ -62,7 +82,7 @@ with tempfile.TemporaryDirectory() as home:
         if not pid:
             raise RuntimeError(f"Seven Mail was not launched for {case}")
         print("SEVEN_MAIL_LAUNCHED", case, flush=True)
-        for _ in range(160):
+        for _ in range(600):
             data = debug.read_bytes()[-1000000:]
             if (b"Seven Mail" in data and
                     re.search(rb"wl_surface[@#]\d+\.attach\(wl_buffer", data) and b".commit()" in data):
@@ -73,8 +93,29 @@ with tempfile.TemporaryDirectory() as home:
         else:
             raise RuntimeError("Seven Mail did not present a Wayland buffer")
         print("SEVEN_MAIL_FRAME", case, flush=True)
+        if upstream:
+            for _ in range(420):
+                if diagnostics.exists():
+                    entries = [line for line in diagnostics.read_text().splitlines() if f" pid={pid} " in line]
+                    if any("status=failed" in line for line in entries):
+                        raise RuntimeError("Seven Mail reported a failed initialization stage")
+                    if any("stage=setup_complete status=reached" in line for line in entries):
+                        break
+                if not Path(f"/proc/{pid}").exists():
+                    raise RuntimeError("Mail closed before completing startup")
+                time.sleep(.5)
+            else:
+                raise RuntimeError("Seven Mail setup did not complete in time")
+            print("SEVEN_MAIL_SETUP_OK", case, flush=True)
         time.sleep(11)
         if not Path(f"/proc/{pid}/cmdline").read_bytes():
             raise RuntimeError("Mail exited before the end of the test")
         os.kill(pid, signal.SIGTERM)
+        for _ in range(60):
+            if not Path(f"/proc/{pid}/cmdline").exists():
+                break
+            time.sleep(.25)
         print("SEVEN_MAIL_OK", case, flush=True)
+    if upstream:
+        keyring.terminate()
+        keyring.wait(timeout=20)

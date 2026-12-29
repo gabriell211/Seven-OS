@@ -2,6 +2,7 @@
 # SPDX-License-Identifier: MIT
 """Seven Guard, unprivileged GTK 3 client. All security decisions stay in seven-scan."""
 import json
+import os
 from pathlib import Path
 import subprocess
 import sys
@@ -439,6 +440,9 @@ class Center:
         self.operation = ""
         self.records, self.nav, self.counts, self.scrolls = {}, {}, {}, {}
         self.window = Gtk.Window(title="Seven Guard")
+        # Seven's Wayland compositor draws the title bar and window controls.
+        if os.getenv("XDG_CURRENT_DESKTOP") == "Seven" and os.getenv("WAYLAND_DISPLAY"):
+            self.window.set_decorated(False)
         self.window.set_default_size(1000, 661)
         self.window.set_size_request(620, 395)
         self.window.connect("destroy", self.quit)
@@ -657,7 +661,7 @@ class Center:
 
         engine = card(content, spacing=9, pad=15, style="engine")
         info = add(engine, box(False, 8))
-        for key, title in (("engine", "ClamAV"), ("database", "Assinaturas")):
+        for key, title in (("engine", "Seven Guard"), ("database", "Assinaturas")):
             caption = add(info, label(title, "bold"))
             if key == "database":
                 caption.set_no_show_all(True)
@@ -887,17 +891,12 @@ class Center:
             badge.get_accessible().set_name(title.get_text() + " · " + value)
             set_state(badge, color)
         if data:
-            version = text(data.get("version"), 80)
-            if version and not version.startswith("ClamAV"):
-                version = "ClamAV " + version
-            self.items["engine"][0].set_text(version or "ClamAV")
             info = ""
             info += amount(data["signatures"]) + " assinaturas\n" + date(data["updated"])
             count = data["watched"]
             info += f"  ·  {count} " + ("pasta monitorada" if count == 1 else "pastas monitoradas")
             self.db_info.set_text(info)
         else:
-            self.items["engine"][0].set_text("ClamAV")
             self.db_info.set_text("Aguardando dados do mecanismo.")
 
 

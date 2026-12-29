@@ -1,0 +1,30 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="342" height="188" viewBox="0 0 342 188">
+  <defs>
+    <linearGradient id="glass" x1=".15" y1="0" x2=".9" y2="1">
+      <stop stop-color="#cefeff" stop-opacity=".45"/>
+      <stop offset=".55" stop-color="#8adfff" stop-opacity=".17"/>
+      <stop offset="1" stop-color="#357eed" stop-opacity=".2"/>
+    </linearGradient>
+    <radialGradient id="shade">
+      <stop stop-color="#082354" stop-opacity=".5"/>
+      <stop offset="1" stop-color="#082354" stop-opacity="0"/>
+    </radialGradient>
+  </defs>
+  <ellipse cx="173" cy="163" rx="88" ry="12" fill="url(#shade)"/>
+  <g transform="rotate(-19 172 94)" stroke="#c0fff6" fill="none">
+    <ellipse cx="172" cy="94" rx="166" ry="69" opacity=".22"/>
+    <ellipse cx="172" cy="94" rx="145" ry="49" opacity=".45"/>
+    <circle cx="34" cy="69" r="3" fill="#fff" stroke="none"/>
+  </g>
+  <g fill="url(#glass)" stroke="#ddffff" stroke-opacity=".5">
+    <rect x="102" y="34" width="108" height="108" rx="29" transform="rotate(-22 156 88)"/>
+    <rect x="112" y="29" width="120" height="120" rx="31" transform="rotate(-6 172 89)"/>
+    <rect x="76" y="129" width="22" height="22" rx="6" transform="rotate(23 87 140)"/>
+    <rect x="257" y="28" width="27" height="27" rx="7" transform="rotate(30 270 41)"/>
+  </g>
+  <path d="m75 44 3 8 8 3-8 3-3 8-3-8-8-3 8-3Zm201 68 3 10 10 3-10 3-3 10-3-10-10-3 10-3Z" fill="#bafff0"/>
+  <g fill="#cbfffc">
+    <circle cx="112" cy="20" r="2.6"/><circle cx="299" cy="86" r="2.3"/>
+    <circle cx="250" cy="149" r="2.2"/><circle cx="36" cy="110" r="1.5"/>
+  </g>
+</svg>

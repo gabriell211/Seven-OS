@@ -34,6 +34,15 @@ function(add_seven_app target qml_file)
     if(target STREQUAL "seven-games")
         target_sources(${target} PRIVATE src/Steam.cpp src/Steam.hpp)
         target_compile_definitions(${target} PRIVATE SEVEN_GAMES)
+    elseif(target STREQUAL "seven-store")
+        target_sources(${target} PRIVATE src/Catalog.cpp src/Catalog.hpp)
+        target_compile_definitions(${target} PRIVATE SEVEN_STORE)
+        file(GLOB store_icons CONFIGURE_DEPENDS "store-icons/*.svg")
+        qt_add_resources(${target} "seven_store_art"
+            PREFIX "/seven/store"
+            BASE "store-icons"
+            FILES ${store_icons}
+        )
     endif()
 
     target_compile_definitions(${target} PRIVATE

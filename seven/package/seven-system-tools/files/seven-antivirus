@@ -139,7 +139,7 @@ def engine(command, fd=None):
             answer.extend(part)
             if b'\0' in answer:
                 return bytes(answer).split(b'\0', 1)[0].decode('utf8', 'replace')
-        raise OSError('Resposta incompleta do ClamAV')
+        raise OSError('Resposta incompleta do mecanismo')
 
 def heartbeat():
     while True:
@@ -167,7 +167,7 @@ def heartbeat():
         with lock:
             if current['engine'] != stats['engine']:
                 event('info' if current['engine'] else 'warning',
-                      'ClamAV conectado.' if current['engine'] else 'ClamAV indisponível. Verificações pendentes.')
+                      'Verificação disponível.' if current['engine'] else 'Verificação indisponível. Verificações pendentes.')
             stats.update(current)
             (engine_up.set if current['engine'] else engine_up.clear)()
         time.sleep(6)
@@ -214,7 +214,7 @@ def inspect(fd, path):
         with open('/proc/self/fd/%d' % fd, 'rb') as source:
             answer = engine(b'FILDES', source.fileno())
     except OSError:
-        return 2, 'ClamAV indisponível ou tempo de verificação excedido.'
+        return 2, 'Mecanismo indisponível ou tempo de verificação excedido.'
     if answer.endswith(' FOUND'):
         verdict = answer.split(': ', 1)[-1][:-6]
         if verdict.startswith(('Heuristics.Limits.Exceeded', 'Heuristics.Encrypted')):
@@ -538,7 +538,7 @@ def dispatch(action, arg, fds):
             worker = threading.Thread(target=update, daemon=True)
         else:
             if not stats['engine']:
-                return result('Aguarde o ClamAV iniciar.', 2)
+                return result('Aguarde o Seven Guard iniciar.', 2)
             start = Path(arg) if action == 'scan' else HOME
             if not allowed(start):
                 return result('Selecione um caminho da sua pasta pessoal.', 2)

@@ -76,7 +76,7 @@ subprocess.run(["setpriv", "--reuid=seven", "--regid=seven", "--init-groups", "-
                check=True, timeout=240)
 subprocess.run(["setpriv", "--reuid=seven", "--regid=seven", "--init-groups", "--no-new-privs",
                 "dbus-run-session", "--", "/usr/bin/python3", "-I", "-u", "/usr/libexec/seven-mail-qa"],
-               check=True, timeout=360)
+               check=True, timeout=1100)
 if Path("/usr/bin/seven-scan").exists():
     print("SEVEN_AV_QA_START", flush=True)
     subprocess.run(["setpriv", "--reuid=seven", "--regid=seven", "--init-groups", "--no-new-privs",

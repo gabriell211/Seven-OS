@@ -1,5 +1,5 @@
 [Unit]
-Description=Seven Guard • Atualizar assinaturas do ClamAV
+Description=Seven Guard • Atualizar assinaturas
 After=network-online.target seven-clamd.service systemd-sysusers.service
 Wants=network-online.target
 

@@ -6,25 +6,33 @@ import QtQuick.Dialogs as Dialogs
 
 Window {
     id: root
-    width: 860
-    height: 636
-    minimumWidth: 590
-    minimumHeight: 380
+    width: 1040; height: 685
+    minimumWidth: 590; minimumHeight: 380
     visible: true
     title: "Seven Store"
-    color: light ? "#f7f9fc" : "#0f172b"
+    color: light ? "#f2f5fa" : "#0f172b"
 
     readonly property bool light: SevenSystem.lightTheme
     readonly property color accent: SevenSystem.accent
-    readonly property color ink: light ? "#172338" : "#f4f7ff"
-    readonly property color muted: light ? "#51627b" : "#b6c5e0"
-    readonly property color line: light ? "#d9e1ed" : "#324467"
+    readonly property color ink: light ? "#16243c" : "#f4f7ff"
+    readonly property color muted: light ? "#50617a" : "#b5c5de"
+    readonly property color line: light ? "#dce4ef" : "#2a3a59"
     readonly property color surface: light ? "#ffffff" : "#192640"
-    readonly property bool compact: width < 690 || height < 510
-    readonly property int margin: compact ? 14 : 22
-    readonly property var catalog: [
+    readonly property color highlight: light ? "#075d67" : accent
+    readonly property color warning: light ? "#8a4512" : "#ffcb89"
+    readonly property bool compact: width < 850 || height < 540
+    readonly property int gap: compact ? 12 : 20
+    readonly property bool busy: Catalog.operation !== ""
+    readonly property bool installing: Catalog.operation === "install"
+    readonly property bool dialogOpen: confirm.visible || installer.visible || download.visible
+    readonly property var categories: [
+        ["Produtividade", "edit"], ["Multimídia", "play"], ["Criação", "palette"],
+        ["Internet", "globe"], ["Utilitários", "grid"], ["Jogos", "star"]
+    ]
+    readonly property var nativeApps: [
         { title: "Seven Browser", description: "Navegue na web e organize seus favoritos.", command: "seven-browser" },
         { title: "Seven Mail", description: "Leia e escreva e-mails ou abra arquivos .eml.", command: "seven-mail" },
+        { title: "Seven Guard", description: "Confira o antivírus, a quarentena e o firewall.", command: "seven-guard" },
         { title: "Jogos", description: "Prepare a Steam e acesse sua biblioteca de jogos.", command: "seven-games" },
         { title: "Seven Android", description: "Abra APKs em janelas do Seven OS.", command: "seven-android" },
         { title: "Arquivos", description: "Encontre pastas e abra arquivos e programas.", command: "seven-files" },
@@ -32,41 +40,107 @@ Window {
         { title: "Terminal", description: "Execute comandos e scripts.", command: "seven-terminal" },
         { title: "Monitor do Sistema", description: "Acompanhe o uso de CPU, memória e disco.", command: "seven-monitor" }
     ]
+    property string page: Catalog.available ? "Descobrir" : "Seven OS"
+    property int featuredIndex: 0
+    property string notice: ""
+    property bool failed: false
+    readonly property string query: normalize(search.text)
+    readonly property var items: {
+        const store = Catalog.apps
+        let list
+        if (page === "Descobrir") list = query ? store.concat(nativeApps) : store
+        else if (page === "Seven OS") list = nativeApps
+        else if (page === "Instalados") list = store.concat(nativeApps).filter(app => installed(app))
+        else list = store.filter(app => app.category === page)
+        return !query ? list : list.filter(app => normalize([app.title, app.description, app.id || "",
+                                                               app.category || "Seven OS"].join(" ")).includes(query))
+    }
+    readonly property var highlights: ["vlc", "inkscape", "libreoffice-writer"].map(
+        id => Catalog.apps.find(app => app.id === id)).filter(app => !!app)
+    readonly property var featured: highlights[featuredIndex] || null
+    readonly property bool showFeature: page === "Descobrir" && !query && !!featured && width >= 720 && height >= 510
 
     function normalize(value) {
         return value.trim().toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "")
     }
-    function notify(message) {
-        notice.text = message
-        dismiss.restart()
+    function glyph(name, white) {
+        return "qrc:/seven/icons/" + name + (light && !white ? "-dark" : "") + ".svg"
     }
-    function launch(app) {
-        if (app && SevenSystem.launch(app.command)) notify("Abrindo " + app.title + "…")
+    function icon(app) {
+        return app.command ? "qrc:/seven/icons/" + app.command + ".svg" : "qrc:/seven/store/" + app.id + ".svg"
     }
-    function openCurrent() {
-        if (!apps.currentItem) return
-        if (apps.currentItem.installed) launch(apps.currentItem.modelData)
-        else notify("Aplicativo não instalado.")
+    function installed(app) {
+        if (app.command === "seven-guard") return Catalog.guardAvailable
+        return app.command ? SevenSystem.isInstalled(app.command) : app.installed
+    }
+    function actionable(app) { return app.command ? installed(app) : !busy }
+    function actionText(app) {
+        if (app.command) return installed(app) ? "Abrir" : "Ausente"
+        if (app.id === Catalog.currentId) return installing ? "Instalando…" : "Abrindo…"
+        return app.installed ? "Abrir" : "Instalar"
+    }
+    function notify(message, error) {
+        dismiss.stop()
+        failed = !!error
+        notice = message
+        if (message && !error) dismiss.restart()
+    }
+    function choose(app) {
+        if (!app || !actionable(app)) return
+        if (app.command) {
+            if (SevenSystem.launch(app.command)) notify("Abrindo " + app.title + "…")
+        } else if (app.installed) {
+            Catalog.launch(app.id)
+        } else {
+            download.app = app
+            download.open()
+        }
+    }
+    function selectPage(name) {
+        search.clear()
+        page = name
+        grid.currentIndex = items.length ? 0 : -1
+        grid.positionViewAtBeginning()
     }
     function selectInstaller() {
-        dismiss.stop()
-        installer.open()
+        if (SevenSystem.wineInstalled) installer.open()
+        else notify("O Wine ou o instalador local não está disponível nesta imagem.", true)
     }
     function focusSearch() {
         search.forceActiveFocus()
         search.selectAll()
     }
 
-    Shortcut { sequence: "Ctrl+F"; enabled: !confirm.visible && !installer.visible; onActivated: root.focusSearch() }
-    Shortcut {
-        sequence: "Ctrl+O"
-        enabled: SevenSystem.wineInstalled && !confirm.visible && !installer.visible
-        onActivated: root.selectInstaller()
+    Component.onCompleted: if (Catalog.available) Catalog.refresh()
+    onClosing: close => {
+        if (installing) {
+            close.accepted = false
+            showMinimized()
+        }
+    }
+    Shortcut { sequence: "Ctrl+F"; enabled: !root.dialogOpen; onActivated: root.focusSearch() }
+    Shortcut { sequence: "Ctrl+O"; enabled: !root.dialogOpen; onActivated: root.selectInstaller() }
+    Shortcut { sequence: "F5"; enabled: Catalog.available && !root.busy && !root.dialogOpen; onActivated: Catalog.refresh() }
+    Timer { id: dismiss; interval: 4800; onTriggered: root.notice = "" }
+    Connections {
+        target: SevenSystem
+        function onOperationFailed(message) { root.notify(message, true) }
+    }
+    Connections {
+        target: Catalog
+        function onAppsChanged() {
+            if (root.featuredIndex >= root.highlights.length) root.featuredIndex = 0
+        }
+        function onResult(operation, success, message) {
+            if (!success) root.notify(message, true)
+            else if (operation === "install") root.notify(message || "Aplicativo instalado.")
+            else if (operation === "launch") root.notify(message || "Abrindo aplicativo…")
+            else if (root.failed) root.notify("")
+        }
     }
 
     component Caption: Text {
         color: root.ink
-        font.family: "Cantarell"
         font.pixelSize: 14
         textFormat: Text.PlainText
         elide: Text.ElideRight
@@ -76,197 +150,496 @@ Window {
     component ActionButton: AbstractButton {
         id: action
         property bool primary: false
-        implicitWidth: Math.max(90, label.implicitWidth + 30)
+        property bool white: false
+        implicitWidth: label.implicitWidth + 30
         implicitHeight: 35
         hoverEnabled: true
+        opacity: enabled ? 1 : 0.64
         Keys.onReturnPressed: clicked()
         background: Rectangle {
-            radius: 9
-            color: !action.enabled ? "transparent"
-                : action.primary ? (action.down ? Qt.darker(root.accent, 1.12)
-                    : action.hovered ? Qt.lighter(root.accent, 1.1) : root.accent)
-                : Qt.alpha(root.accent, action.down ? 0.34 : action.hovered ? 0.26 : 0.13)
-            border.color: action.visualFocus ? root.ink : action.enabled && !action.primary ? Qt.alpha(root.accent, 0.42) : "transparent"
-            border.width: action.visualFocus ? 2 : 1
+            radius: 10
+            color: action.white ? "#f2faff" : action.primary ? root.accent
+                 : Qt.alpha(root.accent, action.hovered ? .23 : .13)
+            border.color: action.visualFocus ? (action.white ? root.accent : root.ink) : "transparent"
+            border.width: 2
+            opacity: action.down ? .78 : action.hovered ? .9 : 1
         }
         contentItem: Caption {
             id: label
             text: action.text
             font.weight: Font.DemiBold
             horizontalAlignment: Text.AlignHCenter
-            color: action.enabled ? (action.primary ? "#0a1122" : root.light ? root.ink : root.accent) : root.muted
+            color: action.primary || action.white ? "#0e2239" : root.ink
+        }
+    }
+
+    component IconButton: AbstractButton {
+        id: action
+        required property string symbol
+        property bool white: false
+        implicitWidth: 34; implicitHeight: 34
+        hoverEnabled: true
+        Accessible.name: text
+        ToolTip.visible: hovered
+        ToolTip.text: text
+        ToolTip.delay: 600
+        padding: 8
+        Keys.onReturnPressed: clicked()
+        opacity: enabled ? 1 : .45
+        background: Rectangle {
+            color: action.hovered || action.visualFocus ? "#30a2bddf"
+                 : action.white ? "#1affffff" : "transparent"
+            radius: 10
+            border.color: action.visualFocus ? root.accent : "transparent"
+        }
+        contentItem: Image {
+            source: root.glyph(action.symbol, action.white)
+            sourceSize: Qt.size(40, 40)
+            fillMode: Image.PreserveAspectFit
+        }
+    }
+
+    component Nav: AbstractButton {
+        id: nav
+        required property string symbol
+        readonly property bool active: text === root.page
+        width: rail.width - 20
+        height: sections.rowHeight
+        hoverEnabled: true
+        Accessible.name: text
+        Accessible.selected: active
+        onClicked: root.selectPage(text)
+        Keys.onReturnPressed: clicked()
+        background: Rectangle {
+            color: nav.active ? Qt.alpha(root.accent, root.light ? .21 : .15)
+                : nav.hovered || nav.visualFocus ? Qt.alpha(root.ink,.06) : "transparent"
+            radius: 10
+            border.color: nav.visualFocus ? root.accent : "transparent"
+        }
+        contentItem: Item {
+            Image {
+                x: 12; width: 18; height: width
+                anchors.verticalCenter: parent.verticalCenter
+                source: root.glyph(nav.symbol, false)
+                sourceSize: Qt.size(40, 40)
+            }
+            Caption {
+                x: 40
+                anchors.verticalCenter: parent.verticalCenter
+                text: nav.text
+                color: nav.active ? root.highlight : root.ink
+                font.weight: nav.active ? Font.DemiBold : Font.Normal
+                font.pixelSize: root.compact ? 13 : 14
+            }
+        }
+    }
+
+    Rectangle {
+        id: rail
+        width: root.compact ? 161 : 190
+        height: parent.height
+        color: root.light ? "#ffffff" : "#111d34"
+        Rectangle { width: 1; height: parent.height; anchors.right: parent.right; color: root.line }
+        Row {
+            id: brand
+            x: 15; y: root.compact ? 13 : 19
+            spacing: 9
+            Image {
+                width: root.compact ? 30 : 34; height: width
+                source: "qrc:/seven/icons/seven-store.svg"
+                sourceSize: Qt.size(80, 80)
+            }
+            Caption {
+                anchors.verticalCenter: parent.verticalCenter
+                text: root.title
+                font.bold: true
+                font.pixelSize: root.compact ? 17 : 19
+            }
+        }
+        Flickable {
+            id: navigation
+            anchors.top: brand.bottom; anchors.topMargin: root.gap
+            anchors.bottom: windowsButton.top; anchors.bottomMargin: 10
+            width: parent.width
+            clip: true
+            contentWidth: width; contentHeight: sections.height
+            boundsBehavior: Flickable.StopAtBounds
+            ScrollBar.vertical: ScrollBar {}
+            Column {
+                id: sections
+                x: 10; spacing: root.height < 455 ? 1 : 3
+                readonly property int rowHeight: Math.max(26, Math.min(root.compact ? 36 : 40,
+                    Math.floor((navigation.height - (categoryLabel.visible ? categoryLabel.height : 0)
+                                - spacing * (categoryLabel.visible ? 9 : 8)) / 9)))
+                Nav { symbol: "home"; text: "Descobrir"; visible: Catalog.available }
+                Nav { symbol: "check"; text: "Instalados"; visible: Catalog.available }
+                Nav { symbol: "apps"; text: "Seven OS" }
+                Caption {
+                    id: categoryLabel
+                    visible: Catalog.available && root.height >= 455
+                    height: root.compact ? 38 : 48
+                    leftPadding: 12; topPadding: 8
+                    text: "CATEGORIAS"; color: root.muted
+                    font.pixelSize: 11; font.weight: Font.DemiBold; font.letterSpacing: 1.2
+                }
+                Repeater {
+                    model: Catalog.available ? root.categories : []
+                    Nav {
+                        required property var modelData
+                        text: modelData[0]; symbol: modelData[1]
+                    }
+                }
+            }
+        }
+        AbstractButton {
+            id: windowsButton
+            x: 10; width: parent.width - 20; height: 60
+            anchors.bottom: parent.bottom; anchors.bottomMargin: 12
+            text: "Apps Windows"
+            Accessible.name: "Escolher instalador Windows .exe ou .msi com Wine"
+            hoverEnabled: true
+            ToolTip.visible: hovered; ToolTip.delay: 500
+            ToolTip.text: "Instalar com Wine  ·  Ctrl+O"
+            onClicked: root.selectInstaller()
+            Keys.onReturnPressed: clicked()
+            background: Rectangle {
+                radius: 12
+                color: Qt.alpha("#4295ff", windowsButton.hovered ? .22 : .12)
+                border.color: windowsButton.visualFocus ? root.accent : Qt.alpha("#4c94e8",.26)
+            }
+            contentItem: Row {
+                leftPadding: root.compact ? 9 : 12; spacing: 8
+                Rectangle {
+                    anchors.verticalCenter: parent.verticalCenter
+                    width: 24; height: width
+                    radius: 7
+                    color: "#2964ba"
+                    Image {
+                        anchors.centerIn: parent
+                        source: "qrc:/seven/icons/windows.svg"
+                        width: 17; height: width
+                        sourceSize: Qt.size(40, 40)
+                    }
+                }
+                Column {
+                    anchors.verticalCenter: parent.verticalCenter
+                    spacing: 2
+                    Caption { text: windowsButton.text; font.pixelSize: 13; font.weight: Font.DemiBold }
+                    Caption { text: "Instalar com Wine"; color: root.muted; font.pixelSize: 12 }
+                }
+            }
+        }
+    }
+
+    component Spotlight: Rectangle {
+        radius: 19
+        gradient: Gradient {
+            orientation: Gradient.Horizontal
+            GradientStop { position: 0; color: "#153160" }
+            GradientStop { position: 1; color: ["#0f727b", "#5842a1", "#1d64a3"][root.featuredIndex] || "#126183" }
+        }
+        border.color: "#35658c"
+        Item {
+            width: Math.min(342, parent.width * .42, parent.height * 1.88)
+            height: width * 188 / 342
+            anchors.right: parent.right
+            anchors.verticalCenter: parent.verticalCenter
+            Image {
+                anchors.fill: parent
+                source: "qrc:/seven/store/spotlight.svg"
+                sourceSize: Qt.size(684, 376)
+            }
+            Image {
+                anchors.centerIn: parent
+                anchors.horizontalCenterOffset: parent.width * .04
+                width: parent.width * .32; height: width
+                rotation: 10
+                source: root.featured ? root.icon(root.featured) : ""
+                sourceSize: Qt.size(232, 232)
+            }
+        }
+        Column {
+            x: root.compact ? 20 : 25
+            width: parent.width * .6 - x
+            anchors.verticalCenter: parent.verticalCenter
+            spacing: 4
+            Caption {
+                text: "EM DESTAQUE"
+                font.pixelSize: 11; font.weight: Font.Bold; font.letterSpacing: 1.5
+                color: "#99f7ed"
+            }
+            Caption {
+                width: parent.width
+                text: root.featured ? root.featured.title : ""
+                font.pixelSize: root.compact ? 24 : 28
+                font.bold: true
+                color: "#ffffff"
+            }
+            Caption {
+                width: parent.width
+                text: root.featured ? root.featured.description : ""
+                wrapMode: Text.WordWrap; maximumLineCount: 2
+                font.pixelSize: root.compact ? 13 : 14
+                color: "#e0edff"
+            }
+            Row {
+                topPadding: 10; spacing: 8
+                ActionButton {
+                    white: true
+                    text: root.featured ? root.actionText(root.featured) : ""
+                    Accessible.name: root.featured ? text + " " + root.featured.title : ""
+                    enabled: !!root.featured && root.actionable(root.featured)
+                    onClicked: root.choose(root.featured)
+                }
+                Item { width: 4; height: 1 }
+                IconButton {
+                    symbol: "back"; text: "Destaque anterior"; white: true
+                    visible: root.highlights.length > 1
+                    onClicked: root.featuredIndex = (root.featuredIndex + root.highlights.length - 1) % root.highlights.length
+                }
+                IconButton {
+                    symbol: "forward"; text: "Próximo destaque"; white: true
+                    visible: root.highlights.length > 1
+                    onClicked: root.featuredIndex = (root.featuredIndex + 1) % root.highlights.length
+                }
+            }
         }
     }
 
     ColumnLayout {
-        anchors.fill: parent
-        anchors.margins: root.margin
-        spacing: root.compact ? 9 : 14
+        anchors.left: rail.right; anchors.right: parent.right
+        anchors.top: parent.top; anchors.bottom: parent.bottom
+        anchors.margins: root.gap; anchors.bottomMargin: 3
+        spacing: root.compact ? 10 : 15
+
         RowLayout {
             Layout.fillWidth: true
-            spacing: 12
-            Image {
-                source: "qrc:/seven/icons/seven-store.svg"
-                sourceSize: Qt.size(96, 96)
-                Layout.preferredWidth: root.compact ? 36 : 44
-                Layout.preferredHeight: Layout.preferredWidth
-            }
-            Caption {
-                Layout.fillWidth: true
-                text: root.title
-                font.pixelSize: root.compact ? 21 : 25
-                font.bold: true
-            }
+            Layout.rightMargin: 10
+            spacing: 10
             TextField {
                 id: search
-                Layout.preferredWidth: Math.min(root.width * 0.45, 355)
-                Layout.preferredHeight: 39
-                leftPadding: 40
-                rightPadding: 34
+                Layout.fillWidth: true
+                Layout.preferredWidth: 525
+                Layout.maximumWidth: 525
+                Layout.preferredHeight: 40
+                leftPadding: 41; rightPadding: 38
                 focus: true
-                placeholderText: "Pesquisar aplicativos"
+                placeholderText: root.page === "Descobrir" ? "Pesquisar aplicativos" : "Pesquisar em " + root.page
                 Accessible.name: placeholderText
                 selectByMouse: true
                 color: root.ink
-                selectionColor: root.accent
-                selectedTextColor: "#0a1122"
+                selectionColor: root.accent; selectedTextColor: "#0a1122"
                 placeholderTextColor: root.muted
-                font.family: "Cantarell"
                 font.pixelSize: 14
                 background: Rectangle {
                     color: root.surface
                     border.color: search.activeFocus ? root.accent : root.line
-                    radius: 11
+                    radius: 12
                 }
                 Image {
-                    anchors.left: parent.left
-                    anchors.leftMargin: 13
-                    anchors.verticalCenter: parent.verticalCenter
-                    source: "qrc:/seven/icons/search" + (root.light ? "-dark" : "") + ".svg"
+                    x: 14; anchors.verticalCenter: parent.verticalCenter
+                    source: root.glyph("search", false)
                     sourceSize: Qt.size(40, 40)
                     width: 18; height: 18
                 }
-                AbstractButton {
+                IconButton {
                     visible: search.text.length > 0
-                    text: "Limpar pesquisa"
-                    anchors.right: parent.right
+                    symbol: "close"; text: "Limpar pesquisa"
+                    anchors.right: parent.right; anchors.rightMargin: 4
                     anchors.verticalCenter: parent.verticalCenter
-                    width: 32; height: 32
-                    padding: 8
-                    contentItem: Image {
-                        source: "qrc:/seven/icons/close" + (root.light ? "-dark" : "") + ".svg"
-                        sourceSize: Qt.size(32, 32)
-                    }
                     onClicked: { search.clear(); root.focusSearch() }
                 }
-                onAccepted: root.openCurrent()
-                Keys.onDownPressed: if (apps.count) apps.forceActiveFocus(Qt.TabFocusReason)
+                onTextChanged: {
+                    grid.currentIndex = root.items.length ? 0 : -1
+                    grid.positionViewAtBeginning()
+                }
+                onAccepted: root.choose(root.items[0])
+                Keys.onDownPressed: if (grid.count) grid.forceActiveFocus(Qt.TabFocusReason)
                 Keys.onEscapePressed: clear()
             }
-        }
-
-        RowLayout {
-            Layout.fillWidth: true
-            Layout.topMargin: root.compact ? 2 : 6
+            Item { Layout.fillWidth: true }
             Caption {
-                Layout.fillWidth: true
-                text: search.text.trim() ? "Resultados da busca" : "Aplicativos do sistema"
-                font.pixelSize: root.compact ? 16 : 18
-                font.bold: true
-            }
-            Caption {
-                text: apps.count === 1 ? "1 aplicativo" : apps.count + " aplicativos"
+                visible: Catalog.available && root.width > 715
+                text: Catalog.live ? "Sessão Live" : "Catálogo"
+                color: Catalog.live ? root.warning : root.muted
                 font.pixelSize: 13
-                color: root.muted
+            }
+            IconButton {
+                visible: Catalog.available
+                text: "Atualizar catálogo  ·  F5"; symbol: "reload"
+                enabled: !root.busy
+                onClicked: Catalog.refresh()
             }
         }
 
-        ListView {
-            id: apps
+        Rectangle {
+            id: status
+            Layout.fillWidth: true
+            Layout.preferredHeight: Math.max(51, statusLabel.implicitHeight + 24)
+            visible: root.busy || !!root.notice
+            color: root.failed && !root.busy ? Qt.alpha("#fa9850",.13) : Qt.alpha(root.accent,.11)
+            radius: 11
+            Accessible.role: Accessible.AlertMessage
+            Accessible.name: statusLabel.text
+            Caption {
+                id: statusLabel
+                x: 14; width: parent.width - (root.busy ? 28 : 57)
+                anchors.verticalCenter: parent.verticalCenter
+                font.pixelSize: 13
+                color: root.failed && !root.busy ? root.warning : root.ink
+                text: {
+                    if (!root.busy) return root.notice
+                    if (Catalog.operation === "list") return "Consultando o catálogo local…"
+                    const app = Catalog.apps.find(item => item.id === Catalog.currentId)
+                    const name = app ? app.title : "o aplicativo"
+                    return root.installing ? "Instalando " + name + "… Você pode minimizar a loja." : "Abrindo " + name + "…"
+                }
+                maximumLineCount: root.compact ? 3 : 5
+                wrapMode: Text.Wrap
+            }
+            ProgressBar {
+                anchors.left: parent.left; anchors.right: parent.right
+                anchors.leftMargin: 12; anchors.rightMargin: 12
+                anchors.bottom: parent.bottom; anchors.bottomMargin: 4
+                height: 4
+                visible: root.busy
+                indeterminate: root.busy
+            }
+            IconButton {
+                visible: !root.busy
+                text: "Fechar aviso"; symbol: "close"
+                anchors.right: parent.right; anchors.rightMargin: 6
+                anchors.verticalCenter: parent.verticalCenter
+                onClicked: root.notify("")
+            }
+        }
+
+        GridView {
+            id: grid
             Layout.fillWidth: true
             Layout.fillHeight: true
             clip: true
-            spacing: height < 240 ? 3 : root.compact ? 4 : 7
-            readonly property int rowHeight: Math.max(28,
-                Math.min(90, Math.floor((height - spacing * (root.catalog.length - 1)) / root.catalog.length)))
-            readonly property string query: root.normalize(search.text)
-            model: root.catalog.filter(app => root.normalize(app.title + " " + app.description).includes(query))
-            onModelChanged: currentIndex = count > 0 ? 0 : -1
+            readonly property int columns: width >= 1000 ? 3 : width >= 651 ? 2 : 1
+            readonly property int heroHeight: !root.showFeature ? 0 : root.compact ? 165
+                                                : Math.max(148, Math.min(181, root.height - 465))
+            readonly property int headingHeight: !root.showFeature ? 44 : root.height < 635 ? 47 : 59
+            readonly property int rowSpace: height - heroHeight - headingHeight + 7
+            cellWidth: Math.floor(width / columns)
+            cellHeight: Math.max(108, Math.min(124, Math.floor(rowSpace / Math.max(1, Math.floor(rowSpace / 108)))))
+            boundsBehavior: Flickable.StopAtBounds
+            keyNavigationEnabled: true
+            model: root.items
             ScrollBar.vertical: ScrollBar {}
-            Keys.onReturnPressed: root.openCurrent()
-            Keys.onEnterPressed: root.openCurrent()
+            Keys.onReturnPressed: root.choose(root.items[currentIndex])
+            Keys.onEnterPressed: root.choose(root.items[currentIndex])
             Keys.onEscapePressed: { search.clear(); root.focusSearch() }
             Keys.onPressed: event => {
-                if (event.key === Qt.Key_Up && currentIndex === 0) {
+                if (event.key === Qt.Key_Up && currentIndex < columns) {
                     root.focusSearch()
                     event.accepted = true
                 }
             }
-            delegate: Rectangle {
-                id: appRow
-                required property var modelData
-                required property int index
-                readonly property bool installed: SevenSystem.isInstalled(modelData.command)
-                readonly property bool selected: ListView.isCurrentItem && apps.activeFocus
-                width: apps.width - (apps.contentHeight > apps.height ? 12 : 0)
-                height: apps.rowHeight
-                radius: 12
-                color: hover.hovered || selected ? Qt.tint(root.surface, Qt.alpha(root.accent, 0.07)) : root.surface
-                border.color: selected ? root.accent : root.line
-                Accessible.role: Accessible.ListItem
-                Accessible.name: modelData.title + ". " + modelData.description
-                HoverHandler { id: hover }
-                ToolTip.visible: hover.hovered && apps.rowHeight < 54
-                ToolTip.delay: 600
-                ToolTip.text: modelData.description
-                TapHandler {
-                    onTapped: {
-                        apps.currentIndex = appRow.index
-                        apps.forceActiveFocus(Qt.MouseFocusReason)
-                    }
+            header: Column {
+                width: grid.width - 10
+                // Wait for the actual header layout when the catalog arrives.
+                onHeightChanged: if (root.showFeature) Qt.callLater(function() { grid.positionViewAtBeginning() })
+                Spotlight {
+                    visible: root.showFeature
+                    width: parent.width
+                    height: grid.heroHeight
                 }
                 RowLayout {
-                    anchors.fill: parent
-                    anchors.leftMargin: root.compact ? 11 : 16
-                    anchors.rightMargin: anchors.leftMargin
-                    spacing: root.compact ? 12 : 16
-                    Image {
-                        source: "qrc:/seven/icons/" + appRow.modelData.command + ".svg"
-                        sourceSize: Qt.size(104, 104)
-                        Layout.preferredWidth: Math.min(50, Math.floor(appRow.height * 0.63))
-                        Layout.preferredHeight: Layout.preferredWidth
-                    }
-                    ColumnLayout {
+                    width: parent.width
+                    height: grid.headingHeight
+                    Caption {
                         Layout.fillWidth: true
-                        spacing: 2
-                        Caption {
-                            Layout.fillWidth: true
-                            text: appRow.modelData.title
-                            font.pixelSize: root.compact ? 15 : 16
-                            font.bold: true
-                        }
-                        Caption {
-                            Layout.fillWidth: true
-                            visible: apps.rowHeight >= 54
-                            text: appRow.modelData.description
-                            color: root.muted
-                            font.pixelSize: 13
-                        }
+                        text: root.query ? "Resultados da busca" : root.page === "Descobrir" ? "Todos os aplicativos" : root.page
+                        font.pixelSize: root.compact ? 18 : 20; font.bold: true
                     }
-                    ActionButton {
-                        Layout.preferredHeight: Math.min(35, apps.rowHeight - 6)
-                        enabled: appRow.installed
-                        text: enabled ? "Abrir" : "Ausente"
-                        Accessible.name: enabled ? "Abrir " + appRow.modelData.title : appRow.modelData.title + " não instalado"
-                        onClicked: root.launch(appRow.modelData)
+                    Caption {
+                        text: grid.count === 1 ? "1 aplicativo" : grid.count + " aplicativos"
+                        color: root.muted
+                        font.pixelSize: 13
                     }
                 }
             }
-
+            delegate: AbstractButton {
+                id: tile
+                required property var modelData
+                required property int index
+                readonly property bool selected: GridView.isCurrentItem && grid.activeFocus
+                readonly property bool installed: root.installed(modelData)
+                width: grid.cellWidth - 10; height: grid.cellHeight - 10
+                hoverEnabled: true
+                enabled: root.actionable(modelData)
+                focusPolicy: Qt.NoFocus
+                text: root.actionText(modelData)
+                Accessible.name: text + " " + modelData.title
+                Accessible.description: modelData.description
+                onClicked: {
+                    grid.currentIndex = index
+                    root.choose(modelData)
+                }
+                background: Rectangle {
+                    radius: 15
+                    color: tile.hovered ? Qt.tint(root.surface, Qt.alpha(root.accent,.065)) : root.surface
+                    border.color: tile.selected || tile.hovered ? root.accent : root.line
+                }
+                contentItem: Item {
+                    Image {
+                        id: tileIcon
+                        x: 14; y: 13
+                        width: 43; height: width
+                        sourceSize: Qt.size(98, 98)
+                        source: root.icon(tile.modelData)
+                        visible: tileIcon.status !== Image.Error
+                    }
+                    Image {
+                        visible: tileIcon.status === Image.Error
+                        anchors.fill: tileIcon
+                        source: visible ? "qrc:/seven/icons/seven-store.svg" : ""
+                        sourceSize: Qt.size(96, 96)
+                    }
+                    Caption {
+                        x: 67; y: 13
+                        width: badge.x - x - 6
+                        text: tile.modelData.title
+                        font.pixelSize: tile.width < 342 ? 14 : 16
+                        font.bold: true
+                    }
+                    Caption {
+                        x: 67; y: 36
+                        width: badge.x - x - 4
+                        text: tile.modelData.category || "Seven OS"
+                        font.pixelSize: 12; color: root.muted
+                    }
+                    Rectangle {
+                        id: badge
+                        anchors.right: parent.right; anchors.rightMargin: 13
+                        y: 18; height: 31; width: Math.max(67, actionLabel.implicitWidth + 24)
+                        radius: 10
+                        color: tile.installed ? Qt.alpha(root.accent,.13) : tile.enabled ? root.accent : root.line
+                        Caption {
+                            id: actionLabel
+                            anchors.centerIn: parent
+                            text: tile.text; font.pixelSize: 13; font.weight: Font.DemiBold
+                            color: !tile.enabled ? root.muted : tile.installed ? root.highlight : "#102238"
+                        }
+                    }
+                    Caption {
+                        x: 16; y: 63; width: parent.width - 32
+                        text: tile.modelData.description
+                        font.pixelSize: 13; color: root.muted
+                        maximumLineCount: 2
+                        wrapMode: Text.WordWrap
+                    }
+                }
+            }
             Column {
+                visible: !grid.count && !root.busy
                 anchors.centerIn: parent
-                visible: apps.count === 0
-                spacing: 7
+                width: parent.width
+                spacing: 8
                 Caption {
                     anchors.horizontalCenter: parent.horizontalCenter
                     text: "Nenhum aplicativo encontrado"
@@ -274,68 +647,74 @@ Window {
                     font.bold: true
                 }
                 Caption {
-                    text: "Tente outro termo ou limpe a pesquisa."
+                    anchors.horizontalCenter: parent.horizontalCenter
+                    text: root.query ? "Tente outro termo ou limpe a pesquisa." : "Consulte outra categoria ou atualize o catálogo."
                     color: root.muted
-                }
-            }
-        }
-
-        Rectangle {
-            Layout.fillWidth: true
-            Layout.preferredHeight: root.compact ? 76 : 101
-            radius: 15
-            gradient: Gradient {
-                orientation: Gradient.Horizontal
-                GradientStop { position: 0; color: root.light ? "#e2edff" : "#1b3754" }
-                GradientStop { position: 1; color: root.light ? "#e5f5f3" : "#14313d" }
-            }
-            border.color: root.light ? "#c0d9ed" : "#28506b"
-            RowLayout {
-                anchors.fill: parent
-                anchors.leftMargin: root.compact ? 12 : 18
-                anchors.rightMargin: anchors.leftMargin
-                spacing: root.compact ? 12 : 16
-                Rectangle {
-                    Layout.preferredWidth: root.compact ? 40 : 54
-                    Layout.preferredHeight: Layout.preferredWidth
-                    radius: root.compact ? 12 : 16
-                    color: "#2964ba"
-                    Image {
-                        anchors.centerIn: parent
-                        width: parent.width * 0.64
-                        height: width
-                        source: "qrc:/seven/icons/windows.svg"
-                        sourceSize: Qt.size(72, 72)
-                    }
-                }
-                ColumnLayout {
-                    Layout.fillWidth: true
-                    spacing: 3
-                    Caption { text: "Aplicativos do Windows"; font.pixelSize: root.compact ? 15 : 17; font.bold: true }
-                    Caption {
-                        Layout.fillWidth: true
-                        text: SevenSystem.wineInstalled
-                            ? "Abra um instalador .exe ou .msi com o Wine. A compatibilidade varia por programa."
-                            : "O Wine ou o instalador local não está disponível nesta imagem."
-                        wrapMode: Text.Wrap
-                        color: root.muted
-                        font.pixelSize: 13
-                    }
-                }
-                ActionButton {
-                    text: "Escolher instalador"
-                    enabled: SevenSystem.wineInstalled
-                    primary: true
-                    ToolTip.visible: hovered
-                    ToolTip.text: "Selecionar arquivo local    ·    Ctrl+O"
-                    ToolTip.delay: 600
-                    onClicked: root.selectInstaller()
                 }
             }
         }
     }
 
+    Dialog {
+        id: download
+        property var app: null
+        modal: true; focus: true
+        closePolicy: Popup.CloseOnEscape
+        anchors.centerIn: parent
+        width: Math.min(root.width - 36, 477)
+        padding: root.compact ? 16 : 22
+        background: Rectangle { color: root.surface; radius: 17; border.color: root.line }
+        header: Item {}
+        contentItem: ColumnLayout {
+            spacing: 13
+            RowLayout {
+                spacing: 12
+                Image {
+                    source: download.app ? root.icon(download.app) : ""
+                    sourceSize: Qt.size(108, 108)
+                    Layout.preferredWidth: 47; Layout.preferredHeight: 47
+                }
+                ColumnLayout {
+                    Layout.fillWidth: true; spacing: 2
+                    Caption {
+                        text: download.app ? "Instalar " + download.app.title + "?" : ""
+                        font.pixelSize: 20; font.bold: true
+                        Layout.fillWidth: true
+                    }
+                    Caption {
+                        text: download.app ? download.app.category + "  ·  " + download.app.id : ""
+                        color: root.muted; font.pixelSize: 13
+                        Layout.fillWidth: true
+                    }
+                }
+            }
+            Caption {
+                Layout.fillWidth: true; text: download.app ? download.app.description : ""
+                wrapMode: Text.WordWrap; maximumLineCount: 3
+            }
+            Caption {
+                Layout.fillWidth: true; color: root.muted
+                text: "A Seven Store vai baixar o aplicativo e suas dependências de um repositório assinado. É necessário acesso à internet."
+                wrapMode: Text.WordWrap
+            }
+            Caption {
+                Layout.fillWidth: true; visible: Catalog.live
+                text: "Nesta sessão Live, o aplicativo será perdido ao reiniciar."
+                color: root.warning
+                wrapMode: Text.WordWrap
+            }
+            RowLayout {
+                Layout.alignment: Qt.AlignRight; spacing: 9
+                ActionButton { id: cancelDownload; text: "Cancelar"; onClicked: download.reject() }
+                ActionButton { text: "Baixar e instalar"; primary: true; enabled: !root.busy; onClicked: download.accept() }
+            }
+        }
+        onOpened: cancelDownload.forceActiveFocus(Qt.TabFocusReason)
+        onAccepted: if (app) Catalog.install(app.id)
+    }
     Dialogs.FileDialog {
+        acceptLabel: "Abrir"
+        rejectLabel: "Cancelar"
         id: installer
         title: "Escolha o instalador"
         fileMode: Dialogs.FileDialog.OpenFile
@@ -383,28 +762,4 @@ Window {
         }
     }
 
-    Connections {
-        target: SevenSystem
-        function onOperationFailed(message) { root.notify(message) }
-    }
-
-    Rectangle {
-        visible: dismiss.running
-        anchors.horizontalCenter: parent.horizontalCenter
-        anchors.bottom: parent.bottom
-        anchors.bottomMargin: root.margin
-        width: Math.min(root.width - 50, notice.implicitWidth + 36)
-        height: notice.height + 22
-        radius: 10
-        color: root.surface
-        border.color: root.accent
-        Caption {
-            id: notice
-            anchors.centerIn: parent
-            width: parent.width - 36
-            wrapMode: Text.Wrap
-            maximumLineCount: 4
-        }
-    }
-    Timer { id: dismiss; interval: 4500 }
 }

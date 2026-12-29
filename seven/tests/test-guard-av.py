@@ -1,6 +1,7 @@
 #!/usr/bin/python3
 """Local safety invariants, independent of the OS and a signature subscription."""
 import ast
+import errno
 import os
 from pathlib import Path
 import re
@@ -14,6 +15,24 @@ from unittest.mock import patch
 SRC = Path(__file__).resolve().parents[1]/'package/seven-system-tools/files'
 
 class GuardTests(unittest.TestCase):
+    def test_restricted_execguard_traversal(self):
+        api = runpy.run_path(str(SRC/'seven-execguard'))['main'].__globals__
+        (self.home/'docs').mkdir()
+        (self.home/'alias').symlink_to(self.home/'docs')
+        parent = os.open(self.home, api['DIRECTORY'])
+        self.addCleanup(os.close, parent)
+        with patch.object(api['libc'], 'syscall', side_effect=OSError(errno.ENOSYS, 'filtered')):
+            fd = api['open_child'](parent, 'docs')
+            self.addCleanup(os.close, fd)
+            self.assertEqual(os.fstat(fd).st_ino, (self.home/'docs').stat().st_ino)
+            for component in ('..', '.', 'alias', '/tmp', 'docs/..', ''):
+                with self.assertRaises(OSError):
+                    api['open_child'](parent, component)
+            with patch.dict(api, mount_id=lambda handle: 1 if handle == parent else 2):
+                with self.assertRaises(OSError) as problem:
+                    api['open_child'](parent, 'docs')
+                self.assertEqual(problem.exception.errno, errno.EXDEV)
+
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory()
         self.addCleanup(self.temp.cleanup)

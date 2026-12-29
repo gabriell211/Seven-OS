@@ -1,0 +1,118 @@
+#!/usr/bin/python3 -I
+"""Wait for the desktop Secret Service before opening the unmodified Seven Mail."""
+import os
+import sys
+
+import gi
+from gi.repository import Gio, GLib
+
+NAME = "org.freedesktop.secrets"
+ROOT = "/org/freedesktop/secrets"
+SERVICE = "org.freedesktop.Secret.Service"
+COLLECTION = "org.freedesktop.Secret.Collection"
+PROMPT = "org.freedesktop.Secret.Prompt"
+MAIL = "/usr/libexec/seven-mail/seven-mail"
+
+
+class KeyringError(Exception):
+    pass
+
+
+def call(bus, path, interface, method, signature, *args):
+    return bus.call_sync(
+        NAME, path, interface, method, GLib.Variant(signature, args), None,
+        Gio.DBusCallFlags.NONE, 20000, None
+    ).unpack()
+
+
+def property_value(bus, path, interface, key):
+    return call(bus, path, "org.freedesktop.DBus.Properties", "Get", "(ss)", interface, key)[0]
+
+
+def prompt(bus, path):
+    if path == "/":
+        return
+    loop = GLib.MainLoop()
+    dismissed = None
+
+    def completed(_bus, _sender, _path, _iface, _name, parameters, _data):
+        nonlocal dismissed
+        dismissed = parameters.get_child_value(0).get_boolean()
+        loop.quit()
+
+    # Subscribe first so even a prompt resolved immediately cannot be missed.
+    token = bus.signal_subscribe(
+        NAME, PROMPT, "Completed", path, None, Gio.DBusSignalFlags.NONE, completed, None
+    )
+    try:
+        call(bus, path, PROMPT, "Prompt", "(s)", "")
+        timeout = GLib.timeout_add_seconds(180, loop.quit)
+        loop.run()
+        if dismissed is None:
+            try:
+                call(bus, path, PROMPT, "Dismiss", "()")
+            except GLib.Error:
+                pass
+            raise KeyringError("O tempo para abrir o cofre terminou. Abra o Seven Mail novamente.")
+        GLib.source_remove(timeout)
+        if dismissed:
+            raise KeyringError("A abertura do cofre foi cancelada. Para tentar de novo, abra o Seven Mail.")
+    finally:
+        bus.signal_unsubscribe(token)
+
+
+def default_collection(bus):
+    return call(bus, ROOT, SERVICE, "ReadAlias", "(s)", "default")[0]
+
+
+def prepare_keyring(bus):
+    path = default_collection(bus)
+    if path == "/":
+        # A missing alias may also mean an existing vault needs to be reselected.
+        collections = property_value(bus, ROOT, SERVICE, "Collections")
+        if any(item != ROOT + "/collection/session" for item in collections):
+            raise KeyringError("Escolha o cofre existente como padrão antes de abrir o Seven Mail.")
+        properties = {COLLECTION + ".Label": GLib.Variant("s", "Seven Mail")}
+        _, request = call(bus, ROOT, SERVICE, "CreateCollection", "(a{sv}s)", properties, "default")
+        prompt(bus, request)
+        path = default_collection(bus)
+    if path in ("/", ROOT + "/collection/session"):
+        raise KeyringError("O cofre permanente está indisponível. Verifique o cofre padrão e tente de novo.")
+    if property_value(bus, path, COLLECTION, "Locked"):
+        _, request = call(bus, ROOT, SERVICE, "Unlock", "(ao)", [path])
+        prompt(bus, request)
+    if default_collection(bus) != path or property_value(bus, path, COLLECTION, "Locked"):
+        raise KeyringError("O cofre continua indisponível. Desbloqueie o cofre padrão e tente de novo.")
+
+
+def warn(message):
+    print("Seven Mail — " + message, file=sys.stderr)
+    gi.require_version("Gtk", "3.0")
+    from gi.repository import Gtk
+    if Gtk.init_check()[0]:
+        dialog = Gtk.MessageDialog(
+            message_type=Gtk.MessageType.WARNING, buttons=Gtk.ButtonsType.CLOSE,
+            text="Não foi possível abrir o Seven Mail"
+        )
+        dialog.format_secondary_text(message)
+        dialog.run()
+        dialog.destroy()
+
+
+def main():
+    GLib.set_prgname("seven-mail")
+    GLib.set_application_name("Seven Mail")
+    try:
+        prepare_keyring(Gio.bus_get_sync(Gio.BusType.SESSION, None))
+        os.execv(MAIL, ["/usr/bin/seven-mail", *sys.argv[1:]])
+    except KeyringError as error:
+        warn(str(error))
+    except GLib.Error:
+        warn("O serviço de cofres não respondeu. Encerre a sessão, entre novamente e tente abrir o Seven Mail.")
+    except OSError:
+        warn("Verifique se o Seven Mail está instalado corretamente.")
+    return 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())

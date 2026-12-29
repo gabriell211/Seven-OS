@@ -1,5 +1,5 @@
 [Unit]
-Description=Seven Guard • ClamAV
+Description=Seven Guard • Verificação de arquivos
 After=local-fs.target systemd-sysusers.service
 StartLimitIntervalSec=0
 

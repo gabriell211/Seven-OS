@@ -20,10 +20,14 @@ Item {
     readonly property var toplevel: client ? client.toplevel : null
     readonly property string clientIcon: toplevel && typeof SevenIcons !== "undefined"
                                          ? SevenIcons.iconFor(toplevel, SevenIcons.revision) : ""
-    // Wine and Waydroid multi-window clients draw their own caption and
-    // controls. Keep their committed size unless they request server decoration.
-    readonly property bool clientFrame: !!toplevel && toplevel.decorationMode !== XdgToplevel.ServerSideDecoration
-                                       && (/\.exe$/i.test(toplevel.appId) || /^waydroid\..+/i.test(toplevel.appId))
+    // The GTK windows of Mail and the system keyring prompt include
+    // their own title bar and transparent shadow in the committed surface.
+    readonly property bool gtkFrame: !!toplevel && toplevel.decorationMode !== XdgToplevel.ServerSideDecoration
+                                     && (toplevel.appId === "seven-mail" || toplevel.appId === "gcr-prompter")
+    // Wine and Waydroid also provide their own caption and controls.
+    readonly property bool clientFrame: gtkFrame || (!!toplevel && toplevel.decorationMode !== XdgToplevel.ServerSideDecoration
+                                                    && (/\.exe$/i.test(toplevel.appId)
+                                                        || /^waydroid\..+/i.test(toplevel.appId)))
     readonly property bool nativeSize: clientFrame && !expanded && view.width > 0 && view.height > 0
     readonly property string caption: toplevel ? (toplevel.title || toplevel.appId || "Aplicativo") : ""
     readonly property string appKey: {
@@ -71,7 +75,7 @@ Item {
         onPressedChanged: if (pressed && !frame.current) frame.host.activate(frame)
     }
     Repeater {
-        model: frame.expanded ? 0 : 4
+        model: frame.expanded || frame.gtkFrame ? 0 : 4
         delegate: Rectangle {
             required property int index
             x: -1 - index * 3
@@ -147,6 +151,7 @@ Item {
     Rectangle {
         y: titleBar.height
         height: parent.height - y; width: parent.width
+        visible: !frame.gtkFrame
         color: frame.host.light ? "#edf2fa" : "#101827"
     }
     ShellSurfaceItem {

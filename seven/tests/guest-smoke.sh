@@ -145,7 +145,21 @@ as_seven() {
 systemctl is-active --quiet seven-guard.service
 systemctl is-active --quiet seven-guard-control.service
 systemctl is-active --quiet seven-guard-watch.service
-as_seven /usr/bin/seven-mail --version
+if [ -f /usr/share/doc/seven-mail/SHA256SUMS ]; then
+    as_seven /usr/bin/sha256sum -c /usr/share/doc/seven-mail/SHA256SUMS
+    echo "SEVEN_MAIL_RELEASE_OK $mode"
+else
+    as_seven /usr/bin/seven-mail --version
+fi
+if [ -x /usr/bin/seven-catalog ]; then
+    systemctl is-active --quiet seven-catalog.service
+    as_seven /usr/bin/seven-catalog list | /usr/bin/python3 -I -c '
+import json,sys
+data = json.load(sys.stdin)
+assert data["ok"] and len(data["apps"]) >= 18
+assert {"galculator", "vlc", "gimp"} <= {a["id"] for a in data["apps"]}
+print("SEVEN_STORE_OK", len(data["apps"]))'
+fi
 as_seven /usr/bin/python3 -I - <<'PY'
 from gi.repository import Gio
 for association in ("x-scheme-handler/mailto", "message/rfc822"):

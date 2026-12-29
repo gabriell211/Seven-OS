@@ -53,7 +53,7 @@ if [ -x /usr/bin/seven-scan ]; then
     if /usr/bin/seven-scan --json status | /usr/bin/python3 -I -c '
 import json, sys
 s=json.load(sys.stdin)
-print("Seven Guard • ClamAV",s.get("version") or "iniciando", "•", s.get("watched",0),"pastas")
+print("Seven Guard •", "ativo" if s.get("engine") else "iniciando", "•", s.get("watched",0),"pastas")
 sys.exit(0 if all(s.get(k) for k in ("engine","realtime","behavior","gate")) and s.get("database") == "official" else 1)
 '; then
         ok "Antivírus e monitoramento"

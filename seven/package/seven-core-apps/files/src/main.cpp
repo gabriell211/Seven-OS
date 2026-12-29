@@ -1,5 +1,11 @@
+#include <QLibraryInfo>
+#include <QLocale>
+#include <QTranslator>
 #ifdef SEVEN_GAMES
 #include "Steam.hpp"
+#endif
+#ifdef SEVEN_STORE
+#include "Catalog.hpp"
 #endif
 #include "FileModel.hpp"
 #include "SystemInfo.hpp"
@@ -51,6 +57,13 @@ int main(int argc, char *argv[])
     QCoreApplication::setApplicationName(QStringLiteral(SEVEN_APP_NAME));
 
     QGuiApplication app(argc, argv);
+    // Load the system dictionaries for the native controls inside file dialogs.
+    const auto translations = QLibraryInfo::path(QLibraryInfo::TranslationsPath);
+    QTranslator controls, dialogs;
+    if (controls.load(QLocale(), QStringLiteral("qtbase"), QStringLiteral("_"), translations))
+        app.installTranslator(&controls);
+    if (dialogs.load(QLocale(), QStringLiteral("qtdeclarative"), QStringLiteral("_"), translations))
+        app.installTranslator(&dialogs);
     app.setFont(QFont(QStringLiteral("Cantarell")));
     if (useSharedMemory()) {
         QQuickWindow::setSceneGraphBackend(QStringLiteral("software"));
@@ -64,7 +77,13 @@ int main(int argc, char *argv[])
 #ifdef SEVEN_GAMES
     Steam steam;
 #endif
+#ifdef SEVEN_STORE
+    Catalog catalog;
+#endif
     QQmlApplicationEngine engine;
+#ifdef SEVEN_STORE
+    engine.rootContext()->setContextProperty(QStringLiteral("Catalog"), &catalog);
+#endif
 #ifdef SEVEN_GAMES
     engine.rootContext()->setContextProperty(QStringLiteral("Steam"), &steam);
 #endif

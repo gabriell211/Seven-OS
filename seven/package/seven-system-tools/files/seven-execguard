@@ -61,11 +61,37 @@ def initialize():
     return group
 
 
+def mount_id(fd):
+    with open(f'/proc/self/fdinfo/{fd}', encoding='ascii') as fields:
+        for line in fields:
+            if line.startswith('mnt_id:'):
+                return int(line.partition(':')[2])
+    raise OSError(errno.EIO, 'Mount ID unavailable')
+
+
 def open_child(parent, name):
+    if not name or '/' in name or name in ('.', '..'):
+        raise OSError(errno.EINVAL, 'Expected one directory entry')
     # openat2: resolve beneath the pinned parent, no symlinks or bind mounts.
     resolve_no_xdev, resolve_no_symlinks, resolve_beneath = 1, 4, 8
     how = (ctypes.c_uint64 * 3)(DIRECTORY, 0, resolve_no_xdev | resolve_no_symlinks | resolve_beneath)
-    return checked(libc.syscall(437, parent, os.fsencode(name), how, ctypes.sizeof(how)))
+    try:
+        return checked(libc.syscall(437, parent, os.fsencode(name), how, ctypes.sizeof(how)))
+    except OSError as exc:
+        # RestrictSUIDSGID can return ENOSYS for openat2. Keep that sandbox
+        # and open exactly one component relative to the pinned directory.
+        if exc.errno != errno.ENOSYS:
+            raise
+    fd = os.open(name, DIRECTORY, dir_fd=parent)
+    try:
+        # Compare mount IDs, including bind mounts of the same filesystem,
+        # before scanning the child or attaching any kernel mark.
+        if mount_id(fd) != mount_id(parent):
+            raise OSError(errno.EXDEV, 'Different mount')
+        return fd
+    except BaseException:
+        os.close(fd)
+        raise
 
 
 def mark(group, fd, operation):

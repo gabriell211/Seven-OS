@@ -52,6 +52,8 @@ Window {
         }
     }
     Dialogs.FileDialog {
+        acceptLabel: "Abrir"
+        rejectLabel: "Cancelar"
         id: picker
         title: "Escolher aplicativo Android"
         nameFilters: ["Pacote Android (*.apk *.APK)", "Todos os arquivos (*)"]

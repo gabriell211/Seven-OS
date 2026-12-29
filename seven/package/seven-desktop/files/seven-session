@@ -6,6 +6,15 @@ export XDG_SESSION_TYPE=wayland
 export XDG_CURRENT_DESKTOP=Seven
 export BROWSER="${BROWSER:-/usr/bin/seven-browser}"
 export HOME="${HOME:-/home/seven}"
+export LANG="${LANG:-pt_BR.UTF-8}"
+case "$LANG" in pt_BR*) export LANGUAGE=pt_BR:pt ;; esac
+
+# The compositor starts after its session bus. Give the bus-activated
+# keyring prompt the same display as the applications it serves.
+if command -v dbus-update-activation-environment >/dev/null 2>&1; then
+    dbus-update-activation-environment WAYLAND_DISPLAY=wayland-0 GDK_BACKEND=wayland \
+        XDG_RUNTIME_DIR XDG_CURRENT_DESKTOP XDG_SESSION_TYPE HOME LANG LANGUAGE || :
+fi
 
 children=""
 
