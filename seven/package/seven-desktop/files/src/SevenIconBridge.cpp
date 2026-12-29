@@ -150,13 +150,14 @@ QString SevenIconBridge::windowProduct(QObject *object, const QString &appId) co
         QFile cmdline(proc + "cmdline");
         if (!cmdline.open(QIODevice::ReadOnly)) return {};
         const auto label = cmdline.read(128).split('\0').value(0);
+        if (label == "seven-x11-python3-full") return "python3-full";
         if (label == "seven-x11-anydesk") return "anydesk";
         if (label == "seven-x11-teamviewer") return "teamviewer";
         if (label == "seven-x11-seven-desk") return "seven-desk";
         return {};
     }
     if (executable.endsWith("/Xwayland")) {
-        // Only the three private displays created by seven-win-x11 --native.
+        // Only the private displays created by seven-win-x11 --native.
         // Read the option value, never the authority file or its contents.
         QFile cmdline(proc + "cmdline");
         if (!cmdline.open(QIODevice::ReadOnly)) return "xwayland";
@@ -164,7 +165,7 @@ QString SevenIconBridge::windowProduct(QObject *object, const QString &appId) co
         const auto auth = args.indexOf("-auth");
         if (auth < 0 || auth + 1 >= args.size()) return "xwayland";
         static const QRegularExpression path(QStringLiteral(
-            R"(/seven-x11-(anydesk|teamviewer|seven-desk)-[a-zA-Z0-9_-]{6,32}/\.Xauthority\z)"));
+            R"(/seven-x11-(anydesk|teamviewer|seven-desk|python3-full)-[a-zA-Z0-9_-]{6,32}/\.Xauthority\z)"));
         const auto match = path.match(QString::fromUtf8(args.at(auth + 1)));
         return match.hasMatch() ? QStringLiteral("xwayland:") + match.captured(1) : QStringLiteral("xwayland");
     }

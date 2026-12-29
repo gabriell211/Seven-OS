@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=Python 3
+GenericName=Editor IDLE
+Comment=Escreva e execute programas em Python
+TryExec=/usr/bin/idle
+Exec=/usr/bin/seven-catalog launch python3-full
+Icon=seven-python
+Categories=Development;IDE;
+Terminal=false
+StartupWMClass=idle

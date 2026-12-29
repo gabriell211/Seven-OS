@@ -7,11 +7,11 @@ const sections = {
         color: "#2662bb",
         apps: {
             "nodejs": ["", "node js node.js javascript npm gerenciador de pacotes"],
-            "python-win": ["", "python 3 python3 windows wine interpretador scripts ambientes virtuais venv pip idle"],
+            "python3-full": ["", "python linux python 3 linux python3 linux nativo interpretador scripts ambientes virtuais venv pip idle cabeçalhos"],
             "build-essential": ["", "c++ cpp g++ gcc compilador c mais mais make"],
             "cargo": ["", "rust rustc compilador gerenciador de pacotes"],
             "golang-go": ["Go", "go golang compilador"],
-            "default-jdk": ["JDK", "java javac openjdk compilador"],
+            "default-jdk": ["", "java javac openjdk compilador"],
             "php-cli": ["PHP", "php interpretador scripts"],
             "ruby-full": ["Rb", "ruby interpretador gems"],
             "lua5.4": ["Lua", "lua interpretador scripts"],

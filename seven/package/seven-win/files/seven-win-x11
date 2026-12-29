@@ -20,6 +20,8 @@ BRIDGE = Path("/usr/libexec/seven-x11/xwayland-satellite")
 
 def product_for(program):
     # This is a display hint. Only fixed, known names enter the temporary path.
+    if program == "/usr/bin/idle":
+        return "python3-full"
     if program == "/usr/bin/anydesk":
         return "anydesk"
     if program == "/opt/teamviewer/tv_bin/script/teamviewer":

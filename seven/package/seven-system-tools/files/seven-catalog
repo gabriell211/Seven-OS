@@ -50,6 +50,8 @@ APPS = {
 # The package name selects the program. No command or path comes from the client.
 # Entries contain a title, a description, a program in /usr/bin and fixed extras.
 DEV = {
+    "python3-full": ("Python 3", "Python nativo para Linux com pip, venv, IDLE e cabeçalhos.", "idle",
+                     "python3-pip", "python3-dev", "idle", "python-is-python3"),
     "git": ("Git", "Gerencie versões, branches e repositórios de código.", "git"),
     "build-essential": ("C e C++", "Compile programas com GCC, G++, Make e bibliotecas de desenvolvimento.", "g++"),
     "cargo": ("Rust e Cargo", "Compile projetos em Rust e gerencie suas dependências com Cargo.", "cargo", "rustc", "gcc", "libc6-dev"),
@@ -99,6 +101,7 @@ DEV = {
     "rustfmt": ("rustfmt", "Formate arquivos de código em Rust.", "rustfmt"),
 }
 DEV_DESKTOP = {
+    "python3-full": "idle",
     "sqlitebrowser": "sqlitebrowser", "gitg": "org.gnome.gitg",
     "emacs-gtk": "emacs", "codeblocks": "codeblocks", "qtcreator": "org.qt-project.qtcreator",
     "kdevelop": "org.kde.kdevelop", "gnome-builder": "org.gnome.Builder",
@@ -107,6 +110,17 @@ DEV_DESKTOP = {
 CONSOLES = DEV.keys() - DEV_DESKTOP.keys()
 APPS.update({key: (title, desc, "Desenvolvimento", DEV_DESKTOP.get(key, exe), *extras)
              for key, (title, desc, exe, *extras) in DEV.items()})
+
+# The native interpreter is used by the OS. Only the entire development
+# bundle counts as installed, and each signed component can receive updates.
+PYTHON = "python3-full"
+PYTHON_PACKAGES = (PYTHON, *APPS[PYTHON][4:])
+CATALOG_PACKAGES = (*APPS, *PYTHON_PACKAGES[1:])
+
+
+def components(key):
+    return PYTHON_PACKAGES if key == PYTHON else (key,)
+
 
 # Each vendor key is scoped to one repository in our private APT configuration.
 # Only that vendor's product may come from it. Dependencies use the OS archive.
@@ -395,7 +409,7 @@ def policy_candidates(text, vendor=None):
     for line in text.splitlines():
         if not line.startswith(" "):
             key, candidate, version = line.removesuffix(":"), None, None
-        elif (key == vendor if vendor else key in APPS and key not in VENDORS):
+        elif (key == vendor if vendor else key in CATALOG_PACKAGES and key not in VENDORS):
             value = line.strip().removeprefix("*** ")
             if match := re.fullmatch(r"Candidate: ([0-9][A-Za-z0-9+.:~-]*)", value):
                 candidate = match[1]
@@ -409,7 +423,7 @@ def policy_candidates(text, vendor=None):
 def publish_versions(options):
     created = int(time.time())
     until = expiry(created)
-    versions = policy_candidates(command(["/usr/bin/apt-cache", *options, "policy", *APPS], 180))
+    versions = policy_candidates(command(["/usr/bin/apt-cache", *options, "policy", *CATALOG_PACKAGES], 180))
     if not versions or time.time() >= until:
         raise Problem(EXPIRED)
     stage = CACHE / "versions.tmp"
@@ -481,12 +495,13 @@ def listing():
     candidates = snapshot().get("versions", {})
     apps = []
     for key, value in APPS.items():
-        present = key in installed and desktop(key) is not None
+        present = all(p in installed for p in components(key)) and desktop(key) is not None
         if present and key in VENDORS:
             candidates[key] = snapshot(key).get("versions", {}).get(key)
         apps.append({"id": key, "title": value[0], "description": value[1], "category": value[2],
                      "installed": present,
-                     "updateAvailable": present and newer(installed[key], candidates.get(key))})
+                     "updateAvailable": present and any(newer(installed[p], candidates.get(p))
+                                                       for p in components(key))})
     return {"ok": True, "live": live(), "apps": apps}
 
 
@@ -495,11 +510,18 @@ def launch(key):
     if os.geteuid() == 0:
         raise Problem("Abra o aplicativo na sessão gráfica do usuário.")
     path = desktop(key)
-    if key not in installed_packages() or path is None:
+    installed = installed_packages()
+    if not all(p in installed for p in components(key)) or path is None:
         raise Problem("O aplicativo não está instalado ou não tem um atalho válido.")
     env = os.environ.copy()
     if env.get("WAYLAND_DISPLAY"):
         env.update(QT_QPA_PLATFORM="wayland", MOZ_ENABLE_WAYLAND="1", SAL_USE_VCLPLUGIN="gtk3")
+    if key == PYTHON:
+        # IDLE uses Tk/X11. Each window is forwarded to the desktop separately.
+        argv = ["/usr/bin/idle"]
+        if env.get("WAYLAND_DISPLAY"):
+            argv[:0] = ["/usr/libexec/seven-win-x11", "--native"]
+        return launch_process(argv, title, env)
     if key in CONSOLES:
         return launch_process(["/usr/libexec/seven-terminal-vte", "--ferramenta", key], title, env)
     if key in VENDORS:
@@ -834,9 +856,10 @@ def transaction(key, updating):
     temporary = live()
     note = LIVE_NOTE if temporary else ""
     installed = installed_packages()
-    if updating and (key not in installed or not installed[key]):
+    missing = [p for p in components(key) if p not in installed]
+    if updating and (missing or not installed[key]):
         raise Problem("Escolha um aplicativo instalado e liberado para atualização.")
-    if not updating and key in installed:
+    if not updating and not missing:
         if desktop(key):
             return answer(True, f"{title} já está instalado." + note)
         raise Problem("O pacote está instalado, mas o atalho está ausente. Peça ao administrador para reparar o pacote.")
@@ -850,7 +873,16 @@ def transaction(key, updating):
     apt = ["/usr/bin/apt-get", *options, "-q"]
     command([*apt, "update"], 300)
     target = key
-    if key in VENDORS:
+    anchor = key if updating else missing[0]
+    expected = {}
+    if updating and key == PYTHON:
+        candidates = publish_versions(options)
+        expected = {p: candidates[p] for p in components(key) if newer(installed[p], candidates.get(p))}
+        if not expected:
+            raise Problem("Não há uma atualização disponível para este aplicativo.")
+        anchor = next(iter(expected))
+        target, *extras = [f"{p}={v}" for p, v in expected.items()]
+    elif key in VENDORS:
         candidate = vendor_version(key, options)
         if updating and not newer(installed[key], candidate):
             raise Problem("Não há uma atualização disponível para este aplicativo.")
@@ -868,8 +900,10 @@ def transaction(key, updating):
     if not updating:
         requested.insert(0, "--no-upgrade")
     before = dpkg_revision()
-    versions = plan(command([*apt, "--simulate", *requested], 180), key)
-    if (updating or key in VENDORS) and versions.get(key) != candidate:
+    if not expected and (updating or key in VENDORS):
+        expected[key] = candidate
+    versions = plan(command([*apt, "--simulate", *requested], 180), anchor)
+    if any(versions.get(p) != v for p, v in expected.items()):
         raise Problem("A versão selecionada mudou. Consulte as atualizações novamente.")
     records = command(["/usr/bin/apt-cache", *options, "show",
                        *(f"{n}={v}" for n, v in versions.items())], 180)
@@ -892,12 +926,12 @@ def transaction(key, updating):
     # Clients have their own deadline and can reopen the store to see completion.
     command([*apt, "--no-download", "-o", "APT::Keep-Downloaded-Packages=false", *requested], None)
     final = installed_packages()
-    if key not in final or desktop(key) is None:
+    if any(p not in final for p in components(key)) or desktop(key) is None:
         raise Problem("A instalação terminou sem um atalho válido. Peça ao administrador para conferir o pacote.")
     if key in VENDORS and final[key] != candidate:
         raise Problem("Não foi possível confirmar a versão instalada.")
     if updating:
-        if final[key] != candidate:
+        if any(final.get(p) != v for p, v in expected.items()):
             raise Problem("Não foi possível confirmar a nova versão. Consulte a loja novamente.")
         return answer(True, f"{title} foi atualizado." + note)
     return answer(True, f"{title} foi instalado." + note)
@@ -1074,7 +1108,6 @@ def serve():
 
 # User-only packages are never accepted by the administrative socket.
 DISCORD = Path("/usr/libexec/seven-discord")
-PYTHON_WIN = Path("/usr/libexec/seven-python-win")
 NODEJS = Path("/usr/libexec/seven-nodejs")
 SEVEN_DESK = Path("/usr/libexec/seven-desk")
 USER_TIMEOUT = {"status": 25, "refresh": 65, "install": 420, "update": 420,
@@ -1083,7 +1116,6 @@ USER_TIMEOUT = {"status": 25, "refresh": 65, "install": 420, "update": 420,
 
 def user_apps():
     return {"nodejs": (NODEJS, "Node.js", "Execute JavaScript com o Node.js LTS oficial. Inclui npm e npx."),
-            "python-win": (PYTHON_WIN, "Python 3", "Instalador oficial do Windows com pip, venv e IDLE. Usa o Wine."),
             "discord": (DISCORD, "Discord", "Converse por voz, vídeo e texto com seus amigos."),
             "seven-desk": (SEVEN_DESK, "Seven Desk", "Suporte remoto em janela isolada com a edição oficial do Seven Desk.")}
 
@@ -1099,7 +1131,7 @@ def user_app(key, action):
     try:
         result = subprocess.run([str(helper), action], stdin=subprocess.DEVNULL,
                                 stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
-                                timeout=2200 if key == "python-win" and action in ("install", "update") else USER_TIMEOUT[action])
+                                timeout=USER_TIMEOUT[action])
         data = json.loads(result.stdout)
         if (not isinstance(data, dict) or type(data.get("ok")) is not bool
                 or result.returncode != (0 if data["ok"] else 1)):
@@ -1143,7 +1175,7 @@ def client_listing():
         states = {key: pool.submit(user_status, key) for key in present}
         for key, (_, title, description) in present.items():
             state = states[key].result()
-            item = dict(id=key, title=title, category="Desenvolvimento" if key in ("nodejs", "python-win") else "Internet", description=description,
+            item = dict(id=key, title=title, category="Desenvolvimento" if key == "nodejs" else "Internet", description=description,
                         installed=False, updateAvailable=False)
             if state["ok"]:
                 item.update(installed=state["installed"],

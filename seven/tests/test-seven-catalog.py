@@ -110,13 +110,13 @@ class Catalog(unittest.TestCase):
             self.assertEqual(nodes[0]["category"], "Desenvolvimento")
             self.assertIn("npm", nodes[0]["description"])
             self.assertNotIn("nodejs", mod["APPS"])
-            python = [a for a in data["apps"] if a["id"] == "python-win"]
+            python = [a for a in data["apps"] if a["id"] == "python3-full"]
             self.assertEqual(len(python), 1)
             self.assertEqual(python[0]["category"], "Desenvolvimento")
             for component in ("pip", "venv", "IDLE"):
                 self.assertIn(component, python[0]["description"])
             self.assertTrue({"python3-venv", "python3-pip", "python3-dev", "idle"}.isdisjoint(mod["APPS"]))
-            self.assertEqual({a["id"] for a in data["apps"][-4:]}, {"python-win", "nodejs", "discord", "seven-desk"})
+            self.assertEqual({a["id"] for a in data["apps"][-3:]}, {"nodejs", "discord", "seven-desk"})
             self.assertFalse(any(a["installed"] for a in data["apps"]))
             self.assertNotIn("partial", data)
 
@@ -138,7 +138,7 @@ class Catalog(unittest.TestCase):
         consoles = set(mod["CONSOLES"])
         desktops = set(mod["DEV_DESKTOP"])
         self.assertEqual(len(consoles), 39)
-        self.assertEqual(len(desktops), 8)
+        self.assertEqual(len(desktops), 9)
         self.assertTrue(consoles.isdisjoint(desktops))
         expected = consoles | desktops | {"geany", "code"}
         self.assertEqual(expected, {k for k, v in mod["APPS"].items() if v[2] == "Desenvolvimento"})
@@ -167,6 +167,38 @@ class Catalog(unittest.TestCase):
         with patch.dict(mod, installed_packages=lambda: {"python3-venv":"3.13"},
                         desktop=lambda k: None, snapshot=dict):
             self.assertFalse(any(a["installed"] for a in mod["listing"]()["apps"]))
+
+    def test_linux_python_is_one_complete_native_package_set(self):
+        parts = ("python3-full", "python3-pip", "python3-dev", "idle", "python-is-python3")
+        self.assertEqual(mod["components"]("python3-full"), parts)
+        self.assertTrue(set(parts[1:]).isdisjoint(mod["APPS"]))
+        packages = dict.fromkeys(parts, "1.0")
+        launch = Mock(return_value={"ok": True})
+        with patch.dict(mod, installed_packages=lambda: packages, snapshot=lambda: {"versions": {"idle": "2.0"}},
+                        desktop=lambda k: Path("/usr/share/applications/idle.desktop"), launch_process=launch), \
+                patch.object(os, "geteuid", return_value=1000), patch.dict(os.environ, WAYLAND_DISPLAY="wayland-0"):
+            def card():
+                return next(a for a in mod["listing"]()["apps"] if a["id"] == "python3-full")
+            self.assertTrue(card()["updateAvailable"])
+            self.assertTrue(mod["launch"]("python3-full")["ok"])
+            self.assertEqual(launch.call_args.args[0], ["/usr/libexec/seven-win-x11", "--native", "/usr/bin/idle"])
+            packages.pop("python3-pip")
+            self.assertFalse(card()["installed"])
+            with self.assertRaises(Problem):
+                mod["launch"]("python3-full")
+
+    def test_python_can_update_pip_without_upgrading_unrelated_packages(self):
+        sim = SIM.replace("galculator", "python3-pip").replace("Inst python3-pip (", "Inst python3-pip [2.1.3] (")
+        fake = Mock(side_effect=["", "", sim, "", INDEX.replace("galculator", "python3-pip"), "", ""])
+        before = dict.fromkeys(mod["PYTHON_PACKAGES"], "2.1.3")
+        versions = Mock(side_effect=[before, {**before, "python3-pip": "2.1.4-2"}])
+        with patch.dict(mod, command=fake, installed_packages=versions, desktop=Mock(return_value=Path("/shortcut")),
+                        live=lambda: False, prepare=Mock(), check_space=Mock(), dpkg_revision=Mock(return_value=1),
+                        newer=lambda old, new: new == "2.1.4-2", publish_versions=lambda _: {"python3-pip": "2.1.4-2"}):
+            self.assertTrue(mod["install"]("python3-full", True)["ok"])
+        for index in (2, 5, 6):
+            args = fake.call_args_list[index].args[0]
+            self.assertEqual(args[args.index("install") + 1:], ["python3-pip=2.1.4-2"])
 
     def test_service_defaults_are_local_and_never_replace_settings(self):
         with tempfile.TemporaryDirectory() as folder:
@@ -673,15 +705,15 @@ class DiscordClient(unittest.TestCase):
         return subprocess.CompletedProcess([], 0 if fields["ok"] else 1, stdout=mod["encode"](fields) + b"\n")
 
     def test_local_status_only_and_not_an_authorized_package(self):
-        self.assertEqual(len(mod["APPS"]), 70)
+        self.assertEqual(len(mod["APPS"]), 71)
         self.assertNotIn("discord", mod["APPS"])
-        self.assertEqual(len(mod["listing"]()["apps"]), 70)
+        self.assertEqual(len(mod["listing"]()["apps"]), 71)
         for request in ("discord", "update discord"):
             with self.assertRaises(Problem):
                 mod["operation"](request)
         self.run_helper.side_effect = [self.result(ok=True, installed=True, updateAvailable=True)]
         data = mod["main"](["list"])
-        self.assertEqual(len(data["apps"]), 71)
+        self.assertEqual(len(data["apps"]), 72)
         self.assertEqual(data["apps"][-1], {
             "id": "discord", "title": "Discord", "category": "Internet",
             "description": "Converse por voz, vídeo e texto com seus amigos.",
@@ -693,7 +725,7 @@ class DiscordClient(unittest.TestCase):
     def test_never_root_or_other_account(self):
         for ids in ((0, 0, 0), (0, 1000, 0), (1000, 0, 1000), (1000, 1000, 0), (1001, 1001, 1001)):
             with patch.object(os, "getresuid", return_value=ids):
-                self.assertEqual(len(mod["main"](["list"])["apps"]), 70)
+                self.assertEqual(len(mod["main"](["list"])["apps"]), 71)
                 for action in ("install", "update", "launch", "progress", "cancel"):
                     self.assertFalse(mod["main"]([action, "discord"])["ok"])
                 self.assertTrue(mod["main"](["refresh"])["ok"])
@@ -748,7 +780,7 @@ class DiscordClient(unittest.TestCase):
         for _ in range(3):
             data = mod["main"](["list"])
             self.assertTrue(data["ok"])
-            self.assertEqual(len(data["apps"]), 71)
+            self.assertEqual(len(data["apps"]), 72)
             self.assertTrue(data["partial"])
             self.assertFalse(data["apps"][-1]["available"])
             self.assertIn("Discord", data["message"])

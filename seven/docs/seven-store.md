@@ -27,24 +27,28 @@ Escolha **Desenvolvimento** na barra lateral e use o filtro de tipo ou a pesquis
 | Node.js, npm ou npx | A distribuição oficial Node.js LTS para Linux x64, com npm e npx, em um só cartão |
 | GCC ou G++ | O kit C e C++ com os dois compiladores, Make e bibliotecas de desenvolvimento |
 | Rust | O compilador rustc e o Cargo. O formatador rustfmt também está disponível |
-| Python, pip, venv ou IDLE | Python 3 oficial para Windows x64, com pip, ambientes virtuais, IDLE e cabeçalhos, em um cartão |
+| Python, pip, venv ou IDLE | CPython nativo para Linux, com pip, ambientes virtuais, IDLE e cabeçalhos, em um cartão |
 | Git | Cliente de terminal. O gitg oferece o histórico em uma janela |
 | PostgreSQL | Servidor local e console psql |
 | Docker | Docker Engine, cliente, Buildx e Compose |
 
 O Visual Studio Code é o editor oficial da Microsoft. O [Visual Studio 2022 e o Build Tools 2022](https://learn.microsoft.com/pt-br/visualstudio/releases/2022/system-requirements) exigem Windows. Os compiladores oferecidos para o Seven produzem programas nativos para Linux por padrão.
 
-### Python 3 para Windows
+### Python 3 para Linux
 
-A Seven Store baixa o instalador de 64 bits de [python.org](https://www.python.org/downloads/windows/). Ela confere a origem, o tamanho e o SHA-256, depois chama o Seven Wine na conta local. O Seven Guard pode pedir confirmação se não conseguir examinar todo o conteúdo compactado. Cancele se tiver dúvidas sobre a origem.
+Um cartão da Seven Store instala o [CPython](https://www.python.org/), a implementação de referência do Python, com os pacotes assinados dos repositórios do sistema. A instalação reúne a biblioteca padrão, pip, venv, IDLE, Tk e os cabeçalhos de desenvolvimento. A loja também identifica atualizações dos pacotes complementares. O intérprete usado por ferramentas do Seven OS pode estar instalado antes de você escolher o pacote completo.
 
-Use **Abrir** para iniciar o IDLE. No Seven Terminal, `py` e `python` usam o Python para Windows. O comando `pip` gerencia os pacotes desse Python. Para criar um ambiente virtual na pasta do projeto, execute `py -m venv .venv`. Os executáveis ficam na subpasta `.venv/Scripts`. O comando `python3` continua disponível para as ferramentas nativas do Seven OS.
+Clique em **Abrir** para iniciar o IDLE. Ele usa uma janela própria por meio do Xwayland. No Seven Terminal, `python` e `python3` abrem o mesmo intérprete. Para instalar bibliotecas em um projeto, crie um ambiente virtual dentro da pasta dele.
 
-Na edição 3.15.3, o Wine pode causar um erro de formatação de datas na biblioteca `calendar`. A loja verifica o SHA-256 do módulo original e salva `calendar.py.psf` antes de acrescentar uma linha para ativar o tratamento de erro do próprio Python. Se o pip estiver ausente, o comando `ensurepip` usa a cópia incluída no instalador. A loja só ativa a instalação depois de conferir os arquivos, a versão e a importação dos componentes.
+```sh
+python -m venv .venv
+. .venv/bin/activate
+python -m pip --version
+```
 
-A loja consulta as atualizações estáveis da série 3.15. Cada versão usa uma pasta separada do Wine. Guarde projetos fora dela e recrie os ambientes virtuais após a troca de versão. A compatibilidade de extensões nativas depende do Wine e de pacotes para Windows x64. Os cabeçalhos não incluem o compilador da Microsoft.
+Use `python -m pip install nome-do-pacote` dentro desse ambiente. Para sair, digite `deactivate`. Extensões de código nativo podem exigir o cartão **C e C++**, que inclui GCC.
 
-Python e o [logotipo oficial](https://www.python.org/community/logos/) são marcas da Python Software Foundation. Seu uso identifica o software disponível na loja.
+O cartão, o atalho e o ícone na barra de tarefas usam a imagem original do executável do Python para Windows. A Seven Store instala a versão para Linux. Python e o logotipo são marcas da Python Software Foundation.
 
 ### Node.js
 

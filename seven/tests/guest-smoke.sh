@@ -163,7 +163,7 @@ assert data["ok"] and len(data["apps"]) == len({a["id"] for a in data["apps"]}) 
 assert {"galculator", "vlc", "gimp", "discord", "seven-desk", "anydesk", "teamviewer", "code", "brave-browser", "google-chrome-stable"} <= {a["id"] for a in data["apps"]}
 dev = {a["id"] for a in data["apps"] if a["category"] == "Desenvolvimento"}
 assert len(dev) == 51 and not {"npm", "python3-venv", "python3-pip", "python3-dev", "idle"} & dev
-assert {"geany", "code", "nodejs", "python-win", "git", "cargo", "build-essential", "docker.io", "postgresql"} <= dev
+assert {"geany", "code", "nodejs", "python3-full", "git", "cargo", "build-essential", "docker.io", "postgresql"} <= dev
 print("SEVEN_DEV_STORE_OK", len(dev))
 print("SEVEN_STORE_OK", len(data["apps"]))'
 fi
