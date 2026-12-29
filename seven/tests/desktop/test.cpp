@@ -20,7 +20,17 @@ int main(int argc, char **argv)
     QGuiApplication app(argc, argv);
     CHECK(SystemBridge::desktopSession() == SystemBridge::Session::Normal);
     const bool live = app.arguments().contains("--live");
+    QSettings previous(config.filePath("seven/desktop.ini"), QSettings::IniFormat);
+    const QStringList previousPins = {"seven-browser", "seven-files", "seven-terminal",
+                                      "seven-store", "seven-games", "seven-settings", "seven-android"};
+    previous.setValue("pinnedApps", previousPins);
+    previous.setValue("recentApps", QStringList{"seven-android"});
+    previous.sync();
     SystemBridge system(nullptr, live ? SystemBridge::Session::Live : SystemBridge::Session::Normal);
+    CHECK(system.pinnedApps() == previousPins.mid(0, 6) && system.recentApps().isEmpty());
+    previous.sync();
+    CHECK(previous.value("pinnedApps").toStringList() == previousPins);
+    CHECK(previous.value("recentApps").toStringList() == QStringList{"seven-android"});
     QQmlApplicationEngine engine;
     engine.rootContext()->setContextProperty("SevenSystem", &system);
     // Isolate the shell from the Wayland socket. The boot test exercises the
@@ -44,11 +54,14 @@ int main(int argc, char **argv)
     auto *theme = window->findChild<QQuickItem *>("startTheme");
     auto *search = window->findChild<QQuickItem *>("startSearch");
     auto *apps = window->findChild<QQuickItem *>("startApps");
+    auto *actions = window->findChild<QQuickItem *>("startActions");
+    auto *notice = window->findChild<QQuickItem *>("desktopNotice");
+    auto *feedback = window->findChild<QQuickItem *>("desktopNoticeText");
     auto *install = window->findChild<QQuickItem *>("startInstaller");
-    CHECK(desk && bar && start && theme && search && apps && install);
+    CHECK(desk && bar && start && theme && search && apps && actions && install && notice && feedback);
     for (const auto &asset : {"wallpapers/aura.jpg", "icons/seven-games.svg", "wallpapers/laguna.jpg", "wallpapers/horizonte.jpg",
                               "wallpapers/aurora.svg", "icons/seven.svg", "icons/seven-settings.svg", "icons/seven-setup.svg",
-                              "icons/seven-mail.svg"}) {
+                              "icons/seven-mail.svg", "icons/seven-android.svg"}) {
         CHECK(!QImage(QString(":/seven/") + asset).isNull());
     }
 
@@ -57,6 +70,21 @@ int main(int argc, char **argv)
         CHECK(QTest::qWaitFor([&] { return desk->size() == size; }));
         QTest::keyClick(window, Qt::Key_Escape, Qt::ControlModifier);
         CHECK(QTest::qWaitFor([&] { return search->hasActiveFocus() && start->opacity() == 1; }));
+        CHECK(actions->property("count").toInt() == 2);
+        QStringList shortcuts;
+        for (auto *tile : actions->parentItem()->childItems()) {
+            if (tile != actions) shortcuts << tile->property("modelData").toString();
+        }
+        CHECK(shortcuts == QStringList({"private", "background"}));
+        const QString text = "<b>Preparando o aplicativo</b>";
+        emit system.androidMessage(text);
+        CHECK(QTest::qWaitFor([&] { return notice->isVisible() && feedback->property("text") == text; }));
+        CHECK(feedback->property("textFormat").toInt() == Qt::PlainText);
+        CHECK(!notice->isEnabled() && search->hasActiveFocus());
+        for (const auto &removed : {"seven-android", "android", "apk"}) {
+            search->setProperty("text", removed);
+            CHECK(QTest::qWaitFor([&] { return apps->property("count").toInt() == 0; }));
+        }
         CHECK(start->x() >= 0 && start->y() >= 0 && start->x() + start->width() <= desk->width());
         CHECK(start->y() + start->height() < bar->y());
         CHECK(install->isVisible() == live);
@@ -90,6 +118,7 @@ int main(int argc, char **argv)
         CHECK(!window->grabWindow().isNull());
     }
     QSettings catalog(config.filePath("seven/android-apps.ini"), QSettings::IniFormat);
+    catalog.setValue("apps/com.google.android.gms", "Google Play Services");
     for (int i = 0; i < 45; ++i)
         catalog.setValue(QString("apps/org.example.app%1").arg(i), QString("Câmera %1").arg(i));
     catalog.sync();
@@ -98,7 +127,11 @@ int main(int argc, char **argv)
         QTest::keyClick(window, Qt::Key_Escape, Qt::ControlModifier);
         CHECK(QTest::qWaitFor([&] { return search->hasActiveFocus() && start->opacity() == 1; }));
         CHECK(start->setProperty("all", true));
-        CHECK(QTest::qWaitFor([&] { return apps->property("count").toInt() == 10 + count; }));
+        CHECK(QTest::qWaitFor([&] { return apps->property("count").toInt() == 9 + count; }));
+        search->setProperty("text", "android");
+        CHECK(QTest::qWaitFor([&] { return apps->property("count").toInt() == count; }));
+        if (count)
+            CHECK(start->property("shown").value<QJSValue>().property(0).toString().startsWith("android:org.example.app"));
         search->setProperty("text", "camera");
         CHECK(QTest::qWaitFor([&] { return apps->property("count").toInt() == count; }));
         if (count) {

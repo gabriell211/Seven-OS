@@ -32,7 +32,11 @@ Item {
     readonly property string caption: toplevel ? (toplevel.title || toplevel.appId || "Aplicativo") : ""
     readonly property string appKey: {
         const key = toplevel ? toplevel.appId.toLowerCase() : ""
-        if (key.startsWith("waydroid.")) return "android:" + key.slice(9)
+        if (key.startsWith("waydroid.")) {
+            // Keep the package ID's original case and only offer shortcuts for exported apps.
+            const app = "android:" + toplevel.appId.slice(9)
+            return SevenSystem.androidApps()[app] ? app : ""
+        }
         if (key === "foot") return "seven-terminal"
         if (key === "os.seven.browser") return "seven-browser"
         if (key === "os.seven.setup") return "seven-setup"

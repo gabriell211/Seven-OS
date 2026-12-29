@@ -38,7 +38,7 @@ def request(action):
         return dict(ok=False, message="Não foi possível consultar a instalação da Steam.")
 
 
-def status():
+def status(installing=False):
     if os.geteuid() != 1000 or os.getegid() != 1000:
         return 2, "Entre na sessão do usuário seven para usar a Steam."
     if {"seven.live=1", "seven.recovery=1"}.intersection(Path("/proc/cmdline").read_text().split()):
@@ -48,9 +48,9 @@ def status():
     if (ROOT / "usr/bin/steam").is_file():
         return 0, "Steam instalada. Abra para atualizar o cliente da Valve."
     storage = ROOT.parent if ROOT.parent.is_dir() else ROOT.parent.parent
-    if shutil.disk_usage(storage).free < 8 * 1024**3:
+    if installing and shutil.disk_usage(storage).free < 8 * 1024**3:
         return 2, "Libere 8 GiB no sistema para instalar a Steam, além do espaço dos jogos."
-    return 1, "Prepare o ambiente da Steam. É preciso internet e 8 GiB livres, além dos jogos."
+    return 1, "Instale a Steam pela Seven Store."
 
 
 def prepare():
@@ -71,7 +71,7 @@ def prepare():
             print(CANCELLED, flush=True)
             return 1
         if job.returncode or status()[0] != 0:
-            print("Não foi possível preparar a Steam. Confira a rede, a data e o espaço livre. "
+            print("Não foi possível preparar a Steam. Confira a rede e a data. "
                   "Veja os detalhes em journalctl -u seven-steam-prepare.", file=sys.stderr)
             return 2
     print("Ambiente pronto. Abra a Steam para continuar.")
@@ -126,7 +126,7 @@ def main(args):
     if args not in (["status"], ["prepare"], ["launch"]):
         print("Uso: seven-steam status | prepare | launch | progress | cancel", file=sys.stderr)
         return 2
-    code, message = status()
+    code, message = status(installing=args == ["prepare"])
     if args == ["prepare"] and code == 1:
         return prepare()
     if args == ["launch"] and code == 0:

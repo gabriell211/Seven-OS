@@ -42,6 +42,22 @@ class Launcher(unittest.TestCase):
         self.scan_call = self.start(patch.object(api["subprocess"], "run"))
         self.scan_call.return_value.returncode = 0
 
+    def test_live_capacity_only_checked_for_install(self):
+        with patch("shutil.disk_usage") as usage:
+            usage.return_value.total = 0
+            usage.return_value.free = 0
+            run("status")
+            usage.assert_not_called()
+            old = Path.read_text
+            with patch.object(Path, "read_text", lambda path, *a, **k:
+                              "MemAvailable: 123 kB" if path == Path("/proc/meminfo") else old(path, *a, **k)):
+                with self.assertRaisesRegex(Failure, "Memória insuficiente"):
+                    run("install")
+            self.assertEqual(self.downloads, [])
+            with patch.object(Path, "read_text", lambda path, *a, **k:
+                              "MemAvailable: 999999 kB" if path == Path("/proc/meminfo") else old(path, *a, **k)):
+                self.assertTrue(run("install")["ok"])
+
     def start(self, mock):
         self.addCleanup(mock.stop)
         return mock.start()

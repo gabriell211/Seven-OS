@@ -177,10 +177,12 @@ class SteamTests(unittest.TestCase):
                 patch.object(Path, "read_text", return_value=""), patch("os.access", return_value=True), \
                 patch.object(Path, "exists", return_value=True), patch("shutil.disk_usage") as usage:
             usage.return_value.free = 0
-            self.assertEqual(status()[0], 2)
+            self.assertEqual(status()[0], 1)
+            usage.assert_not_called()
+            self.assertEqual(status(installing=True)[0], 2)
             usage.assert_called_once_with(Path(tmp).parent)
             usage.return_value.free = 8 * 1024**3
-            self.assertEqual(status()[0], 1)
+            self.assertEqual(status(installing=True)[0], 1)
             steam = Path(tmp) / "usr/bin/steam"
             steam.parent.mkdir(parents=True)
             steam.touch()

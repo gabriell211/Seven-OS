@@ -1,6 +1,7 @@
 #!/usr/bin/python3 -I
 # SPDX-License-Identifier: MIT
 """Manage the official Discord launcher in the desktop account, never as root."""
+import errno
 import fcntl
 import hashlib
 import json
@@ -161,7 +162,16 @@ def record_latest(temp):
 
 
 def download(temp, name, url):
-    if shutil.disk_usage(temp).free < 2 * MAX:
+    # The Live root uses ramfs, which always reports zero disk blocks.
+    usage = shutil.disk_usage(temp)
+    if not usage.total:
+        free = next((int(row.split()[1]) * 1024 for row in Path("/proc/meminfo").read_text().splitlines()
+                     if row.startswith("MemAvailable:")), None)
+        if free is None:
+            raise Failure("Não foi possível preparar a instalação do Discord.")
+        if free < 2 * MAX + 384 * 1024**2:
+            raise Failure("Memória insuficiente na sessão Live para instalar o Discord.")
+    elif usage.free < 2 * MAX:
         raise Failure("Libere pelo menos 64 MiB para o instalador do Discord.")
     archive = temp / "Discord.tar.gz"
     digest = hashlib.sha256()
@@ -250,7 +260,10 @@ if __name__ == "__main__":
         result = run(sys.argv[1] if len(sys.argv) == 2 else "")
     except Failure as error:
         result = dict(ok=False, message=str(error))
-    except (OSError, ValueError, EOFError, tarfile.TarError, subprocess.SubprocessError):
-        result = dict(ok=False, message="Não foi possível concluir a operação do Discord. Confira a internet e o espaço livre.")
+    except (OSError, ValueError, EOFError, tarfile.TarError, subprocess.SubprocessError) as error:
+        message = "Não foi possível concluir a operação do Discord. Confira a internet e tente novamente."
+        if sys.argv[1:] in (["install"], ["update"]) and getattr(error, "errno", None) in (errno.ENOSPC, errno.EDQUOT):
+            message = "Espaço insuficiente para instalar o Discord."
+        result = dict(ok=False, message=message)
     print(json.dumps(result, ensure_ascii=False))
     sys.exit(0 if result["ok"] else 1)

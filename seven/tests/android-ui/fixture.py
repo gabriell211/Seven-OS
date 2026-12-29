@@ -1,30 +1,43 @@
-"""Minimal binary Android manifest and ABI paths. No executable code."""
+"""Generate APK metadata only. The fake package manager runs no Android code."""
 
 from struct import pack
-import sys
 from zipfile import ZipFile, ZIP_DEFLATED
 
-strings = [b"manifest", b"package", b"org.exemplo.calculadora", b"versionName",
-           b"1.2.3", b"http://schemas.android.com/apk/res/android", b"uses-sdk", b"minSdkVersion", b"targetSdkVersion"]
-offsets = bytearray()
-data = bytearray()
-for text in strings:
-    offsets.extend(pack("<I", len(data)))
-    data.extend(bytes([len(text), len(text)]) + text + b"\0")
-data.extend(bytes(-len(data) % 4))
-first = 28 + len(offsets)
-pool = pack("<HH6I", 1, 28, first + len(data), len(strings), 0, 0x100, first, 0) + offsets + data
-none = 0xFFFFFFFF
-start = pack("<HH5I6H", 0x102, 16, 76, 1, none, none, 0, 20, 20, 2, 0, 0, 0)
-package = pack("<IIIHBBI", none, 1, 2, 8, 0, 3, 2)
-version = pack("<IIIHBBI", 5, 3, 4, 8, 0, 3, 4)
-end = pack("<HH5I", 0x103, 16, 24, 1, none, none, 0)
-for path, abi, minimum in zip(sys.argv[1:], ["x86_64", "arm64-v8a", "x86_64"], [33, 26, 34], strict=True):
-    sdk = pack("<HH5I6H", 0x102, 16, 76, 1, none, none, 6, 20, 20, 2, 0, 0, 0)
-    sdk += pack("<IIIHBBI", 5, 8, none, 8, 0, 0x10, 36)
-    sdk += pack("<IIIHBBI", 5, 7, none, 8, 0, 0x10, minimum)
-    sdk += pack("<HH5I", 0x103, 16, 24, 1, none, none, 6)
-    body = pool + start + package + version + sdk + end
-    with ZipFile(path, "w", compression=ZIP_DEFLATED) as apk:
-        apk.writestr("AndroidManifest.xml", pack("<HHI", 3, 8, 8 + len(body)) + body)
-        apk.writestr(f"lib/{abi}/libexample.so", b"")
+
+def apk(path, package="org.example.notes", abis=(), minimum=33, code=12):
+    strings = [b"manifest", b"package", package.encode(), b"versionCode",
+               b"http://schemas.android.com/apk/res/android", b"uses-sdk", b"minSdkVersion"]
+    offsets = bytearray()
+    data = bytearray()
+    for text in strings:
+        offsets.extend(pack("<I", len(data)))
+        data.extend(bytes([len(text), len(text)]) + text + b"\0")
+    data.extend(bytes(-len(data) % 4))
+    first = 28 + len(offsets)
+    pool = pack("<HH6I", 1, 28, first + len(data), len(strings), 0, 0x100, first, 0) + offsets + data
+    none = 0xFFFFFFFF
+
+    def start(name, fields):
+        return pack("<HH5I6H", 0x102, 16, 36 + len(fields), 1, none, none, name,
+                    20, 20, len(fields) // 20, 0, 0, 0) + fields
+
+    def end(name):
+        return pack("<HH5I", 0x103, 16, 24, 1, none, none, name)
+
+    fields = pack("<IIIHBBI", none, 1, 2, 8, 0, 3, 2)
+    if code is not None:
+        fields += pack("<IIIHBBI", 4, 3, none, 8, 0, 0x10, code)
+    sdk = pack("<IIIHBBI", 4, 6, none, 8, 0, 0x10, minimum)
+    body = pool + start(0, fields) + start(5, sdk) + end(5) + end(0)
+    with ZipFile(path, "w", compression=ZIP_DEFLATED) as archive:
+        archive.writestr("AndroidManifest.xml", pack("<HHI", 3, 8, 8 + len(body)) + body)
+        for abi in abis:
+            archive.writestr(f"lib/{abi}/libexample.so", b"")
+    return path
+
+
+if __name__ == "__main__":
+    import sys
+    apk(sys.argv[1], abis=["x86_64"])
+    apk(sys.argv[2], abis=["arm64-v8a"])
+    apk(sys.argv[3], minimum=34)

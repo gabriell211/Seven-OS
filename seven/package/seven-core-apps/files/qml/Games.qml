@@ -16,6 +16,7 @@ Window {
     readonly property color accent: SevenSystem.accent
     readonly property bool busy: ["prepare", "launch"].includes(Steam.state)
     property bool restoreAfterSession: false
+    property string actionError: ""
     readonly property bool compact: height < 475 || width < 680
     readonly property int gap: compact ? 12 : 22
     color: light ? "#eff4fc" : "#0f172b"
@@ -28,9 +29,18 @@ Window {
             showMinimized()
         }
     }
+    Timer { id: clearError; interval: 12000; onTriggered: root.actionError = "" }
     Connections {
         target: Steam
+        property string previousState: ""
         function onChanged() {
+            const previous = previousState
+            previousState = Steam.state
+            if (root.busy || Steam.state === "ready") root.actionError = ""
+            if (Steam.state === "error" && (previous === "prepare" || previous === "launch")) {
+                root.actionError = previous === "prepare" ? Steam.message : "Não foi possível abrir a Steam."
+                clearError.restart()
+            }
             if (Steam.state === "ready") confirm.close()
             if (!root.busy && root.restoreAfterSession) {
                 root.restoreAfterSession = false
@@ -146,12 +156,16 @@ Window {
                         Layout.fillWidth: true
                         spacing: 5
                         LabelText {
-                            text: Steam.state === "ready" ? "Tudo pronto" : Steam.state === "install" ? "Primeiro acesso"
-                                : Steam.state === "error" ? "Steam indisponível" : Steam.state === "launch" ? "Steam aberta"
-                                : Steam.state === "prepare" ? "Preparando a Steam" : "Consultando os requisitos"
+                            text: Steam.state === "ready" ? "Tudo pronto" : Steam.state === "launch" ? "Steam aberta"
+                                : Steam.state === "prepare" ? "Preparando a Steam" : "Primeiro acesso"
                             font.pixelSize: 18; font.weight: Font.DemiBold
                         }
-                        LabelText { text: Steam.message; Layout.fillWidth: true; color: root.secondary }
+                        LabelText {
+                            Layout.fillWidth: true
+                            text: root.actionError || (root.busy || Steam.state === "ready"
+                                ? Steam.message : "Instale a Steam para acessar sua biblioteca de jogos.")
+                            color: root.actionError ? (root.light ? "#8a4512" : "#ffcb89") : root.secondary
+                        }
                     }
                     Action {
                         id: primary
@@ -198,7 +212,7 @@ Window {
             LabelText { text: "Instalar a Steam?"; font.pixelSize: 21; font.bold: true }
             LabelText {
                 Layout.fillWidth: true
-                text: "O Seven vai baixar o instalador oficial da Valve e as bibliotecas para jogos de 32 e 64 bits. Reserve 8 GiB livres, além do espaço dos jogos."
+                text: "O Seven vai baixar o instalador oficial da Valve e as bibliotecas para jogos de 32 e 64 bits."
             }
             LabelText {
                 Layout.fillWidth: true

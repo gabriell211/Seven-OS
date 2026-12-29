@@ -26,8 +26,6 @@ Window {
     readonly property bool busy: installing || preparingSteam
     property bool initialList: Catalog.available
     readonly property bool placeholders: initialList && page !== "Seven OS"
-    property bool steamFeedback: false
-    property bool steamBlocked: false
     readonly property var steamApp: ({
         id: "steam", title: "Steam", category: "Jogos",
         description: "Cliente oficial da Valve para jogar e acessar sua biblioteca.",
@@ -55,7 +53,6 @@ Window {
         { title: "Seven Mail", description: "Leia e escreva e-mails ou abra arquivos .eml.", command: "seven-mail" },
         { title: "Seven Guard", description: "Confira o antivírus, a quarentena e o firewall.", command: "seven-guard" },
         { title: "Jogos", description: "Prepare a Steam e acesse sua biblioteca de jogos.", command: "seven-games" },
-        { title: "Seven Android", description: "Abra APKs em janelas do Seven OS.", command: "seven-android" },
         { title: "Arquivos", description: "Encontre pastas e abra arquivos e programas.", command: "seven-files" },
         { title: "Configurações", description: "Personalize o sistema, o som e a rede Wi-Fi.", command: "seven-settings" },
         { title: "Terminal", description: "Execute comandos e scripts.", command: "seven-terminal" },
@@ -119,7 +116,6 @@ Window {
     }
     function actionText(app) {
         if (app.steam) {
-            if (Catalog.live) return "Requisitos"
             if (Steam.state === "ready") return "Abrir"
             if (Steam.state === "launch") return "Em uso"
             return "Instalar"
@@ -130,25 +126,21 @@ Window {
         return app.installed ? "Abrir" : "Instalar"
     }
     function notify(message, error) {
-        steamBlocked = false
         dismiss.stop()
         failed = !!error
         notice = message
-        if (message && !error) dismiss.restart()
+        if (message) dismiss.restart()
     }
     function choose(app) {
         if (!app || !actionable(app)) return
-        if (app.steam && Catalog.live) {
-            notify("A Steam exige o Seven OS instalado em disco. A sessão Live não oferece suporte ao cliente da Valve.", true)
+        if (app.steam && Catalog.live && !installed(app)) {
+            notify("Para instalar a Steam, inicie o Seven OS instalado em disco.", true)
         } else if (app.steam && Steam.state === "error") {
-            notify(Steam.message + " A loja consultará os requisitos novamente de forma automática.", true)
-            steamBlocked = true
+            notify(Steam.message, true)
         } else if (app.steam && Steam.state === "install") {
-            steamFeedback = true
             notify("")
             Steam.prepare()
         } else if (app.steam && installed(app)) {
-            steamFeedback = true
             notify("Abrindo a Steam… Para encerrar, saia pelo cliente da Valve.")
             Steam.launch()
         } else if (app.command) {
@@ -189,7 +181,7 @@ Window {
     }
     Shortcut { sequence: "Ctrl+F"; enabled: !root.dialogOpen; onActivated: root.focusSearch() }
     Shortcut { sequence: "Ctrl+O"; enabled: !root.dialogOpen; onActivated: root.selectInstaller() }
-    Timer { id: dismiss; interval: 4800; onTriggered: root.notice = "" }
+    Timer { id: dismiss; interval: root.failed ? 12000 : 4800; onTriggered: root.notice = "" }
     Connections {
         target: SevenSystem
         function onOperationFailed(message) { root.notify(message, true) }
@@ -210,13 +202,16 @@ Window {
     }
     Connections {
         target: Steam
+        // A background status check, including one after the client closes,
+        // must never surface its storage requirements as an installation error.
+        property string previousState: ""
         function onChanged() {
-            if (root.steamBlocked && (Steam.state === "install" || Steam.state === "ready"))
-                root.notify(Steam.state === "ready" ? "A Steam está disponível." : "Já é possível instalar a Steam.")
-            if (root.steamFeedback && ["ready", "install", "error"].includes(Steam.state)) {
-                root.steamFeedback = false
+            const previous = previousState
+            previousState = Steam.state
+            if (previous === "prepare" && (Steam.state === "ready" || Steam.state === "error"))
                 root.notify(Steam.message, Steam.state === "error")
-            }
+            else if (previous === "launch" && Steam.state === "error")
+                root.notify("Não foi possível abrir a Steam.", true)
         }
     }
     Connections {
@@ -226,6 +221,7 @@ Window {
         }
         function onResult(operation, success, message) {
             if (operation === "list") root.initialList = false
+            else if (!["install", "update", "launch"].includes(operation)) return
             else if (!success) root.notify(message, true)
             else if (operation === "install") root.notify(message || "Aplicativo instalado.")
             else if (operation === "launch") root.notify(message || "Abrindo aplicativo…")

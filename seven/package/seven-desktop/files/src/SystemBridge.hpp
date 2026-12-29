@@ -92,7 +92,7 @@ public:
     Q_INVOKABLE void reboot();
 
 signals:
-    void androidRequested();
+    void androidMessage(const QString &message);
     void guardAlert(const QString &kind);
     void metricsChanged();
     void operationFailed(const QString &message);
@@ -111,7 +111,7 @@ signals:
     void desktopDevicesChanged();
 
 private slots:
-    void handleAndroidRequest() { emit androidRequested(); }
+    void handleAndroidMessage(const QString &message);
     void handleWebAddress(const QUrl &url);
 
 private:

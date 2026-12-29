@@ -2,354 +2,188 @@
 #include "ApkInfo.hpp"
 
 #include <QCryptographicHash>
-#include <QDir>
-#include <QElapsedTimer>
 #include <QFile>
 #include <QFileInfo>
-#include <QLocale>
-#include <QSettings>
 #include <QProcess>
+#include <QRegularExpression>
+#include <QSettings>
 #include <QStandardPaths>
+#include <QTemporaryDir>
 #include <fcntl.h>
 #include <sys/stat.h>
-#include <linux/magic.h>
-#include <sys/vfs.h>
 #include <unistd.h>
 
 namespace {
 constexpr qint64 maxPackage = 2LL * 1024 * 1024 * 1024;
 const QString servicesId = QStringLiteral("com.google.android.gms");
+const QString reopen = QStringLiteral("Abra o APK pelo Arquivos para verificar o aplicativo novamente.");
 
-// The service can be installed from an APK, but legacy catalog entries
-// must never turn it into a launcher or bypass the package review.
 bool launcherId(const QString &id)
 {
     return id != servicesId && Device::validId(id);
 }
 
-// This runs on the APK reader thread, before parsing the private copy that
-// will be submitted to Android. Keep Cancel responsive during a database load.
-int checkApk(const QString &path)
+// The digest identifies the exact APK approved by Guard. The Android token
+// identifies the installed revision accepted by PackageManager. Neither a
+// name in an old catalog nor a digest on its own authorizes a shortcut.
+bool approved(const QSettings &catalog, const QString &id)
 {
-    QProcess scan;
-    scan.setStandardOutputFile(QProcess::nullDevice());
-    scan.setStandardErrorFile(QProcess::nullDevice());
-    scan.start("/usr/bin/seven-scan", {"--check", path});
-    if (!scan.waitForStarted(5000)) return 2;
-    scan.closeWriteChannel();
-    QElapsedTimer elapsed;
-    elapsed.start();
-    while (!scan.waitForFinished(200)) {
-        if (scan.state() == QProcess::NotRunning) break;
-        if (elapsed.hasExpired(180000) || QThread::currentThread()->isInterruptionRequested()) {
-            scan.kill();
-            scan.waitForFinished();
-            return 2;
-        }
-    }
-    return scan.exitStatus() == QProcess::NormalExit ? scan.exitCode() : 2;
+    static const QRegularExpression hash(R"(\A[0-9a-f]{64}\z)");
+    const auto digest = catalog.value("installed/" + id).toString();
+    const auto token = catalog.value("tokens/" + id).toString();
+    return launcherId(id) && catalog.contains("apps/" + id)
+        && hash.match(digest).hasMatch() && Device::validToken(token)
+        && catalog.value("checked/" + id).toString() == digest + ":" + token;
 }
 
-QString snapshot(const QString &path, const QString &destination, QVariantMap &details)
+QString scan(const QString &path)
+{
+    QProcess guard;
+    guard.setStandardInputFile(QProcess::nullDevice());
+    guard.setStandardOutputFile(QProcess::nullDevice());
+    guard.setStandardErrorFile(QProcess::nullDevice());
+    guard.start("/usr/bin/seven-scan", {"--check", path});
+    if (guard.waitForStarted(5000) && guard.waitForFinished(120000)
+        && guard.exitStatus() == QProcess::NormalExit) {
+        if (guard.exitCode() == 0) return {};
+        if (guard.exitCode() == 1) return "O Seven Guard bloqueou o APK.";
+    }
+    if (guard.state() != QProcess::NotRunning) {
+        guard.kill();
+        guard.waitForFinished();
+    }
+    return "O Seven Guard não conseguiu verificar o APK. Tente novamente.";
+}
+
+QString snapshot(const QString &path, const QString &destination, QString &digest)
 {
     const QFileInfo input(path);
-    const auto canonical = input.canonicalFilePath();
-    if (!input.isAbsolute() || !input.isFile() || !input.isReadable()
-        || !path.endsWith(".apk", Qt::CaseInsensitive) || !canonical.endsWith(".apk", Qt::CaseInsensitive))
+    if (!input.isAbsolute() || !path.endsWith(".apk", Qt::CaseInsensitive)
+        || !input.isFile() || input.canonicalFilePath() != path)
         return "Escolha um arquivo APK local e legível.";
-    const int fd = ::open(QFile::encodeName(canonical), O_RDONLY | O_NONBLOCK | O_CLOEXEC | O_NOFOLLOW);
+    const int fd = ::open(QFile::encodeName(path), O_RDONLY | O_NONBLOCK | O_CLOEXEC | O_NOFOLLOW);
     QFile source;
     if (fd < 0 || !source.open(fd, QIODevice::ReadOnly, QFileDevice::AutoCloseHandle)) {
         if (fd >= 0) ::close(fd);
         return "Não foi possível ler o APK.";
     }
-    struct stat stat{};
-    if (::fstat(fd, &stat) != 0 || !S_ISREG(stat.st_mode) || stat.st_size < 1 || stat.st_size > maxPackage)
-        return "O APK está vazio, não é um arquivo comum ou ultrapassa 2 GiB.";
+    struct stat info{};
+    if (::fstat(fd, &info) != 0 || !S_ISREG(info.st_mode) || info.st_size < 1)
+        return "O APK está vazio ou não é um arquivo comum.";
+    if (info.st_size > maxPackage) return "O APK ultrapassa o limite de 2 GiB por arquivo.";
+    if ((info.st_uid != geteuid() && info.st_uid != 0) || (info.st_mode & (S_IWGRP | S_IWOTH)))
+        return "Não foi possível confirmar a origem do arquivo. Confira o proprietário e as permissões do APK.";
     QFile target(destination);
     if (!target.open(QIODevice::WriteOnly | QIODevice::NewOnly))
         return "Não foi possível preparar uma cópia privada do APK.";
     QCryptographicHash hash(QCryptographicHash::Sha256);
     qint64 count = 0;
     while (!source.atEnd()) {
-        if (QThread::currentThread()->isInterruptionRequested()) return "Leitura cancelada.";
-        auto chunk = source.read(1024 * 1024);
+        const auto chunk = source.read(1024 * 1024);
         count += chunk.size();
         if (chunk.isEmpty() || count > maxPackage || target.write(chunk) != chunk.size())
-            return "Falha ao copiar o APK. Confira o arquivo e o espaço em disco.";
+            return "Não foi possível copiar o APK. Confira o arquivo e tente novamente.";
         hash.addData(chunk);
     }
-    if (!target.flush() || count != stat.st_size) return "O APK mudou durante a leitura.";
+    struct stat after{};
+    if (!target.flush() || count != info.st_size || ::fstat(fd, &after) != 0
+        || info.st_ctim.tv_sec != after.st_ctim.tv_sec || info.st_ctim.tv_nsec != after.st_ctim.tv_nsec)
+        return "O APK mudou durante a leitura.";
     target.close();
-
-    const QFileInfo scanner("/usr/bin/seven-scan");
-    const int verdict = scanner.exists() || scanner.isSymLink() ? checkApk(destination) : 0;
-    if (verdict == 1)
-        return "O Seven Guard bloqueou o APK. O aplicativo não foi instalado.";
-    if (QThread::currentThread()->isInterruptionRequested()) return "Verificação cancelada.";
-    ApkInfo info;
-    QString error;
-    if (!inspectApk(destination, info, error)) return error;
-    const QString digest = QString::fromLatin1(hash.result().toHex());
-    const auto version = info.versionName.isEmpty() ? info.versionCode : info.versionName;
-    details = {{"name", input.fileName()}, {"id", info.packageName}, {"version", version}, {"versionCode", info.versionCode},
-               {"minSdk", info.minSdk}, {"newerAndroid", info.minSdk > 33}, {"unverified", verdict != 0},
-               {"size", QLocale(QLocale::Portuguese, QLocale::Brazil).formattedDataSize(info.size)},
-               {"digest", digest}, {"architecture", info.abis.isEmpty() ? "Sem bibliotecas nativas" : info.abis.join(", ")},
-               {"abis", info.abis}, {"armOnly", Device::armOnly(info.abis)},
-               {"foreign", !Device::nativeAbi(info.abis)}};
-    return {};
+    digest = QString::fromLatin1(hash.result().toHex());
+    return scan(destination);
 }
 } // namespace
 
-Phone::Phone(QString directory)
-    : m_directory(std::move(directory)), m_ready(Device::ready())
+Phone::Phone(const QString &directory, Notify notify)
+    : m_directory(directory), m_notify(std::move(notify))
 {
     refreshApps();
 }
 
-Phone::~Phone()
-{
-    if (m_worker) {
-        m_worker->requestInterruption();
-        m_worker->wait();
-    }
-}
-
-void Phone::show(QString state, QString message, int percent)
-{
-    m_state = std::move(state);
-    m_message = std::move(message);
-    m_percent = percent;
-    emit changed();
-}
-
-void Phone::progress(const QString &message, int percent)
-{
-    QMetaObject::invokeMethod(this, [this, message, percent] {
-        if (m_worker && !m_cancelled) show(m_state, message, percent);
-    }, Qt::QueuedConnection);
-}
-
-void Phone::run(std::function<QString()> job, std::function<void()> done)
-{
-    auto error = std::make_shared<QString>();
-    m_cancelled = false;
-    m_worker = QThread::create([job = std::move(job), error] { *error = job(); });
-    m_worker->setParent(this);
-    connect(m_worker, &QThread::finished, this, [this, done = std::move(done), error] {
-        m_worker->deleteLater();
-        m_worker = nullptr;
-        if (m_cancelled) {
-            forget();
-            show("home");
-            return;
-        }
-        if (!error->isEmpty()) { forget(); show("error", *error); }
-        else done();
-    });
-    m_worker->start();
-}
-
-void Phone::forget()
-{
-    m_staging.reset();
-    m_package.clear();
-}
-
-void Phone::refreshApps()
+void Phone::refreshApps() const
 {
     const auto config = QStandardPaths::writableLocation(QStandardPaths::GenericConfigLocation);
     QSettings menu(config + "/seven/android-apps.ini", QSettings::IniFormat);
     menu.remove("apps");
-    if (!m_ready) return;
+    if (!Device::ready()) return;
     QSettings catalog(m_directory + "/native-apps.ini", QSettings::IniFormat);
     catalog.beginGroup("apps");
-    for (const QString &id : catalog.childKeys()) {
-        if (launcherId(id)) menu.setValue("apps/" + id, catalog.value(id).toString().left(80));
+    const auto ids = catalog.childKeys();
+    catalog.endGroup();
+    for (const auto &id : ids) {
+        if (approved(catalog, id))
+            menu.setValue("apps/" + id, catalog.value("apps/" + id).toString().left(80));
     }
 }
 
-void Phone::openInstalled(const QString &id)
+QString Phone::openInstalled(const QString &id)
 {
-    if (busy() || m_state == "review") {
-        emit notify("Conclua a operação atual antes de abrir outro aplicativo.");
-        return;
-    }
-    forget();
     QSettings catalog(m_directory + "/native-apps.ini", QSettings::IniFormat);
-    if (!m_ready || !launcherId(id) || !catalog.contains("apps/" + id)) {
-        show("error", "O aplicativo não está disponível. Abra o APK para reinstalá-lo.");
-        return;
-    }
-    m_package = {{"id", id}, {"name", catalog.value("apps/" + id)}, {"known", true}};
-    launch();
+    if (!Device::ready() || !approved(catalog, id)) return reopen;
+    return submit({id, {}, {}, catalog.value("tokens/" + id).toString(),
+                   catalog.value("abis/" + id).toStringList()}, catalog.value("installed/" + id).toString());
 }
 
-void Phone::servicesPage(bool pc)
+QString Phone::openApk(const QString &path)
 {
-    if (busy() || m_state != "home") return;
-    const QString url = pc
-        ? "https://www.apkmirror.com/apk/google-inc/google-play-services/google-play-services-26-50-32-release/"
-          "google-play-services-26-50-32-190800-1050155859-android-apk-download/"
-        : "https://google-play-services.br.uptodown.com/android/download";
-    if (!QProcess::startDetached("/usr/bin/xdg-open", {url}))
-        emit notify("Não foi possível abrir o navegador.");
+    QTemporaryDir staging(m_directory + "/install-XXXXXX");
+    if (!staging.isValid()) return "Não foi possível preparar uma pasta privada para o APK.";
+    const auto copy = staging.filePath("package.apk");
+    QString digest;
+    if (const auto error = snapshot(path, copy, digest); !error.isEmpty()) return error;
+    ApkInfo info;
+    QString error;
+    if (!inspectApk(copy, info, error)) return error;
+    if (info.versionCode.isEmpty()) return "Não foi possível verificar a versão do APK.";
+    if (info.minSdk > 33) return "Este aplicativo exige uma versão mais recente do Android.";
+    const bool ready = Device::ready();
+    if (!Device::nativeAbi(info.abis) && (!ready || !Device::armOnly(info.abis)))
+        return "Este APK exige outra arquitetura. Escolha um APK x86, x86-64 ou universal.";
+    if (!ready) {
+        m_notify("Preparando o Android pela primeira vez. O download de 1,04 GB pode demorar.");
+        error = Device::prepare([](const QString &, int) {});
+        if (!error.isEmpty()) return error;
+    }
+    QSettings catalog(m_directory + "/native-apps.ini", QSettings::IniFormat);
+    if (approved(catalog, info.packageName) && catalog.value("installed/" + info.packageName).toString() == digest)
+        return openInstalled(info.packageName);
+    return submit({info.packageName, copy, info.versionCode, {}, info.abis}, digest);
 }
 
-void Phone::reviewServices(const QUrl &url)
+QString Phone::submit(const Device::App &request, const QString &digest)
 {
-    reviewLocal(url, true);
-}
-
-void Phone::review(const QUrl &url)
-{
-    reviewLocal(url, false);
-}
-
-void Phone::reviewLocal(const QUrl &url, bool services)
-{
-    if (busy() || m_state == "review") {
-        emit notify("Conclua a operação atual antes de abrir outro APK.");
-        return;
+    const auto silent = [](const QString &, int) {};
+    if (const auto error = Device::start(silent); !error.isEmpty()) return error;
+    // First boot may have taken minutes. The replacement must still be the
+    // same private file that was inspected before starting Android.
+    if (!request.path.isEmpty()) {
+        QFile file(request.path);
+        QCryptographicHash hash(QCryptographicHash::Sha256);
+        if (!file.open(QIODevice::ReadOnly) || !hash.addData(&file)
+            || QString::fromLatin1(hash.result().toHex()) != digest)
+            return "O APK mudou depois da verificação. Abra o arquivo novamente.";
     }
-    forget();
-    if (!url.isLocalFile() || !url.host().isEmpty()) {
-        show("error", "Escolha um APK local.");
-        return;
+    const auto result = Device::open(request, silent);
+    const auto &id = request.id;
+    if (id == servicesId) {
+        if (result.error.isEmpty()) m_notify(result.notice);
+        return result.error;
     }
-    m_staging = std::make_unique<QTemporaryDir>(m_directory + "/install-XXXXXX");
-    if (!m_staging->isValid()) {
-        show("error", "Não foi possível criar uma pasta privada para o APK.");
-        return;
-    }
-    const auto path = m_staging->filePath("package.apk");
-    auto details = std::make_shared<QVariantMap>();
-    show("busy", QFileInfo::exists("/usr/bin/seven-scan") ? "Lendo o APK e verificando com o Seven Guard…"
-                                                          : "Lendo o pacote Android…");
-    run([url, path, details] { return snapshot(url.toLocalFile(), path, *details); },
-        [this, details, services] {
-        const auto id = details->value("id").toString();
-        if (services && id != servicesId) {
-            forget();
-            show("error", "Este arquivo não contém o pacote com.google.android.gms.");
-            return;
-        }
-        m_package = *details;
-        const auto key = "installed/" + id;
+    if (result.missing || result.error.isEmpty()) {
         QSettings catalog(m_directory + "/native-apps.ini", QSettings::IniFormat);
-        const bool known = m_ready && launcherId(id) && catalog.value(key) == m_package.value("digest");
-        m_package["known"] = known;
-        if (known && !m_package.value("unverified").toBool()
-            && !m_package.value("newerAndroid").toBool() && !m_package.value("foreign").toBool()) launch();
-        else show("review");
-    });
-}
-
-bool Phone::volatileStorage() const
-{
-    struct statfs info{};
-    return ::statfs(QFile::encodeName(m_directory), &info) == 0
-        && (info.f_type == RAMFS_MAGIC || info.f_type == TMPFS_MAGIC);
-}
-
-void Phone::dismiss()
-{
-    if (m_state == "installing") return;
-    if (m_worker) {
-        m_cancelled = true;
-        m_worker->requestInterruption();
-        show("busy", "Cancelando…");
-        return;
+        if (result.missing) {
+            for (const auto group : {"apps/", "installed/", "tokens/", "checked/", "abis/"})
+                catalog.remove(group + id);
+        } else {
+            catalog.setValue("apps/" + id, result.label.isEmpty() ? id : result.label);
+            catalog.setValue("tokens/" + id, result.token);
+            catalog.setValue("installed/" + id, digest);
+            catalog.setValue("checked/" + id, digest + ":" + result.token);
+            catalog.setValue("abis/" + id, request.abis);
+        }
+        catalog.sync();
+        refreshApps();
     }
-    forget();
-    show("home");
-}
-
-void Phone::accept()
-{
-    if (busy() || (m_state != "home" && m_state != "review")) return;
-    if (m_package.value("newerAndroid").toBool()) return;
-    if (m_package.value("foreign").toBool()) {
-        if (!m_ready || !Device::ready() || !m_package.value("armOnly").toBool()) {
-            forget();
-            show("error", "Este APK exige outra arquitetura. Escolha um APK x86, x86-64 ou universal.");
-            return;
-        }
-        if (!m_package.value("armChecked").toBool()) {
-            const auto abis = m_package.value("abis").toStringList();
-            show("starting", "Verificando o suporte a ARM…");
-            run([this, abis] {
-                const auto error = Device::start([this](const QString &text, int percent) { progress(text, percent); });
-                return error.isEmpty() ? Device::checkArchitecture(abis) : error;
-            }, [this] {
-                m_package["armChecked"] = true;
-                show("review"); // Installation still requires explicit confirmation.
-            });
-            return;
-        }
-    }
-    if (Device::ready()) {
-        m_ready = true;
-        launch();
-        return;
-    }
-    show("preparing", "Preparando o Android…");
-    run([this] {
-        return Device::prepare([this](const QString &text, int percent) { progress(text, percent); });
-    }, [this] {
-        m_ready = true;
-        launch();
-    });
-}
-
-void Phone::launch()
-{
-    // First boot can take a while. Cancelling here never submits an APK.
-    show("starting", "Iniciando o Android…");
-    run([this] {
-        return Device::start([this](const QString &text, int percent) { progress(text, percent); });
-    }, [this] { installOrOpen(); });
-}
-
-void Phone::installOrOpen()
-{
-    const bool settings = m_package.isEmpty();
-    const auto id = settings ? QStringLiteral("com.android.settings") : m_package.value("id").toString();
-    const bool known = m_package.value("known").toBool();
-    const auto path = !known && m_staging ? m_staging->filePath("package.apk") : QString();
-    const QString catalogPath = m_directory + "/native-apps.ini";
-    const Device::App request{id, path, m_package.value("versionCode").toString(),
-        known ? QSettings(catalogPath, QSettings::IniFormat).value("tokens/" + id).toString() : QString(),
-        m_package.value("abis").toStringList()};
-    auto result = std::make_shared<Device::Result>();
-    show("installing", "Verificando o aplicativo…");
-    run([this, request, result] {
-        *result = Device::open(request, [this](const QString &text, int percent) { progress(text, percent); });
-        return QString();
-    }, [this, id, catalogPath, settings, result] {
-        if (id == servicesId && result->error.isEmpty()) {
-            forget();
-            show("home");
-            emit notify(result->notice);
-            return;
-        }
-        if (!settings && (result->missing || result->error.isEmpty())) {
-            QSettings catalog(catalogPath, QSettings::IniFormat);
-            if (result->missing) {
-                catalog.remove("apps/" + id);
-                catalog.remove("installed/" + id);
-                catalog.remove("tokens/" + id);
-            } else {
-                catalog.setValue("apps/" + id, result->label.isEmpty() ? id : result->label);
-                catalog.setValue("tokens/" + id, result->token);
-                if (m_package.contains("digest")) catalog.setValue("installed/" + id, m_package.value("digest"));
-            }
-            catalog.sync();
-            refreshApps();
-        }
-        forget();
-        if (result->error.isEmpty()) show("complete");
-        else show("error", result->error);
-    });
+    return result.error;
 }

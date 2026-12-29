@@ -25,6 +25,7 @@ struct Result {
 
 bool ready();
 bool validId(const QString &id);
+bool validToken(const QString &token);
 bool nativeAbi(const QStringList &abis);
 bool armOnly(const QStringList &abis);
 QString checkArchitecture(const QStringList &abis);

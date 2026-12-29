@@ -701,8 +701,7 @@ Window {
                             { program: "seven-games", name: "Jogos" },
                             { program: "seven-store", name: "Loja" },
                             { program: "seven-monitor", name: "Monitor" },
-                            { program: "seven-settings", name: "Configurações" },
-                            { program: "seven-android", name: "Android" }
+                            { program: "seven-settings", name: "Configurações" }
                         ]
                         Clickable {
                             id: pin

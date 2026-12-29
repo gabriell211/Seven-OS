@@ -3,7 +3,6 @@
 
 #include <QCoreApplication>
 #include <QDebug>
-#include <QElapsedTimer>
 #include <QFile>
 #include <QFileInfo>
 #include <QSettings>
@@ -21,9 +20,10 @@ int main(int argc, char **argv)
     const QString id = "org.example.notes";
     const QString apk = QFileInfo(journal).absolutePath() + "/Folder with spaces/package.apk";
     const auto silent = [](const QString &, int) {};
+    const auto token = QString("12 ") + QString(63, '0') + "1";
     const auto run = [&](const QByteArray &scenario, bool known = false) {
         qputenv("DEVICE_TEST", scenario);
-        return Device::open({id, known ? QString() : apk, "12", {}}, silent);
+        return Device::open({id, known ? QString() : apk, "12", known ? token : QString()}, silent);
     };
     CHECK(Device::ready());
     // A previous version may have written the background service to both
@@ -31,38 +31,24 @@ int main(int argc, char **argv)
     const QString servicesId = "com.google.android.gms";
     QSettings catalog(storage.filePath("native-apps.ini"), QSettings::IniFormat);
     QSettings menu(storage.filePath("seven/android-apps.ini"), QSettings::IniFormat);
+    const QString digest(64, 'a');
     catalog.setValue("apps/" + id, "Notes");
+    catalog.setValue("installed/" + id, digest);
+    catalog.setValue("tokens/" + id, token);
+    catalog.setValue("checked/" + id, digest + ":" + token);
+    catalog.setValue("apps/org.example.legacy", "Legacy");
     catalog.setValue("apps/" + servicesId, "Google Play Services");
     catalog.sync();
     menu.setValue("apps/" + servicesId, "Google Play Services");
     menu.sync();
-    Phone phone(storage.path());
+    Phone phone(storage.path(), [](const QString &) {});
     menu.sync();
-    CHECK(phone.ready() && menu.value("apps/" + id) == "Notes");
-    CHECK(!menu.contains("apps/" + servicesId));
-    phone.openInstalled(servicesId);
-    CHECK(phone.state() == "error" && !phone.busy() && phone.package().isEmpty());
-    phone.dismiss();
-    // A compatibility check starts Android but never submits the APK.
-    const auto waitForPhone = [&] {
-        QElapsedTimer timer;
-        timer.start();
-        while (phone.busy() && timer.elapsed() < 4000) {
-            application.processEvents();
-            QThread::msleep(5);
-        }
-        return !phone.busy();
-    };
+    CHECK(menu.value("apps/" + id) == "Notes");
+    CHECK(!menu.contains("apps/" + servicesId) && !menu.contains("apps/org.example.legacy"));
+    CHECK(!phone.openInstalled(servicesId).isEmpty());
+    CHECK(!phone.openInstalled("org.example.legacy").isEmpty());
     qputenv("DEVICE_TEST", "checkonly");
-    CHECK(argc == 2);
-    phone.review(QUrl::fromLocalFile(application.arguments().at(1)));
-    CHECK(waitForPhone() && phone.state() == "review" && phone.package().value("armOnly").toBool());
-    phone.accept();
-    CHECK(waitForPhone() && phone.state() == "review" && phone.package().value("armChecked").toBool());
-    // The bridge may go away by the time the user confirms installation.
-    qputenv("DEVICE_TEST", "nobridge");
-    phone.accept();
-    CHECK(waitForPhone() && phone.state() == "error" && phone.message().contains("universal"));
+    CHECK(Device::checkArchitecture({"arm64-v8a"}).isEmpty());
     qputenv("DEVICE_TEST", "start");
     CHECK(Device::start(silent).isEmpty());
     CHECK(!Device::open({"org.example.bad name", apk, {}, {}}, silent).error.isEmpty());

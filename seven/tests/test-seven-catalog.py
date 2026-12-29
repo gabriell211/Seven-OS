@@ -282,6 +282,33 @@ firefox-esr:
             with self.assertRaisesRegex(Problem, "Espaço"):
                 mod["check_space"](400000, 1800000, False)
 
+    def test_quiet_lookup_and_space_error_only_after_install_request(self):
+        for temporary in (True, False):
+            fs = SimpleNamespace(f_blocks=0 if temporary else 10000, f_bavail=0, f_frsize=4096)
+            network = Mock()
+            with self.subTest(live=temporary), patch.object(os, "statvfs", return_value=fs), patch.dict(
+                    mod, ram_available=lambda: 0, installed_packages=lambda: {"vlc": "1.0"}, command=network,
+                    prepare=Mock(), snapshot=dict, LAST_REFRESH=None, live=lambda: temporary):
+                self.assertEqual(mod["refresh"](), {"ok": True, "message": ""})
+                self.assertTrue(mod["listing"]()["ok"])
+                with self.assertRaisesRegex(Problem, "Memória insuficiente" if temporary else "Espaço insuficiente"):
+                    mod["install"]("galculator")
+                network.assert_not_called()
+
+    def test_install_rejects_oversize_plan_before_download(self):
+        for large in (False, True):
+            records = INDEX.replace("Installed-Size: 1024", "Installed-Size: 131072") if large else INDEX
+            fake = Mock(side_effect=["", "", SIM, records, "", ""])
+            fs = SimpleNamespace(f_blocks=0, f_bavail=0, f_frsize=4096)
+            with self.subTest(large=large), patch.object(os, "statvfs", return_value=fs), patch.dict(
+                    mod, ram_available=lambda: 200 * 1024**2, command=fake, live=lambda: True,
+                    prepare=Mock(), dpkg_revision=lambda: 1, desktop=lambda key: Path("/shortcut"),
+                    installed_packages=Mock(side_effect=[set(), {"galculator"}])):
+                result = mod["safe_call"](mod["install"], "galculator")
+                self.assertEqual(result["ok"], not large)
+                self.assertEqual("Memória insuficiente" in result["message"], large)
+                self.assertEqual(fake.call_count, 4 if large else 6)
+
     def test_mock_install_sequence_and_live_notice(self):
         fake = Mock(side_effect=["", "", SIM, INDEX, "", ""])
         with patch.dict(mod, command=fake, installed_packages=Mock(side_effect=[set(), {"galculator"}]),

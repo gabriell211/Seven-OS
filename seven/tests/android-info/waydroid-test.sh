@@ -45,6 +45,10 @@ case "$*" in
         fi ;;
     'app install '*)
         [ "$#" = 3 ] && [ -f "$3" ] && [ "$scenario" != rejected ] || exit 1
+        if [ "$scenario" = storage ]; then
+            echo 'Failure [INSTALL_FAILED_INSUFFICIENT_STORAGE]' >&2
+            exit 1
+        fi
         touch "$DEVICE_LOG.$scenario" ;;
     'app list')
         id=org.example.notes

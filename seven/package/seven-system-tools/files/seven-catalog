@@ -65,6 +65,10 @@ class Problem(Exception):
     pass
 
 
+class InsufficientSpace(Problem):
+    pass
+
+
 def answer(ok, message):
     return {"ok": ok, "message": message}
 
@@ -215,7 +219,7 @@ def command(argv, timeout):
         if any(s in detail for s in ("could not get lock", "unable to acquire", "is locked")):
             raise Problem(BUSY)
         if "no space left" in detail or "not enough free space" in detail:
-            raise Problem("Espaço insuficiente. Libere espaço e tente novamente.")
+            raise InsufficientSpace("Espaço insuficiente. Libere espaço e tente novamente.")
         if any(s in detail for s in ("signature", "signed", "certificate", "not valid", "expired",
                                      "unauthenticated", "hash sum", "public key", "authentication")):
             raise Problem("Não foi possível autenticar os arquivos do repositório. Confira a data e a hora e tente novamente.")
@@ -344,12 +348,17 @@ def refresh():
     if LAST_REFRESH is not None and time.monotonic() - LAST_REFRESH < 120:
         raise Problem("Aguarde dois minutos antes de consultar as atualizações novamente.")
     LAST_REFRESH = time.monotonic()
-    prepare()
-    check_space(48*MIB, 0, live())
-    options = apt_options()
-    command(["/usr/bin/apt-get", *options, "-q", "-o", "Acquire::Retries=1",
-             "-o", "Acquire::https::Timeout=25", "update"], 300)
-    publish_versions(options)
+    # A background lookup never asks the user to free space. Keep the last
+    # authenticated catalogue and defer the lookup if the cache would not fit.
+    try:
+        prepare()
+        check_space(48*MIB, 0, live())
+        options = apt_options()
+        command(["/usr/bin/apt-get", *options, "-q", "-o", "Acquire::Retries=1",
+                 "-o", "Acquire::https::Timeout=25", "update"], 300)
+        publish_versions(options)
+    except InsufficientSpace:
+        return answer(True, "")
     return answer(True, "Lista de atualizações atualizada.")
 
 
@@ -510,11 +519,11 @@ def check_space(download, unpacked, temporary):
     space = os.statvfs("/")
     if temporary or space.f_blocks == 0:
         if ram_available() < need:
-            raise Problem("Memória insuficiente na sessão Live. Instale o Seven OS em disco ou escolha um aplicativo menor.")
+            raise InsufficientSpace("Memória insuficiente na sessão Live. Instale o Seven OS em disco ou escolha um aplicativo menor.")
     for path in ("/", "/usr", CACHE):
         fs = os.statvfs(path)
         if fs.f_blocks and fs.f_bavail * fs.f_frsize < need:
-            raise Problem(f"Espaço insuficiente. Disponibilize pelo menos {(need+MIB-1)//MIB} MiB e tente novamente.")
+            raise InsufficientSpace(f"Espaço insuficiente. Disponibilize pelo menos {(need+MIB-1)//MIB} MiB e tente novamente.")
 
 
 def dpkg_revision():

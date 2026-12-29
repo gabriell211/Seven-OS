@@ -17,7 +17,6 @@ FocusScope {
     readonly property var catalog: ({
         "seven-guard": ["Seven Guard", "central de segurança antivírus vírus malware quarentena verificação restaurar arquivos firewall rede privacidade proteção bloquear endereço ip"],
         "seven-games": ["Jogos", "steam valve proton jogos games biblioteca"],
-        "seven-android": ["Android", "seven android apk celular smartphone aplicativos móveis"],
         "seven-files": ["Arquivos", "pastas documentos pessoal downloads"],
         "seven-settings": ["Configurações", "ajustes personalizar sistema rede som wifi aparência"],
         "seven-store": ["Loja", "aplicativos programas windows wine"],
@@ -54,6 +53,7 @@ FocusScope {
     }
     function label(key) {
         if (key === "seven-setup") return SevenSystem.liveSession ? "Instalar Seven OS" : "Boas-vindas"
+        if (String(key).startsWith("android:")) return SevenSystem.androidApps()[key] || "Aplicativo"
         return catalog[key] ? catalog[key][0] : "Aplicativo"
     }
     function titleCase(name) { return name.charAt(0).toUpperCase() + name.slice(1) }
@@ -164,14 +164,9 @@ FocusScope {
     }
     Connections {
         target: SevenSystem
-        function onAndroidRequested() {
-            for (let i = 0; i < frames.count; ++i) {
-                const frame = frames.itemAt(i)
-                if (frame && frame.appKey === "seven-android") {
-                    desk.activate(frame)
-                    return
-                }
-            }
+        function onAndroidMessage(message) {
+            desk.message = message
+            noticeTimer.restart()
         }
         function onOperationFailed(reason) {
             desk.message = reason
@@ -399,7 +394,7 @@ FocusScope {
             SidebarButton {
                 width: 222; glyph: "pin"
                 text: appActions.pinned ? "Desafixar da barra" : "Fixar na barra"
-                visible: !!appActions.key && appActions.key !== "seven-setup"
+                visible: !!desk.catalog[appActions.key] && appActions.key !== "seven-guard"
                 onClicked: { desk.panel = ""; desk.togglePin(appActions.key) }
             }
             SidebarButton {
@@ -531,13 +526,18 @@ FocusScope {
         Timer { id: guardTimer; interval: 11000 }
     }
     GlassPanel {
+        objectName: "desktopNotice"
         width: Math.min(desk.width - 32, 470, feedback.implicitWidth + 48)
         height: feedback.implicitHeight + 28
         anchors.horizontalCenter: parent.horizontalCenter
         y: 20
         opacity: noticeTimer.running ? 1 : 0
+        enabled: false
+        Accessible.role: Accessible.AlertMessage
+        Accessible.name: feedback.text
         Text {
             id: feedback
+            objectName: "desktopNoticeText"
             anchors.centerIn: parent
             width: parent.width - 40
             text: desk.message

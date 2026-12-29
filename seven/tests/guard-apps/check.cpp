@@ -39,7 +39,9 @@ static Result check(Download &file)
 int main(int argc, char **argv)
 {
     QCoreApplication app(argc, argv);
-    const auto apk = QUrl::fromLocalFile(QFileInfo("Test.apk").absoluteFilePath());
+    // A newer minimum SDK prevents any attempt to provision or start Android
+    // even when the scanner approves this synthetic, non-executable fixture.
+    const auto apk = QFileInfo("Future.apk").absoluteFilePath();
     const QString target = QDir::current().filePath("Download 1.txt");
     const Result expected[] = {Result::Clear, Result::Blocked, Result::Unverified, Result::Unavailable};
     for (int code : {0, 1, 2, 3}) {
@@ -60,18 +62,11 @@ int main(int argc, char **argv)
         REQUIRE(read(target) == ((code == 0 || code == 3) ? "sample" : "old"));
         REQUIRE(QDir().entryList({".seven-browser-*"}, QDir::Hidden | QDir::Dirs).isEmpty());
 
-        Phone phone(QDir::currentPath());
-        phone.review(apk);
-        REQUIRE(QTest::qWaitFor([&] { return !phone.busy(); }, 8000));
-        if (code == 1) {
-            REQUIRE(phone.state() == "error");
-            REQUIRE(phone.message().contains("Seven Guard"));
-            REQUIRE(read("quarantine") == read("Test.apk"));
-        } else {
-            REQUIRE(phone.state() == "review");
-            REQUIRE(phone.package().value("unverified").toBool() == (code == 2));
-        }
-        phone.dismiss();
+        Phone phone(QDir::currentPath(), [](const QString &) { qFatal("Unexpected provisioning"); });
+        const auto message = phone.openApk(apk);
+        if (code == 0) REQUIRE(message.contains("versão mais recente"));
+        else REQUIRE(message.contains("Seven Guard"));
+        if (code == 1) REQUIRE(read("quarantine") == read(apk));
         REQUIRE(QDir().entryList({"install-*"}, QDir::Dirs).isEmpty());
         qInfo("Browser and Android passed for %s", code == 3 ? "absent scanner" : qPrintable(QString::number(code)));
     }
@@ -87,13 +82,5 @@ int main(int argc, char **argv)
         REQUIRE(!file.publish());
     }
 
-    write("verdict", "slow");
-    QFile::remove("called");
-    Phone phone(QDir::currentPath());
-    phone.review(apk);
-    REQUIRE(QTest::qWaitFor([] { return QFile::exists("called"); }, 3000));
-    phone.dismiss();
-    REQUIRE(QTest::qWaitFor([&] { return !phone.busy(); }, 2000));
-    REQUIRE(phone.state() == "home");
-    qInfo("Download changes and cancellation of a slow APK scan passed");
+    qInfo("Download changes and mandatory APK scanning passed");
 }

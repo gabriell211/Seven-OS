@@ -1,6 +1,8 @@
 #include "SystemBridge.hpp"
 
 #include <QDir>
+#include <QDBusConnection>
+#include <QDBusMessage>
 #include <QElapsedTimer>
 #include <QFile>
 #include <QGuiApplication>
@@ -117,6 +119,31 @@ int main(int argc, char **argv)
         checkSession();
         return 0;
     }
+    if (mode == "android-notices") {
+        app.setApplicationName("Seven Desktop");
+        SystemBridge desktop;
+        QStringList messages;
+        QObject::connect(&desktop, &SystemBridge::androidMessage,
+                         [&](const QString &message) { messages << message; });
+        const auto send = [](const QString &signal, const QString &message) {
+            auto notice = QDBusMessage::createSignal("/org/seven/Desktop", "org.seven.Desktop", signal);
+            notice << message;
+            CHECK(QDBusConnection::sessionBus().send(notice));
+        };
+        send("AndroidRequested", "Obsoleto");
+        send("AndroidMessage", "\n\t\u202e");
+        send("AndroidMessage", " Preparando\r\n  o\u202e aplicativo. ");
+        send("AndroidMessage", QString(300, 'a'));
+        CHECK(waitUntil([&] {
+            // Let the desktop's initial device probes finish in the isolated session.
+            for (auto *probe : desktop.findChildren<QProcess *>())
+                if (probe->state() != QProcess::NotRunning) return false;
+            return messages.size() >= 2;
+        }));
+        CHECK(messages == QStringList({"Preparando o aplicativo.", QString(180, 'a')}));
+        qInfo("Android session notices passed.");
+        return 0;
+    }
     app.setApplicationName(mode.isEmpty() ? "bridge-observer" : "bridge-writer");
     SystemBridge bridge;
     CHECK(!bridge.liveSession() && !bridge.launch("seven-setup"));
@@ -173,6 +200,7 @@ int main(int argc, char **argv)
     apps.sync();
     const auto catalog = bridge.androidApps();
     CHECK(catalog.size() == 1 && catalog.value(androidKey).toString() == "Câmera");
+    CHECK(!bridge.isInstalled("seven-android") && !bridge.launch("seven-android"));
     CHECK(!bridge.launch("android:com.google.android.gms"));
     CHECK(!bridge.launch("android:org.example.invalid;command"));
     CHECK(!bridge.launch("android:org.example.unknown"));
@@ -181,7 +209,7 @@ int main(int argc, char **argv)
         QFile file(QDir::home().filePath("android-package"));
         return file.open(QIODevice::ReadOnly) && file.readAll() == "org.example.App_2\n";
     }));
-    bridge.setPinnedApps(defaults + QStringList{androidKey});
+    bridge.setPinnedApps(defaults + QStringList{androidKey, "seven-android"});
     CHECK(bridge.pinnedApps() == defaults && bridge.recentApps().isEmpty());
     apps.remove("apps/org.example.App_2");
     apps.sync();

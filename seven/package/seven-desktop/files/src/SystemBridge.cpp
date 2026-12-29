@@ -28,8 +28,10 @@
 namespace {
 const QStringList defaultPins = {"seven-browser", "seven-files", "seven-terminal",
                                  "seven-store", "seven-games", "seven-settings"};
-const QStringList programs = defaultPins + QStringList{"seven-android", "seven-monitor", "seven-mail"};
+// Used for launching, pins and history, including preferences from older desktops.
+const QStringList programs = defaultPins + QStringList{"seven-monitor", "seven-mail"};
 const QString androidPrefix = QStringLiteral("android:");
+const QString androidLauncher = QStringLiteral("/usr/bin/seven-android");
 const QString setupProgram = QStringLiteral("/usr/bin/seven-setup");
 const QString guardDirectory = QStringLiteral("/run/seven-antivirus");
 const QStringList wallpapers = {"aura", "laguna", "horizonte", "aurora"};
@@ -162,7 +164,7 @@ SystemBridge::SystemBridge(QObject *parent, Session session)
     const auto appName = QCoreApplication::applicationName();
     if (appName == "Seven Desktop") {
         QDBusConnection::sessionBus().connect({}, "/org/seven/Desktop", "org.seven.Desktop",
-                                             "AndroidRequested", this, SLOT(handleAndroidRequest()));
+                                             "AndroidMessage", this, SLOT(handleAndroidMessage(QString)));
         // An atomic pulse replaces the inode. Watch only its directory, and
         // reattach after a service restart without subscribing to all of /run.
         auto *guard = new QFileSystemWatcher(this);
@@ -484,6 +486,17 @@ bool SystemBridge::openPrivateBrowser()
     return false;
 }
 
+void SystemBridge::handleAndroidMessage(const QString &message)
+{
+    // Session signals can come from any local client. Accept only a short,
+    // plain-text notice, without control characters or directional overrides.
+    static const QRegularExpression controls(QStringLiteral(R"([\p{Cc}\p{Cf}\p{Zl}\p{Zp}]+)"));
+    auto text = message.left(180);
+    if (!text.isEmpty() && text.back().isHighSurrogate()) text.chop(1);
+    text = text.replace(controls, QStringLiteral(" ")).simplified();
+    if (!text.isEmpty()) emit androidMessage(text);
+}
+
 QVariantMap SystemBridge::androidApps() const
 {
     const auto path = QDir(QStandardPaths::writableLocation(QStandardPaths::GenericConfigLocation))
@@ -527,8 +540,8 @@ bool SystemBridge::launch(const QString &program)
     }
     if (program.startsWith(androidPrefix)) {
         // The menu may still contain a shortcut removed in another process.
-        if (androidApps().contains(program) && isInstalled("seven-android")
-            && startClient("/usr/bin/seven-android", {"--launch", program.mid(androidPrefix.size())})) {
+        if (androidApps().contains(program) && executableFile(androidLauncher)
+            && startClient(androidLauncher, {"--launch", program.mid(androidPrefix.size())})) {
             return true;
         }
         emit operationFailed(tr("Não foi possível abrir o aplicativo Android."));

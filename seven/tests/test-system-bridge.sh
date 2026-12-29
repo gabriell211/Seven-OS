@@ -66,5 +66,8 @@ CMAKE
 cmake -S "$tmp" -B "$tmp/build"
 cmake --build "$tmp/build" --parallel "${JOBS:-2}"
 "$tmp/build/bridge-test"
+if command -v dbus-run-session >/dev/null; then
+    dbus-run-session -- "$tmp/build/bridge-test" android-notices
+fi
 cp "$tmp/build/bridge-test" "$tmp/bin/seven-desktop"
 XDG_CONFIG_HOME="$HOME/.config" XDG_CURRENT_DESKTOP=Seven XDG_SESSION_TYPE=wayland "$tmp/bin/seven-desktop" session

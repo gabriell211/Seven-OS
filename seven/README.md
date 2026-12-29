@@ -56,31 +56,25 @@ proprietário requer conexão à internet e confirmação separada. Consulte
 
 ## Aplicativos Android
 
-Abra um arquivo `.apk` local em **Arquivos** com dois cliques ou Enter.
-Confira o pacote e a procedência antes de confirmar. Na primeira vez,
-**Preparar e instalar** baixa cerca de 1,04 GB. Reserve 4 GiB livres no
-sistema, além do espaço dos aplicativos. Também é possível escolher
-**Iniciar → Android → Preparar Android** para abrir as configurações do
-Android sem instalar um APK.
+O Android funciona em segundo plano e não possui painel ou atalho próprio.
+Em **Arquivos**, abra um APK local de origem confiável. O Seven Guard analisa
+o arquivo antes da instalação. O Seven confere o formato e a compatibilidade
+e aguarda a confirmação do gerenciador de pacotes Android antes de abrir o
+aplicativo. O primeiro uso baixa cerca de 1,04 GB. Reserve 4 GiB livres no
+sistema, além do espaço dos aplicativos. Só abra arquivos de procedência
+conhecida. Uma assinatura válida não identifica por si só o autor do APK.
 
-O Seven Android abre APKs universais, x86 e x86-64. O formato XAPK e os
-pacotes divididos exigem outro instalador. Para APKs exclusivamente ARM,
-com o Android já preparado, o Seven consulta as arquiteturas e a biblioteca
-de tradução informadas pela sessão. Se a sessão confirmar suporte, o Seven
-pede a confirmação da instalação e confere o ambiente novamente antes de
-enviar o APK. A imagem Vanilla padrão vem sem tradutor ARM.
+O Seven aceita APKs universais, x86 e x86-64. O formato XAPK e pacotes
+divididos não são suportados. Para APKs exclusivamente ARM, o ambiente
+precisa estar preparado e informar a arquitetura exata e a biblioteca
+de tradução. A imagem Vanilla padrão vem sem tradutor ARM.
 
-A edição padrão vem sem Play Store, Google Play Services e Google Services
-Framework. Em **Android → Google Play Services**, há links para a
-[Uptodown](https://google-play-services.br.uptodown.com/android/download)
-e para uma variante de PC em um site de terceiros. Verifique a origem e
-a assinatura antes de selecionar um APK local. Um nome de pacote correto
-não comprova autoria. O Seven verifica o identificador
-`com.google.android.gms`, confere a compatibilidade e trata o pacote
-como serviço de segundo plano, sem criar atalhos. Mesmo que o Android
-confirme a instalação, a sincronização da conta e outras APIs podem
-depender do framework e de um dispositivo certificado. A distribuição
-de [GMS](https://www.android.com/gms/) depende de licença do Google.
+Esta edição vem sem Play Store, Google Play Services e Google Services
+Framework. O pacote `com.google.android.gms` é um serviço de segundo plano,
+sem atalho no menu. Mesmo que um APK compatível seja instalado, as APIs do
+Google podem depender do framework e de um dispositivo certificado.
+A distribuição de [GMS](https://www.android.com/gms/) depende de licença
+do Google.
 
 O Seven mantém um único kernel x86-64. A compilação combina a configuração
 do desktop com [o fragmento Android](configs/android-x86_64.config), que

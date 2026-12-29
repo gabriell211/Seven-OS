@@ -22,6 +22,7 @@ QString read(const QString &path)
 struct Command {
     bool ok;
     QString output;
+    bool storageFull = false;
 };
 
 Command call(const QString &program, const QStringList &args, int limit, const Device::Progress &report = {})
@@ -50,7 +51,9 @@ Command call(const QString &program, const QStringList &args, int limit, const D
         }
     }
     const auto output = QString::fromUtf8(proc.readAllStandardOutput()).trimmed();
-    return {proc.exitStatus() == QProcess::NormalExit && proc.exitCode() == 0, output};
+    const bool storageFull = output.contains("INSTALL_FAILED_INSUFFICIENT_STORAGE")
+        || proc.readAllStandardError().contains("INSTALL_FAILED_INSUFFICIENT_STORAGE");
+    return {proc.exitStatus() == QProcess::NormalExit && proc.exitCode() == 0, output, storageFull};
 }
 
 Command waydroid(QStringList args, int limit = 45000)
@@ -70,9 +73,8 @@ bool paused(int milliseconds)
 // version distinguish a successful replacement from the old installed app.
 Command version(const QString &id)
 {
-    static const QRegularExpression pattern(R"(\A[0-9]{1,20} [0-9a-f]{64}\z)");
     auto result = waydroid({"app", "version", id});
-    if (!result.output.isEmpty() && !pattern.match(result.output).hasMatch()) result.ok = false;
+    if (!result.output.isEmpty() && !Device::validToken(result.output)) result.ok = false;
     return result;
 }
 
@@ -100,6 +102,12 @@ bool Device::validId(const QString &id)
 {
     static const QRegularExpression pattern(R"(\A[A-Za-z][A-Za-z0-9_]*(?:\.[A-Za-z][A-Za-z0-9_]*)+\z)");
     return id.size() <= 255 && pattern.match(id).hasMatch();
+}
+
+bool Device::validToken(const QString &token)
+{
+    static const QRegularExpression pattern(R"(\A[0-9]{1,20} [0-9a-f]{64}\z)");
+    return pattern.match(token).hasMatch();
 }
 
 bool Device::ready()
@@ -149,7 +157,7 @@ QString Device::prepare(const Progress &report)
     const auto result = call(systemctl, {"--no-ask-password", "start", unit}, 3600000, report);
     if (result.ok && ready()) return {};
     const auto error = read("/run/seven-android/error");
-    if (error == "space") return "Libere pelo menos 4 GiB no sistema e tente de novo.";
+    if (error == "space") return "Espaço insuficiente para preparar o Android.";
     if (error == "network") return "Falha no download. Confira a internet e a data do computador.";
     if (error == "hash") return "A imagem Android não passou na verificação de integridade.";
     if (error == "binder") return "Este kernel não possui o BinderFS exigido pelo Android.";
@@ -192,7 +200,7 @@ QString Device::start(const Progress &report)
             return "O Android não ativou as janelas do Seven OS. Reinicie a sessão.";
         }
     } while (timer.elapsed() < 1800000 && paused(1000));
-    return "O Android não iniciou a tempo. Verifique a memória disponível e o serviço waydroid-container.";
+    return "O Android não iniciou a tempo. Tente novamente.";
 }
 
 Device::Result Device::open(const App &app, const Progress &report)
@@ -203,27 +211,28 @@ Device::Result Device::open(const App &app, const Progress &report)
             || !app.path.endsWith("/package.apk") || !QFileInfo(app.path).isFile())))
         return fail("Aplicativo inválido.");
     if (!ready()) return fail("Prepare o Android antes de abrir aplicativos.");
+    if (const auto error = checkArchitecture(app.abis); !error.isEmpty()) return fail(error);
     const auto before = version(app.id);
     if (!before.ok) return fail("Não foi possível verificar os aplicativos instalados.");
     if (app.path.isEmpty()) {
-        if (before.output.isEmpty() || (!app.previousToken.isEmpty() && app.previousToken != before.output)) {
+        if (!validToken(app.previousToken) || app.previousToken != before.output) {
             out.missing = true;
             return fail("O aplicativo foi removido ou alterado. Abra o APK para reinstalá-lo.");
         }
         out.token = before.output;
     } else {
-        // Recheck at the point of installation. The Android session might have
-        // been restarted since the user requested the compatibility check.
-        if (const auto error = checkArchitecture(app.abis); !error.isEmpty()) return fail(error);
+        if (app.versionCode.isEmpty()) return fail("Não foi possível confirmar a versão do APK.");
         report("Instalando o aplicativo…", -1);
-        if (!waydroid({"app", "install", app.path}, 180000).ok)
-            return fail("O Android recusou o APK. Confira a assinatura, a arquitetura e o espaço em disco.");
+        const auto installed = waydroid({"app", "install", app.path}, 180000);
+        if (!installed.ok || installed.storageFull)
+            return fail(installed.storageFull ? "Espaço insuficiente para instalar este aplicativo."
+                                              : "O Android recusou o APK. Confira a assinatura e a compatibilidade do arquivo.");
         QElapsedTimer timer;
         timer.start();
         do {
             const auto after = version(app.id);
             if (after.ok && !after.output.isEmpty() && before.output != after.output &&
-                (app.versionCode.isEmpty() || after.output.section(' ', 0, 0) == app.versionCode)) {
+                after.output.section(' ', 0, 0) == app.versionCode) {
                 out.token = after.output;
                 break;
             }
@@ -248,6 +257,13 @@ Device::Result Device::open(const App &app, const Progress &report)
         if (!out.label.isEmpty() || !paused(500)) break;
     }
     if (out.label.isEmpty()) return fail("O aplicativo está instalado, mas não possui uma tela de abertura disponível.");
+    // Android verifies the signature when it installs a package. Recheck the
+    // accepted revision after launcher discovery before dispatching to it.
+    const auto current = version(app.id);
+    if (!current.ok || current.output != out.token) {
+        out.missing = current.ok;
+        return fail("O Android não confirmou o aplicativo. Abra o APK novamente.");
+    }
     if (!waydroid({"app", "launch", app.id}, 30000).ok)
         return fail("O Android não conseguiu abrir este aplicativo.");
     return out;

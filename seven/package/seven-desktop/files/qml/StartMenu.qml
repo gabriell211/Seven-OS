@@ -170,7 +170,7 @@ GlassPanel {
                     y: start.browsing ? (parent.height - height) / 2 : 7
                     width: start.browsing ? Math.min(42, tile.height - 6) : start.small ? 44 : 50
                     height: width
-                    source: start.host.icon(tile.android ? "seven-android" : tile.modelData)
+                    source: start.host.icon(tile.modelData)
                     sourceSize: Qt.size(124,124)
                     scale: tile.down ? 0.92 : tile.hovered ? 1.06 : 1
                     Behavior on scale { NumberAnimation { duration: 100 } }
@@ -252,8 +252,9 @@ GlassPanel {
         Row {
             spacing: 12
             Repeater {
+                objectName: "startActions"
                 model: activity.recent ? (SevenSystem.recentApps.length > 1 ? SevenSystem.recentApps.slice(0,2)
-                                           : [SevenSystem.recentApps[0], "private"]) : ["seven-android", "background"]
+                                           : [SevenSystem.recentApps[0], "private"]) : ["private", "background"]
                 delegate: AbstractButton {
                     id: action
                     required property string modelData
@@ -265,7 +266,7 @@ GlassPanel {
                     text: privateMode ? "Janela privada" : wallpaper ? "Papel de parede" : start.host.label(modelData)
                     background: Rectangle {
                         color: action.hovered || action.visualFocus ? start.host.edge
-                               : action.modelData === "seven-android" ? Qt.alpha(start.host.accent, 0.11) : start.host.card
+                               : action.privateMode ? Qt.alpha(start.host.accent, 0.11) : start.host.card
                         radius: 15
                         border.color: action.visualFocus ? start.host.accent : start.host.edge
                     }
@@ -286,7 +287,7 @@ GlassPanel {
                             x: 71; spacing: 2
                             Text { text: action.text; font.pixelSize: 15; font.weight: Font.DemiBold; color: start.host.ink }
                             Text {
-                                text: action.privateMode ? "Seven Browser" : action.wallpaper ? "Trocar paisagem" : action.modelData === "seven-android" ? "Instalar um APK" : "Abrir novamente"
+                                text: action.privateMode ? "Seven Browser" : action.wallpaper ? "Trocar paisagem" : "Abrir novamente"
                                 font.pixelSize: 13
                                 color: start.host.muted
                             }
