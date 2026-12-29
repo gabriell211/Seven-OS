@@ -1,6 +1,7 @@
 #!/usr/bin/python3 -I
 # SPDX-License-Identifier: MIT
 """Seven Store for the Debian image. Only the installation worker runs as root."""
+from email.utils import parsedate_to_datetime
 import fcntl
 import json
 import os
@@ -14,6 +15,7 @@ import struct
 import subprocess
 import sys
 import threading
+import time
 
 # Only a key from this table may select a package. Desktop IDs and Wayland
 # integration packages are fixed here, independent of user preferences.
@@ -104,10 +106,128 @@ def command(argv, timeout):
 
 
 def installed_packages():
-    text = command(["/usr/bin/dpkg-query", "-W", r"-f=${Package}\t${Architecture}\t${Status}\n"], 15)
-    return {name for line in text.splitlines() if line.count("\t") == 2
-            for name, arch, state in [line.split("\t")]
-            if arch in ("amd64", "all") and state.endswith(" ok installed")}
+    fields = r"${Package}\t${Architecture}\t${Status}\t${Version}\n"
+    text = command(["/usr/bin/dpkg-query", "-W", "-f=" + fields], 15)
+    installed = {}
+    for row in text.splitlines():
+        if row.count("\t") == 3:
+            key, arch, state, version = row.split("\t")
+            if arch in ("amd64", "all") and state.endswith(" ok installed"):
+                # A held app may still be opened, but must not be offered an update.
+                installed[key] = None if state.startswith("hold ") else version
+    return installed
+
+
+SUITES = {"trixie": "debian", "trixie-updates": "debian", "trixie-security": "debian-security"}
+TTL = 6 * 3600
+LAST_REFRESH = None
+EXPIRED = "A lista de atualizações expirou. Confira a data, a hora e a conexão e tente novamente."
+
+
+def newer(installed, candidate):
+    if not installed or not candidate or installed == candidate:
+        return False
+    try:
+        command(["/usr/bin/dpkg", "--compare-versions", installed, "lt", candidate], 4)
+        return True
+    except (Problem, OSError):
+        return False
+
+
+def trusted_file(path):
+    info = path.lstat()
+    return stat.S_ISREG(info.st_mode) and info.st_uid == 0 and not info.st_mode & 0o022
+
+
+def snapshot():
+    # Only the privileged service can publish this file. Listing apps never
+    # needs the network, the daemon, or a complete APT cache.
+    try:
+        path = CACHE / "versions.json"
+        if not trusted_file(path):
+            return {}
+        data = json.loads(path.read_bytes())
+        if (data["created"] <= time.time() < data["expires"] <= data["created"] + TTL
+                and isinstance(data["versions"], dict)
+                and all(isinstance(v, str) and re.fullmatch(r"[0-9][A-Za-z0-9+.:~-]*", v)
+                        for v in data["versions"].values())):
+            return data
+    except (OSError, TypeError, ValueError, KeyError):
+        pass
+    return {}
+
+
+def expiry(now):
+    # Called only after APT accepted all three signed InRelease files. The
+    # stable release has no Valid-Until; in all cases impose a local TTL.
+    end = now + TTL
+    for suite, repo in SUITES.items():
+        path = CACHE / "lists" / f"deb.debian.org_{repo}_dists_{suite}_InRelease"
+        if not trusted_file(path):
+            raise Problem(EXPIRED)
+        contents = path.read_text()
+        if "Origin: Debian\n" not in contents or f"Codename: {suite}\n" not in contents:
+            raise Problem(EXPIRED)
+        valid = re.search(r"^Valid-Until: (.+)$", contents, re.M)
+        if valid:
+            end = min(end, int(parsedate_to_datetime(valid[1]).timestamp()))
+        elif suite != "trixie":
+            raise Problem(EXPIRED)
+    if end <= now:
+        raise Problem(EXPIRED)
+    return end
+
+
+def policy_candidates(text):
+    # The installed version alone can also be APT's candidate. Require an
+    # actual matching version table entry from one of the signed sources.
+    origins = {f"https://deb.debian.org/{repo} {suite}/main amd64 Packages"
+               for suite, repo in SUITES.items()}
+    result = {}
+    key = candidate = version = None
+    for line in text.splitlines():
+        if not line.startswith(" "):
+            key, candidate, version = line.removesuffix(":"), None, None
+        elif key in APPS:
+            value = line.strip().removeprefix("*** ")
+            if match := re.fullmatch(r"Candidate: ([0-9][A-Za-z0-9+.:~-]*)", value):
+                candidate = match[1]
+            elif match := re.fullmatch(r"(\S+) -?\d+", value):
+                version = match[1]
+            elif candidate and version == candidate and value.partition(" ")[2] in origins:
+                result[key] = candidate
+    return result
+
+
+def publish_versions(options):
+    created = int(time.time())
+    until = expiry(created)
+    versions = policy_candidates(command(["/usr/bin/apt-cache", *options, "policy", *APPS], 180))
+    if not versions or time.time() >= until:
+        raise Problem(EXPIRED)
+    stage = CACHE / "versions.tmp"
+    stage.write_bytes(encode({"versions": versions, "created": created, "expires": until}))
+    stage.replace(CACHE / "versions.json")
+    return versions
+
+
+def refresh():
+    global LAST_REFRESH
+    if not set(APPS).intersection(installed_packages()):
+        return answer(True, "Nenhum aplicativo da loja instalado.")
+    cached = snapshot()
+    if cached and time.time() - cached["created"] < 900:
+        return answer(True, "A lista de atualizações está em dia.")
+    if LAST_REFRESH is not None and time.monotonic() - LAST_REFRESH < 120:
+        raise Problem("Aguarde dois minutos antes de consultar as atualizações novamente.")
+    LAST_REFRESH = time.monotonic()
+    prepare()
+    check_space(48*MIB, 0, live())
+    options = apt_options()
+    command(["/usr/bin/apt-get", *options, "-q", "-o", "Acquire::Retries=1",
+             "-o", "Acquire::https::Timeout=25", "update"], 300)
+    publish_versions(options)
+    return answer(True, "Lista de atualizações atualizada.")
 
 
 def desktop(key):
@@ -124,10 +244,14 @@ def desktop(key):
 
 def listing():
     installed = installed_packages()
-    return {"ok": True, "live": live(), "apps": [
-        {"id": key, "title": value[0], "description": value[1], "category": value[2],
-         "installed": key in installed and desktop(key) is not None}
-        for key, value in APPS.items()]}
+    candidates = snapshot().get("versions", {})
+    apps = []
+    for key, value in APPS.items():
+        present = key in installed and desktop(key) is not None
+        apps.append({"id": key, "title": value[0], "description": value[1], "category": value[2],
+                     "installed": present,
+                     "updateAvailable": present and newer(installed[key], candidates.get(key))})
+    return {"ok": True, "live": live(), "apps": apps}
 
 
 def launch(key):
@@ -273,11 +397,14 @@ def dpkg_revision():
     return info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns, info.st_ctime_ns
 
 
-def install(key):
+def install(key, updating=False):
     title, _, _, _, *extras = app(key)
     temporary = live()
     note = LIVE_NOTE if temporary else ""
-    if key in installed_packages():
+    installed = installed_packages()
+    if updating and (key not in installed or not installed[key]):
+        raise Problem("Escolha um aplicativo instalado e liberado para atualização.")
+    if not updating and key in installed:
         if desktop(key):
             return answer(True, f"{title} já está instalado." + note)
         raise Problem("O pacote está instalado, mas o atalho está ausente. Peça ao administrador para reparar o pacote.")
@@ -288,13 +415,25 @@ def install(key):
     options = apt_options()
     apt = ["/usr/bin/apt-get", *options, "-q"]
     command([*apt, "update"], 300)
-    requested = ["--no-remove", "--no-upgrade", "--no-install-recommends", "--assume-yes",
+    target = key
+    if updating:
+        candidate = publish_versions(options).get(key)
+        if not newer(installed[key], candidate):
+            raise Problem("Não há uma atualização disponível para este aplicativo.")
+        target = f"{key}={candidate}"
+    # An explicit version and the app's fixed integration packages only.
+    # Never use a global upgrade operation or request unrelated packages.
+    requested = ["--no-remove", "--no-install-recommends", "--assume-yes",
                  "-o", "Dpkg::Options::=--force-confold", "-o", "Dpkg::Options::=--no-force-unsafe-io",
-                 "install", key, *extras]
+                 "install", target, *extras]
+    if not updating:
+        requested.insert(0, "--no-upgrade")
     before = dpkg_revision()
-    versions = plan(command([*apt, "--simulate", *requested], 90), key)
+    versions = plan(command([*apt, "--simulate", *requested], 180), key)
+    if updating and versions.get(key) != candidate:
+        raise Problem("A versão selecionada mudou. Consulte as atualizações novamente.")
     records = command(["/usr/bin/apt-cache", *options, "show",
-                       *(f"{n}={v}" for n, v in versions.items())], 90)
+                       *(f"{n}={v}" for n, v in versions.items())], 180)
     download, unpacked = sizes(versions, records)
     check_space(download, unpacked, temporary)
     command([*apt, "--download-only", *requested], 1200)
@@ -304,8 +443,13 @@ def install(key):
     # The network stage has ended. Never kill dpkg in the middle of a write.
     # Clients have their own deadline and can reopen the store to see completion.
     command([*apt, "--no-download", "-o", "APT::Keep-Downloaded-Packages=false", *requested], None)
-    if key not in installed_packages() or desktop(key) is None:
+    final = installed_packages()
+    if key not in final or desktop(key) is None:
         raise Problem("A instalação terminou sem um atalho válido. Peça ao administrador para conferir o pacote.")
+    if updating:
+        if final[key] != candidate:
+            raise Problem("Não foi possível confirmar a nova versão. Consulte a loja novamente.")
+        return answer(True, f"{title} foi atualizado." + note)
     return answer(True, f"{title} foi instalado." + note)
 
 
@@ -318,8 +462,19 @@ def safe_call(operation, *args):
         return answer(False, "Não foi possível concluir a operação. Confira o sistema de pacotes do Seven OS.")
 
 
+def operation(value):
+    if value == "refresh":
+        return refresh, ()
+    if value.startswith("update "):
+        key = value[7:]
+        app(key)
+        return install, (key, True)
+    app(value)
+    return install, (value,)
+
+
 def request(key):
-    app(key)
+    operation(key)
     with socket.socket(socket.AF_UNIX, socket.SOCK_SEQPACKET) as peer:
         try:
             peer.settimeout(5)
@@ -327,9 +482,11 @@ def request(key):
             if credentials(peer) != 0:
                 raise Problem(UNAVAILABLE)
             peer.sendall(key.encode("ascii"))
-            peer.settimeout(2100)
+            peer.settimeout(520 if key == "refresh" else 2400)
             result = json.loads(peer.recv(8192))
         except socket.timeout:
+            if key == "refresh":
+                raise Problem("A consulta de atualizações demorou demais. Tente novamente mais tarde.") from None
             raise Problem("A instalação demorou mais que o esperado. Aguarde e consulte a Seven Store novamente.") from None
         except (OSError, ValueError):
             raise Problem(UNAVAILABLE) from None
@@ -350,7 +507,7 @@ def receive(peer, uid):
     if flags & (socket.MSG_TRUNC | socket.MSG_CTRUNC):
         raise Problem("Pedido inválido.")
     key = raw.decode("ascii")
-    app(key)
+    operation(key)
     return key
 
 
@@ -363,7 +520,8 @@ def send(peer, result):
 
 
 def process(peer, key):
-    result = safe_call(install, key)
+    function, args = operation(key)
+    result = safe_call(function, *args)
     send(peer, result)
 
 
@@ -407,9 +565,12 @@ def main(args):
         return listing()
     if len(args) == 2 and args[0] == "launch":
         return launch(args[1])
-    if len(args) == 2 and args[0] == "install":
-        return request(args[1])
-    return answer(False, "Use seven-catalog list, install ID ou launch ID.")
+    if args == ["refresh"]:
+        return request("refresh")
+    if len(args) == 2 and args[0] in ("install", "update"):
+        app(args[1])
+        return request(("update " if args[0] == "update" else "") + args[1])
+    return answer(False, "Use seven-catalog list, refresh, install ID, update ID ou launch ID.")
 
 
 if __name__ == "__main__":

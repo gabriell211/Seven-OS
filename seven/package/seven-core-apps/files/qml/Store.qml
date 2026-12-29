@@ -33,7 +33,8 @@ Window {
     // Steam has its own installer and must never be dispatched to the package catalog.
     readonly property var storeApps: Catalog.available
         ? [steamApp].concat(Catalog.apps.filter(app => app.id !== "steam")) : []
-    readonly property bool installing: Catalog.operation === "install"
+    readonly property bool installing: Catalog.operation === "install" || Catalog.operation === "update"
+    readonly property int updates: Catalog.apps.filter(app => app.updateAvailable).length
     readonly property bool dialogOpen: confirm.visible || installer.visible || download.visible
     readonly property var categories: [
         ["Produtividade", "edit"], ["Multimídia", "play"], ["Criação", "palette"],
@@ -85,8 +86,10 @@ Window {
         return app.command ? SevenSystem.isInstalled(app.command) : app.installed
     }
     function actionable(app) {
-        if (app.steam) return !busy && !["idle", "status", "launch"].includes(Steam.state)
-        return app.command ? installed(app) : !busy
+        if (app.steam) return Steam.state === "ready" || (!busy && !["idle", "status", "launch"].includes(Steam.state))
+        if (app.command) return installed(app)
+        if (app.installed) return !Catalog.launching && app.id !== Catalog.currentId
+        return !busy
     }
     function actionText(app) {
         if (app.steam) {
@@ -99,7 +102,9 @@ Window {
             return "Verificando…"
         }
         if (app.command) return installed(app) ? "Abrir" : "Ausente"
-        if (app.id === Catalog.currentId) return installing ? "Instalando…" : "Abrindo…"
+        if (app.id === Catalog.launching) return "Abrindo…"
+        if (app.id === Catalog.currentId) return Catalog.operation === "update" ? "Atualizando…" : "Instalando…"
+        if (app.updateAvailable) return "Atualizar"
         return app.installed ? "Abrir" : "Instalar"
     }
     function notify(message, error) {
@@ -121,7 +126,7 @@ Window {
             Steam.launch()
         } else if (app.command) {
             if (SevenSystem.launch(app.command)) notify("Abrindo " + app.title + "…")
-        } else if (app.installed) {
+        } else if (app.installed && !app.updateAvailable) {
             Catalog.launch(app.id)
         } else {
             download.app = app
@@ -144,11 +149,15 @@ Window {
     }
 
     function refreshStore() {
+        notify("")
         Catalog.refresh()
         if (Steam.state !== "launch") Steam.refresh()
     }
 
-    Component.onCompleted: if (Catalog.available) refreshStore()
+    Component.onCompleted: if (Catalog.available) {
+        Catalog.load()
+        Steam.refresh()
+    }
     onClosing: close => {
         if (installing || preparingSteam || Steam.state === "launch") {
             close.accepted = false
@@ -176,12 +185,17 @@ Window {
         target: Catalog
         function onAppsChanged() {
             if (root.featuredIndex >= root.highlights.length) root.featuredIndex = 0
+            if (download.visible && download.updating) {
+                const item = Catalog.apps.find(app => app.id === download.app.id)
+                if (!item || !item.updateAvailable) download.reject()
+            }
         }
         function onResult(operation, success, message) {
             if (!success) root.notify(message, true)
             else if (operation === "install") root.notify(message || "Aplicativo instalado.")
             else if (operation === "launch") root.notify(message || "Abrindo aplicativo…")
-            else if (root.failed) root.notify("")
+            else if (operation === "update") root.notify(message || "Aplicativo atualizado.")
+            else if (operation === "refresh") root.notify(message || "Verificação de atualizações concluída.")
         }
     }
 
@@ -506,13 +520,14 @@ Window {
             Item { Layout.fillWidth: true }
             Caption {
                 visible: Catalog.available && root.width > 715
-                text: Catalog.live ? "Sessão Live" : "Catálogo"
+                text: Catalog.live ? "Sessão Live" : root.updates === 1 ? "1 atualização"
+                      : root.updates ? root.updates + " atualizações" : "Catálogo"
                 color: Catalog.live ? root.warning : root.muted
                 font.pixelSize: 13
             }
             IconButton {
                 visible: Catalog.available
-                text: "Atualizar catálogo  ·  F5"; symbol: "reload"
+                text: "Verificar atualizações  ·  F5"; symbol: "reload"
                 enabled: !root.busy
                 onClicked: root.refreshStore()
             }
@@ -537,9 +552,11 @@ Window {
                     if (!root.busy) return root.notice
                     if (root.preparingSteam) return Steam.message
                     if (Catalog.operation === "list") return "Consultando o catálogo local…"
+                    if (Catalog.operation === "refresh") return "Verificando atualizações… Você pode abrir os aplicativos instalados."
                     const app = Catalog.apps.find(item => item.id === Catalog.currentId)
                     const name = app ? app.title : "o aplicativo"
-                    return root.installing ? "Instalando " + name + "… Você pode minimizar a loja." : "Abrindo " + name + "…"
+                    const verb = Catalog.operation === "update" ? "Atualizando " : "Instalando "
+                    return verb + name + "… Você pode minimizar a loja."
                 }
                 maximumLineCount: root.compact ? 3 : 5
                 wrapMode: Text.Wrap
@@ -616,6 +633,7 @@ Window {
                 required property int index
                 readonly property bool selected: GridView.isCurrentItem && grid.activeFocus
                 readonly property bool installed: root.installed(modelData)
+                readonly property bool openOnly: installed && !modelData.updateAvailable
                 width: grid.cellWidth - 10; height: grid.cellHeight - 10
                 hoverEnabled: true
                 enabled: root.actionable(modelData)
@@ -665,12 +683,12 @@ Window {
                         anchors.right: parent.right; anchors.rightMargin: 13
                         y: 18; height: 31; width: Math.max(67, actionLabel.implicitWidth + 24)
                         radius: 10
-                        color: tile.installed ? Qt.alpha(root.accent,.13) : tile.enabled ? root.accent : root.line
+                        color: tile.openOnly ? Qt.alpha(root.accent,.13) : tile.enabled ? root.accent : root.line
                         Caption {
                             id: actionLabel
                             anchors.centerIn: parent
                             text: tile.text; font.pixelSize: 13; font.weight: Font.DemiBold
-                            color: !tile.enabled ? root.muted : tile.installed ? root.highlight : "#102238"
+                            color: !tile.enabled ? root.muted : tile.openOnly ? root.highlight : "#102238"
                         }
                     }
                     Caption {
@@ -706,6 +724,7 @@ Window {
         id: download
         property var app: null
         readonly property bool steam: !!app && !!app.steam
+        readonly property bool updating: !!app && !!app.updateAvailable
         modal: true; focus: true
         closePolicy: Popup.CloseOnEscape
         anchors.centerIn: parent
@@ -725,7 +744,7 @@ Window {
                 ColumnLayout {
                     Layout.fillWidth: true; spacing: 2
                     Caption {
-                        text: download.app ? "Instalar " + download.app.title + "?" : ""
+                        text: download.app ? (download.updating ? "Atualizar " : "Instalar ") + download.app.title + "?" : ""
                         font.pixelSize: 20; font.bold: true
                         Layout.fillWidth: true
                     }
@@ -742,21 +761,37 @@ Window {
             }
             Caption {
                 Layout.fillWidth: true; color: root.muted
-                text: download.steam
+                text: download.updating
+                    ? "A Seven Store vai baixar a atualização de um repositório assinado. Salve seu trabalho e feche o aplicativo antes de atualizar."
+                    : download.steam
                     ? "A Seven Store vai baixar o instalador oficial da Valve e as bibliotecas de 32 e 64 bits. Reserve 8 GiB livres, além do espaço dos jogos. Na primeira abertura, a Steam concluirá o download pela internet."
                     : "A Seven Store vai baixar o aplicativo e suas dependências de um repositório assinado. É necessário acesso à internet."
                 wrapMode: Text.WordWrap
             }
             Caption {
                 Layout.fillWidth: true; visible: Catalog.live
-                text: "Nesta sessão Live, o aplicativo será perdido ao reiniciar."
+                text: download.updating ? "Nesta sessão Live, a atualização será perdida ao reiniciar."
+                                       : "Nesta sessão Live, o aplicativo será perdido ao reiniciar."
                 color: root.warning
                 wrapMode: Text.WordWrap
             }
             RowLayout {
                 Layout.alignment: Qt.AlignRight; spacing: 9
                 ActionButton { id: cancelDownload; text: "Cancelar"; onClicked: download.reject() }
-                ActionButton { text: "Baixar e instalar"; primary: true; enabled: !root.busy; onClicked: download.accept() }
+                ActionButton {
+                    visible: download.updating
+                    text: "Abrir agora"
+                    enabled: !Catalog.launching
+                    onClicked: {
+                        download.reject()
+                        Catalog.launch(download.app.id)
+                    }
+                }
+                ActionButton {
+                    text: download.updating ? "Atualizar" : "Baixar e instalar"
+                    primary: true; enabled: !root.busy
+                    onClicked: download.accept()
+                }
             }
         }
         onOpened: cancelDownload.forceActiveFocus(Qt.TabFocusReason)
@@ -767,7 +802,8 @@ Window {
                 root.steamFeedback = true
                 root.notify("")
                 Steam.prepare()
-            } else Catalog.install(app.id)
+            } else if (updating) Catalog.update(app.id)
+            else Catalog.install(app.id)
         }
     }
     Dialogs.FileDialog {

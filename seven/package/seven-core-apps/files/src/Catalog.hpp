@@ -15,6 +15,7 @@ class Catalog final : public QObject
     Q_PROPERTY(QVariantList apps READ apps NOTIFY appsChanged)
     Q_PROPERTY(QString operation READ operation NOTIFY stateChanged)
     Q_PROPERTY(QString currentId READ currentId NOTIFY stateChanged)
+    Q_PROPERTY(QString launching READ launching NOTIFY stateChanged)
 
 public:
     explicit Catalog(QObject *parent = nullptr);
@@ -22,10 +23,14 @@ public:
     bool guardAvailable() const;
     bool live() const { return m_live; }
     QVariantList apps() const { return m_apps; }
-    QString operation() const { return m_operation; }
-    QString currentId() const { return m_id; }
+    QString operation() const { return m_task.operation; }
+    QString currentId() const { return m_task.id; }
 
+    QString launching() const { return m_launcher.id; }
+
+    Q_INVOKABLE void load();
     Q_INVOKABLE void refresh();
+    Q_INVOKABLE void update(const QString &id);
     Q_INVOKABLE void install(const QString &id);
     Q_INVOKABLE void launch(const QString &id);
 
@@ -35,16 +40,22 @@ signals:
     void result(const QString &operation, bool success, const QString &message);
 
 private:
+    // Launches may run independently while the signed package index is refreshed.
+    struct Task {
+        QProcess process;
+        QTimer timeout;
+        QByteArray output;
+        QString operation, id;
+        bool invalid = false;
+    };
+    void connectTask(Task &task);
     void start(const QString &operation, const QString &id = {});
-    void readOutput();
-    void finish(int exitCode, QProcess::ExitStatus status);
+    void readOutput(Task &task);
+    void finish(Task &task, int exitCode, QProcess::ExitStatus status);
     bool updateApps(const QJsonObject &reply);
 
-    QProcess m_process;
-    QTimer m_timeout;
-    QByteArray m_output;
+    Task m_task, m_launcher;
     QVariantList m_apps;
-    QString m_operation, m_id;
     bool m_live = false;
-    bool m_invalid = false;
+    bool m_firstList = true;
 };

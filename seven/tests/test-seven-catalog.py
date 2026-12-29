@@ -36,7 +36,7 @@ INDEX = record("galculator", "2.1.4-2", "main") + "\n" + record("libquadmath0", 
 class Catalog(unittest.TestCase):
     def test_contract_and_categories(self):
         with patch.dict(mod, live=lambda: True, desktop=lambda key: Path("/shortcut"),
-                        installed_packages=lambda: {"galculator"}):
+                        installed_packages=lambda: {"galculator": "1.0"}, snapshot=dict):
             data = mod["main"](["list"])
         self.assertTrue(data["live"] and data["ok"])
         self.assertGreaterEqual(len(data["apps"]), 16)
@@ -44,14 +44,15 @@ class Catalog(unittest.TestCase):
                          {item["category"] for item in data["apps"]})
         self.assertEqual(["galculator"], [item["id"] for item in data["apps"] if item["installed"]])
         for item in data["apps"]:
-            self.assertEqual(set(item), {"id", "title", "category", "description", "installed"})
+            self.assertEqual(set(item), {"id", "title", "category", "description", "installed", "updateAvailable"})
             self.assertRegex(item["id"], "^[a-z][a-z0-9-]+$")
             self.assertNotIn(item["id"], mod["OTHER_STORES"])
 
     def test_only_selected_actions_and_ids(self):
         with patch.object(socket, "socket", side_effect=AssertionError("no connection")):
             for args in ([], ["remove", "vlc"], ["install", "foo"], ["install", "--help"],
-                         ["launch", "../file"], ["install", "vlc", "extra"], ["install", "gnome-software"]):
+                         ["launch", "../file"], ["install", "vlc", "extra"], ["install", "gnome-software"], ["install", "refresh"], ["update", "unknown"],
+                         ["refresh", "geany"], ["update", "vlc geany"]):
                 result = mod["safe_call"](mod["main"], args)
                 self.assertFalse(result["ok"])
                 self.assertTrue(result["message"])
@@ -95,10 +96,115 @@ class Catalog(unittest.TestCase):
                         mod["receive"](b, os.getuid())
 
     def test_package_state(self):
-        rows = ("vlc\tamd64\tinstall ok installed\ngeany\ti386\tinstall ok installed\n"
-                "galculator\tamd64\tinstall ok unpacked\nmousepad\tall\thold ok installed\n")
+        rows = ("vlc\tamd64\tinstall ok installed\t3.0\ngeany\ti386\tinstall ok installed\t2.0\n"
+                "galculator\tamd64\tinstall ok unpacked\t1.0\nmousepad\tall\thold ok installed\t1.3\n")
         with patch.dict(mod, command=Mock(return_value=rows)):
-            self.assertEqual({"vlc", "mousepad"}, mod["installed_packages"]())
+            self.assertEqual({"vlc":"3.0", "mousepad": None}, mod["installed_packages"]())
+
+    def test_version_order_and_offline_listing(self):
+        # dpkg version comparison only, no package transactions.
+        installed = {"galculator": "1:1.2-1", "vlc": "2.0", "geany": None, "mpv": "3.0"}
+        available = {"galculator": "1:1.10-1", "vlc": "2.0", "geany": "4.0", "mpv": "2.0", "gimp": "4.0"}
+        with patch.dict(mod, installed_packages=lambda: installed, desktop=lambda key: Path("/shortcut"),
+                        live=lambda: False, snapshot=lambda: {"versions": available}), \
+                patch.object(socket, "socket", side_effect=AssertionError("offline")):
+            data = mod["main"](["list"])
+            self.assertEqual([r["id"] for r in data["apps"] if r["updateAvailable"]], ["galculator"])
+            self.assertEqual(sum(a["installed"] for a in data["apps"]), 4)
+            with patch.dict(mod, snapshot=dict):
+                self.assertFalse(any(row["updateAvailable"] for row in mod["listing"]()["apps"]))
+        self.assertFalse(mod["newer"]("2:1.0", "1:9.9"))
+        self.assertTrue(mod["newer"]("1.0~rc1", "1.0"))
+
+    def test_only_repositories_with_a_matching_candidate(self):
+        metadata = """vlc:
+  Candidate: 2.0
+  Version table:
+ *** 2.0 100
+        100 /var/lib/dpkg/status
+     1.9 500
+        500 https://deb.debian.org/debian trixie/main amd64 Packages
+geany:
+  Candidate: 2.0
+  Version table:
+     2.0 500
+        500 https://example.invalid/debian trixie/main amd64 Packages
+firefox-esr:
+  Candidate: 120.1-1
+  Version table:
+     120.1-1 500
+        500 https://deb.debian.org/debian-security trixie-security/main amd64 Packages
+"""
+        self.assertEqual(mod["policy_candidates"](metadata), {"firefox-esr": "120.1-1"})
+
+    def test_expired_untrusted_or_broken_cache(self):
+        with tempfile.TemporaryDirectory() as tmp, patch.dict(mod, CACHE=Path(tmp), trusted_file=lambda path: True), \
+                patch.object(mod["time"], "time", return_value=100):
+            path = Path(tmp, "versions.json")
+            valid = {"created": 80, "expires": 130, "versions": {"vlc": "1:3.4"}}
+            path.write_text(json.dumps(valid))
+            self.assertEqual(mod["snapshot"](), valid)
+            with patch.dict(mod, trusted_file=lambda _: False):
+                self.assertFalse(mod["snapshot"]())
+            for content in ("broken", "[]", json.dumps(dict(valid, expires=99)),
+                            json.dumps(dict(valid, created=110)), json.dumps(dict(valid, expires=100000))):
+                path.write_text(content)
+                self.assertFalse(mod["snapshot"]())
+
+    def test_signed_index_expiry(self):
+        with tempfile.TemporaryDirectory() as tmp, patch.dict(mod, CACHE=Path(tmp), trusted_file=lambda _: True):
+            directory = Path(tmp, "lists")
+            directory.mkdir()
+            for suite, repo in mod["SUITES"].items():
+                path = directory / f"deb.debian.org_{repo}_dists_{suite}_InRelease"
+                until = "" if suite == "trixie" else "Valid-Until: Thu, 01 Jan 1970 01:00:00 UTC\n"
+                path.write_text(f"Origin: Debian\nCodename: {suite}\n" + until)
+            self.assertEqual(mod["expiry"](3000), 3600)
+            with self.assertRaisesRegex(Problem, "expirou"):
+                mod["expiry"](3601)
+            with patch.dict(mod, trusted_file=lambda _: False):
+                with self.assertRaises(Problem):
+                    mod["expiry"](3000)
+
+    def test_refresh_skips_unneeded_network_and_limits_failed_retries(self):
+        network = Mock(side_effect=Problem("offline"))
+        published = Mock()
+        with patch.dict(mod, installed_packages=dict, command=network, prepare=Mock(), check_space=Mock(),
+                        publish_versions=published, LAST_REFRESH=None, live=lambda: False, snapshot=dict):
+            self.assertTrue(mod["refresh"]()["ok"])
+            with patch.dict(mod, installed_packages=lambda: {"vlc": "1.0"}):
+                with patch.dict(mod, snapshot=lambda: {"created": mod["time"].time()}):
+                    self.assertTrue(mod["refresh"]()["ok"])
+                network.assert_not_called()
+                with self.assertRaisesRegex(Problem, "offline"):
+                    mod["refresh"]()
+                with self.assertRaisesRegex(Problem, "Aguarde"):
+                    mod["refresh"]()
+                self.assertEqual(network.call_count, 1)
+                published.assert_not_called()
+
+    def test_update_is_scoped_to_the_fixed_app_and_language_packages(self):
+        sim = SIM.replace("galculator", "vlc").replace("Inst vlc (", "Inst vlc [2.1.3] (")
+        fake = Mock(side_effect=["", "", "", sim, "", INDEX.replace("galculator", "vlc"), "", ""])
+        versions = Mock(side_effect=[{"vlc": "2.1.3"}, {"vlc": "2.1.4-2"}])
+        with patch.dict(mod, command=fake, installed_packages=versions, desktop=Mock(return_value=Path("/shortcut")),
+                        live=lambda: False, prepare=Mock(), check_space=Mock(), dpkg_revision=Mock(return_value=1),
+                        publish_versions=lambda _: {"vlc": "2.1.4-2"}):
+            self.assertTrue(mod["install"]("vlc", True)["ok"])
+        for index in (3, 6, 7):
+            args = fake.call_args_list[index].args[0]
+            self.assertIn("--no-remove", args)
+            self.assertNotIn("--no-upgrade", args)
+            self.assertNotIn("upgrade", args)
+            self.assertEqual(args[args.index("install") + 1:], ["vlc=2.1.4-2", *mod["APPS"]["vlc"][4:]])
+
+    def test_update_refuses_missing_held_equal_or_older(self):
+        with patch.dict(mod, live=lambda: False, prepare=Mock(), check_space=Mock(), command=Mock(return_value=""),
+                        publish_versions=lambda _: {"vlc": "2.0"}):
+            for packages in ({}, {"vlc": None}, {"vlc": "2.0"}):
+                with patch.dict(mod, installed_packages=lambda: packages):
+                    with self.assertRaises(Problem):
+                        mod["install"]("vlc", True)
 
     def test_launch_unprivileged_and_without_shell(self):
         with patch.object(os, "geteuid", return_value=0):
