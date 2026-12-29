@@ -92,6 +92,7 @@ public:
     Q_INVOKABLE void reboot();
 
 signals:
+    void androidScanProgress(int stage);
     void androidMessage(const QString &message);
     void guardAlert(const QString &kind);
     void metricsChanged();
@@ -111,6 +112,7 @@ signals:
     void desktopDevicesChanged();
 
 private slots:
+    void handleAndroidScanProgress(int stage);
     void handleAndroidMessage(const QString &message);
     void handleWebAddress(const QUrl &url);
 

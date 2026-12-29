@@ -30,6 +30,13 @@ void notify(const QString &message)
     QDBusConnection::sessionBus().send(signal);
 }
 
+void scanProgress(int percent)
+{
+    auto signal = QDBusMessage::createSignal("/org/seven/Desktop", "org.seven.Desktop", "AndroidScanProgress");
+    signal << percent;
+    QDBusConnection::sessionBus().send(signal);
+}
+
 int failed(const QString &message)
 {
     notify(message);
@@ -57,8 +64,9 @@ int main(int argc, char **argv)
     lock.setStaleLockTime(0);
     if (!lock.tryLock()) return failed("O Android está ocupado. Aguarde e tente novamente.");
 
-    Phone controller(dir, notify);
+    Phone controller(dir, notify, scanProgress);
     const auto error = launch ? controller.openInstalled(args.last())
                               : controller.openApk(QFileInfo(args.last()).absoluteFilePath());
+    if (!launch && !error.isEmpty()) scanProgress(-1);
     return error.isEmpty() ? EXIT_SUCCESS : failed(error);
 }

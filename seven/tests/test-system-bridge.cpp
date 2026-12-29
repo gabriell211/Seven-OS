@@ -123,9 +123,12 @@ int main(int argc, char **argv)
         app.setApplicationName("Seven Desktop");
         SystemBridge desktop;
         QStringList messages;
+        QList<int> stages;
         QObject::connect(&desktop, &SystemBridge::androidMessage,
                          [&](const QString &message) { messages << message; });
-        const auto send = [](const QString &signal, const QString &message) {
+        QObject::connect(&desktop, &SystemBridge::androidScanProgress,
+                         [&](int stage) { stages << stage; });
+        const auto send = [](const QString &signal, const QVariant &message) {
             auto notice = QDBusMessage::createSignal("/org/seven/Desktop", "org.seven.Desktop", signal);
             notice << message;
             CHECK(QDBusConnection::sessionBus().send(notice));
@@ -134,12 +137,15 @@ int main(int argc, char **argv)
         send("AndroidMessage", "\n\t\u202e");
         send("AndroidMessage", " Preparando\r\n  o\u202e aplicativo. ");
         send("AndroidMessage", QString(300, 'a'));
+        for (const int value : {-20, 0, 12, 30, 31, 35, 42, 85, 100, 103, -1})
+            send("AndroidScanProgress", value);
         CHECK(waitUntil([&] {
             // Let the desktop's initial device probes finish in the isolated session.
             for (auto *probe : desktop.findChildren<QProcess *>())
                 if (probe->state() != QProcess::NotRunning) return false;
-            return messages.size() >= 2;
+            return messages.size() >= 2 && stages.size() >= 7;
         }));
+        CHECK(stages == QList<int>({0, 12, 30, 35, 85, 100, -1}));
         CHECK(messages == QStringList({"Preparando o aplicativo.", QString(180, 'a')}));
         qInfo("Android session notices passed.");
         return 0;

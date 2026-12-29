@@ -55,7 +55,8 @@ QString scan(const QString &path)
     return "O Seven Guard não conseguiu verificar o APK. Tente novamente.";
 }
 
-QString snapshot(const QString &path, const QString &destination, QString &digest)
+QString snapshot(const QString &path, const QString &destination, QString &digest,
+                 const Phone::ScanProgress &progress)
 {
     const QFileInfo input(path);
     if (!input.isAbsolute() || !path.endsWith(".apk", Qt::CaseInsensitive)
@@ -78,12 +79,18 @@ QString snapshot(const QString &path, const QString &destination, QString &diges
         return "Não foi possível preparar uma cópia privada do APK.";
     QCryptographicHash hash(QCryptographicHash::Sha256);
     qint64 count = 0;
+    int last = 0;
     while (!source.atEnd()) {
         const auto chunk = source.read(1024 * 1024);
         count += chunk.size();
-        if (chunk.isEmpty() || count > maxPackage || target.write(chunk) != chunk.size())
+        if (chunk.isEmpty() || count > info.st_size || target.write(chunk) != chunk.size())
             return "Não foi possível copiar o APK. Confira o arquivo e tente novamente.";
         hash.addData(chunk);
+        const int copied = int(30 * count / info.st_size);
+        if (copied < 30 && copied >= last + 5) {
+            progress(copied);
+            last = copied;
+        }
     }
     struct stat after{};
     if (!target.flush() || count != info.st_size || ::fstat(fd, &after) != 0
@@ -91,12 +98,13 @@ QString snapshot(const QString &path, const QString &destination, QString &diges
         return "O APK mudou durante a leitura.";
     target.close();
     digest = QString::fromLatin1(hash.result().toHex());
-    return scan(destination);
+    progress(30);
+    return {};
 }
 } // namespace
 
-Phone::Phone(const QString &directory, Notify notify)
-    : m_directory(directory), m_notify(std::move(notify))
+Phone::Phone(const QString &directory, Notify notify, ScanProgress progress)
+    : m_directory(directory), m_notify(std::move(notify)), m_progress(std::move(progress))
 {
     refreshApps();
 }
@@ -127,11 +135,17 @@ QString Phone::openInstalled(const QString &id)
 
 QString Phone::openApk(const QString &path)
 {
+    m_progress(0);
     QTemporaryDir staging(m_directory + "/install-XXXXXX");
     if (!staging.isValid()) return "Não foi possível preparar uma pasta privada para o APK.";
     const auto copy = staging.filePath("package.apk");
     QString digest;
-    if (const auto error = snapshot(path, copy, digest); !error.isEmpty()) return error;
+    if (const auto error = snapshot(path, copy, digest, m_progress); !error.isEmpty()) return error;
+    // These are checkpoints of the whole APK verification. Seven Guard gives
+    // a verdict, not a byte count, so there are no intermediate scan values.
+    m_progress(35);
+    if (const auto error = scan(copy); !error.isEmpty()) return error;
+    m_progress(85);
     ApkInfo info;
     QString error;
     if (!inspectApk(copy, info, error)) return error;
@@ -140,6 +154,7 @@ QString Phone::openApk(const QString &path)
     const bool ready = Device::ready();
     if (!Device::nativeAbi(info.abis) && (!ready || !Device::armOnly(info.abis)))
         return "Este APK exige outra arquitetura. Escolha um APK x86, x86-64 ou universal.";
+    m_progress(100);
     if (!ready) {
         m_notify("Preparando o Android pela primeira vez. O download de 1,04 GB pode demorar.");
         error = Device::prepare([](const QString &, int) {});

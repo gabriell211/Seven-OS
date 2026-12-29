@@ -184,20 +184,24 @@ if [name for _, name in socket.if_nameindex()] != ["lo"]:
     raise RuntimeError("Guard app network namespace is not empty")
 PY
 echo "SEVEN_GUARD_OK $mode"
-# Probe the same read-only entry point as the Games UI. A Live session
-# or the unexpanded disk must decline, an installed disk with room may
-# offer provisioning. Never start a download during the boot check.
+if [ -x /usr/bin/seven-android ]; then
+    grep -Fxq 'NoDisplay=true' /usr/share/applications/seven-android.desktop
+    grep -Fxq 'Exec=/usr/bin/seven-android %f' /usr/share/applications/seven-android.desktop
+    silent="$(as_seven /usr/bin/timeout 12 /usr/bin/seven-android)"
+    [ -z "$silent" ]
+    echo "SEVEN_ANDROID_HEADLESS_OK $mode"
+fi
+# Availability queries must not issue storage warnings. Actual disk capacity
+# is checked on an explicit install, including on an unexpanded disk.
 code=0
 steam_status="$(as_seven /usr/bin/seven-steam status)" || code=$?
 echo "$steam_status"
 if [ "$mode" = live ]; then
     [ "$code" = 2 ]
     case "$steam_status" in *"instalado em disco"*) ;; *) exit 1 ;; esac
-elif [ -b /dev/nvme0n1p3 ] && [ "$(blockdev --getsize64 /dev/nvme0n1p3)" -ge 16106127360 ]; then
-    [ "$code" = 1 ]
 else
-    [ "$code" = 2 ]
-    case "$steam_status" in *"8 GiB"*) ;; *) exit 1 ;; esac
+    [ "$code" = 1 ]
+    [ "$steam_status" = "Instale a Steam pela Seven Store." ]
 fi
 echo "SEVEN_STEAM_STATUS_OK $mode"
 as_seven /bin/sh /usr/libexec/seven-check-apps

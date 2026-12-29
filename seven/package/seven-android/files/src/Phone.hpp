@@ -6,7 +6,8 @@ class Phone final
 {
 public:
     using Notify = std::function<void(const QString &)>;
-    Phone(const QString &directory, Notify notify);
+    using ScanProgress = std::function<void(int)>;
+    Phone(const QString &directory, Notify notify, ScanProgress progress = [](int) {});
     QString openInstalled(const QString &id);
     QString openApk(const QString &path);
 
@@ -15,4 +16,5 @@ private:
     void refreshApps() const;
     QString m_directory;
     Notify m_notify;
+    ScanProgress m_progress;
 };

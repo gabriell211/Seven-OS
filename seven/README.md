@@ -58,7 +58,10 @@ proprietário requer conexão à internet e confirmação separada. Consulte
 
 O Android funciona em segundo plano e não possui painel ou atalho próprio.
 Em **Arquivos**, abra um APK local de origem confiável. O Seven Guard analisa
-o arquivo antes da instalação. O Seven confere o formato e a compatibilidade
+o arquivo antes da instalação. Um aviso discreto de **Verificando APK…**
+mostra o progresso da cópia e da identificação do aplicativo. O arco gira
+enquanto o Seven Guard analisa a cópia privada. Se houver uma falha, a
+instalação é interrompida. O Seven confere o formato e a compatibilidade
 e aguarda a confirmação do gerenciador de pacotes Android antes de abrir o
 aplicativo. O primeiro uso baixa cerca de 1,04 GB. Reserve 4 GiB livres no
 sistema, além do espaço dos aplicativos. Só abra arquivos de procedência
@@ -117,7 +120,7 @@ Os scripts QEMU do projeto continuam disponíveis para testar o Seven OS.
 
 Os testes `bash seven/tests/android-info/run.sh` e
 `bash seven/tests/android-ui/run.sh` verificam APKs, preparação das imagens,
-fluxos de instalação e interface com dados locais de teste. O teste de
+fluxos de instalação sem janela e avisos de progresso com dados locais de teste. O teste de
 boot do Seven verifica namespaces, memfd, montagem privada do BinderFS,
 criação dos três dispositivos e protocolo Binder de 64 bits em disco e Live.
 

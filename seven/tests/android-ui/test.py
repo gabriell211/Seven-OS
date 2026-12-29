@@ -3,6 +3,12 @@ import os
 from pathlib import Path
 import subprocess
 import sys
+import time
+from zipfile import ZipFile, ZIP_STORED
+
+import dbus
+from dbus.mainloop.glib import DBusGMainLoop
+from gi.repository import GLib
 
 from fixture import apk
 
@@ -110,3 +116,62 @@ assert " app install" in calls and "app version com.google.android.gsf" in calls
 assert " app launch" not in calls and "Falta o Google Services Framework" in diagnostic
 assert services not in menu.read_text() and not run("services", "--launch", services, ok=False)[0]
 print("Headless APK dispatch, mandatory Guard scan, Android confirmation, ABI support and verified shortcuts passed.")
+
+
+def progress_test(address):
+    """Listen on an isolated session bus, never on the developer's desktop."""
+    os.environ["DBUS_SESSION_BUS_ADDRESS"] = address
+    DBusGMainLoop(set_as_default=True)
+    bus = dbus.bus.BusConnection(address)
+    events = []
+    interface = "org.seven.Desktop"
+    for name in ("AndroidScanProgress", "AndroidMessage"):
+        bus.add_signal_receiver(events.append, signal_name=name, dbus_interface=interface,
+                                path="/org/seven/Desktop")
+    context = GLib.MainContext.default()
+
+    def check(scenario, *args, expected, **kwargs):
+        events.clear()
+        run(scenario, *args, **kwargs)
+        # All signals have been sent when the subprocess exits. Drain the
+        # receiver's queue, allowing for delayed delivery on a busy builder.
+        deadline = time.monotonic() + 2
+        while True:
+            while context.pending():
+                context.iteration(False)
+            if len(events) >= len(expected) or time.monotonic() >= deadline:
+                break
+            time.sleep(.01)
+        assert all(isinstance(value, (dbus.Int32, dbus.String)) for value in events), events
+        received = [int(value) if isinstance(value, dbus.Int32) else "message" for value in events]
+        assert received == expected, (scenario, received, expected)
+        print("AndroidScanProgress", scenario, received)
+
+    source = apk(root / "progress.apk", abis=["x86"])
+    (root / "state/.seven-ready").unlink()
+    check("approved", source, expected=[0, 30, 35, 85, 100, "message"])
+    check("approved", "--launch", notes, expected=[])
+    check("unreadable", root / "missing.apk", ok=False, expected=[0, -1, "message"])
+    check("quarantine", source, ok=False, scan=1, expected=[0, 30, 35, -1, "message"])
+    check("unverified", source, ok=False, scan=2, expected=[0, 30, 35, -1, "message"])
+    check("incompatible", root / "new.apk", ok=False, expected=[0, 30, 35, 85, -1, "message"])
+    check("rejected", apk(root / "rejection.apk", abis=["x86_64"]), ok=False,
+          expected=[0, 30, 35, 85, 100, -1, "message"])
+    # A stored asset makes the archive span several actual copy chunks.
+    chunk = 1024 * 1024
+    with ZipFile(source, "a", compression=ZIP_STORED) as archive:
+        archive.writestr("assets/blank.dat", bytes(6 * chunk))
+    size = source.stat().st_size
+    steps = [0] + [30 * copied // size for copied in range(2 * chunk, size, chunk)]
+    check("large", source, expected=steps + [30, 35, 85, 100])
+    bus.close()
+
+
+with subprocess.Popen(["dbus-daemon", "--session", "--nofork", "--print-address=1"],
+                      stdout=subprocess.PIPE, text=True) as daemon:
+    try:
+        address = daemon.stdout.readline().strip()
+        assert address.startswith("unix:"), address
+        progress_test(address)
+    finally:
+        daemon.terminate()

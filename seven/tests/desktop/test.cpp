@@ -65,6 +65,39 @@ int main(int argc, char **argv)
         CHECK(!QImage(QString(":/seven/") + asset).isNull());
     }
 
+    auto *scan = window->findChild<QQuickItem *>("apkScanNotice");
+    auto *ring = window->findChild<QQuickItem *>("apkScanRing");
+    auto *scanTitle = window->findChild<QQuickItem *>("apkScanTitle");
+    auto *stale = window->findChild<QObject *>("apkScanTimeout");
+    CHECK(scan && ring && scanTitle && stale && !scan->isVisible());
+    auto *focusBefore = window->activeFocusItem();
+    emit system.androidScanProgress(0);
+    emit system.androidScanProgress(22);
+    CHECK(scan->isVisible() && !scan->isEnabled() && scan->property("stage").toInt() == 22);
+    emit system.androidScanProgress(35);
+    CHECK(scanTitle->property("text").toString() == QStringLiteral("Verificando APK…"));
+    CHECK(QTest::qWaitFor([&] { return ring->rotation() > 10; }));
+    CHECK(window->activeFocusItem() == focusBefore);
+    if (!live && qEnvironmentVariableIsSet("SEVEN_APK_NOTICE_CAPTURE")) {
+        window->resize(1280, 720);
+        CHECK(QTest::qWaitFor([&] { return desk->size() == QSize(1280, 720); }));
+        QTest::qWait(380);
+        CHECK(window->grabWindow().save(qEnvironmentVariable("SEVEN_APK_NOTICE_CAPTURE")));
+    }
+    emit system.androidScanProgress(85);
+    CHECK(!scan->property("scanning").toBool() && !scan->property("detail").toString().contains("%"));
+    emit system.androidScanProgress(-1);
+    CHECK(!scan->isVisible());
+    for (const int value : {0, 35, 85, 100}) emit system.androidScanProgress(value);
+    CHECK(scan->isVisible() && scan->property("stage").toInt() == 100);
+    CHECK(QTest::qWaitFor([&] { return !scan->isVisible(); }, 3000));
+    CHECK(stale->property("interval").toInt() == 150000);
+    CHECK(stale->setProperty("interval", 80));
+    emit system.androidScanProgress(0);
+    emit system.androidScanProgress(35);
+    CHECK(QTest::qWaitFor([&] { return !scan->isVisible(); }, 1500));
+    CHECK(stale->setProperty("interval", 150000));
+
     for (const auto &size : {QSize(800, 600), QSize(1536, 864)}) {
         window->resize(size);
         CHECK(QTest::qWaitFor([&] { return desk->size() == size; }));
@@ -76,8 +109,16 @@ int main(int argc, char **argv)
             if (tile != actions) shortcuts << tile->property("modelData").toString();
         }
         CHECK(shortcuts == QStringList({"private", "background"}));
+        emit system.androidScanProgress(0);
+        emit system.androidScanProgress(35);
+        emit system.operationFailed("Outra notificação");
+        CHECK(QTest::qWaitFor([&] {
+            return notice->isVisible() && scan->isVisible() && scan->y() > notice->y() + notice->height();
+        }));
+        CHECK(search->hasActiveFocus());
         const QString text = "<b>Preparando o aplicativo</b>";
         emit system.androidMessage(text);
+        CHECK(!scan->isVisible());
         CHECK(QTest::qWaitFor([&] { return notice->isVisible() && feedback->property("text") == text; }));
         CHECK(feedback->property("textFormat").toInt() == Qt::PlainText);
         CHECK(!notice->isEnabled() && search->hasActiveFocus());

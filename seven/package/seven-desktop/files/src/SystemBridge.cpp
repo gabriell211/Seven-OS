@@ -165,6 +165,8 @@ SystemBridge::SystemBridge(QObject *parent, Session session)
     if (appName == "Seven Desktop") {
         QDBusConnection::sessionBus().connect({}, "/org/seven/Desktop", "org.seven.Desktop",
                                              "AndroidMessage", this, SLOT(handleAndroidMessage(QString)));
+        QDBusConnection::sessionBus().connect({}, "/org/seven/Desktop", "org.seven.Desktop",
+                                             "AndroidScanProgress", this, SLOT(handleAndroidScanProgress(int)));
         // An atomic pulse replaces the inode. Watch only its directory, and
         // reattach after a service restart without subscribing to all of /run.
         auto *guard = new QFileSystemWatcher(this);
@@ -484,6 +486,13 @@ bool SystemBridge::openPrivateBrowser()
     }
     emit operationFailed(tr("Não foi possível abrir a janela privada."));
     return false;
+}
+
+void SystemBridge::handleAndroidScanProgress(int stage)
+{
+    // Only the copy phase measures bytes. Later values are milestones.
+    if ((stage >= -1 && stage <= 30) || stage == 35 || stage == 85 || stage == 100)
+        emit androidScanProgress(stage);
 }
 
 void SystemBridge::handleAndroidMessage(const QString &message)

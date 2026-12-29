@@ -19,4 +19,5 @@ if readelf -d "$tmp/build/seven-android" | grep -E 'libQt6(Gui|Quick|Qml|Widgets
     exit 1
 fi
 install -m700 "$tests/../android-info/waydroid-test.sh" "$tmp/waydroid"
-python3 -B "$tests/test.py" "$tmp"
+# Use the same system Python bindings as the D-Bus service tests.
+/usr/bin/python3 -B "$tests/test.py" "$tmp"

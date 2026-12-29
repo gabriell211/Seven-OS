@@ -164,7 +164,9 @@ FocusScope {
     }
     Connections {
         target: SevenSystem
+        function onAndroidScanProgress(stage) { apkNotice.advance(stage) }
         function onAndroidMessage(message) {
+            apkNotice.dismiss()
             desk.message = message
             noticeTimer.restart()
         }
@@ -526,6 +528,7 @@ FocusScope {
         Timer { id: guardTimer; interval: 11000 }
     }
     GlassPanel {
+        id: desktopNotice
         objectName: "desktopNotice"
         width: Math.min(desk.width - 32, 470, feedback.implicitWidth + 48)
         height: feedback.implicitHeight + 28
@@ -547,5 +550,115 @@ FocusScope {
             wrapMode: Text.Wrap
         }
         Timer { id: noticeTimer; interval: 3800 }
+    }
+    GlassPanel {
+        id: apkNotice
+        objectName: "apkScanNotice"
+        property int stage: -1
+        readonly property bool scanning: stage === 35
+        readonly property color tint: desk.light ? "#007572" : "#7cebdd"
+        readonly property string detail: stage <= 30 ? "Preparando arquivo"
+                                         : stage === 85 ? "Identificando aplicativo" : "Seven Guard"
+        width: Math.min(desk.width - 32, 294)
+        height: 82
+        radius: 22
+        x: desk.width - width - 18
+        y: desktopNotice.visible ? desktopNotice.y + desktopNotice.height + 12 : 20
+        visible: stage >= 0 && y + height + 12 < (guardNotice.visible ? guardNotice.y : desk.floorY)
+        enabled: false
+        Accessible.role: Accessible.AlertMessage
+        Accessible.name: apkTitle.text + " " + detail
+
+        function dismiss() {
+            stage = -1
+            staleScan.stop()
+            quickScan.stop()
+        }
+        function advance(value) {
+            if (value === -1) {
+                dismiss()
+                return
+            }
+            if (value === 100) {
+                staleScan.stop()
+                if (quickScan.running) stage = 100
+                else dismiss()
+                return
+            }
+            if (stage < 0 || value === 0 || stage === 100) quickScan.restart()
+            stage = value
+            staleScan.restart()
+        }
+        // The minimum applies only to the notice. The application proceeds independently.
+        Timer { id: quickScan; interval: 1450; onTriggered: if (apkNotice.stage === 100) apkNotice.dismiss() }
+        Timer { id: staleScan; objectName: "apkScanTimeout"; interval: 150000; onTriggered: apkNotice.dismiss() }
+
+        Item {
+            x: 15
+            anchors.verticalCenter: parent.verticalCenter
+            width: 54; height: width
+            Rectangle {
+                anchors.fill: parent
+                radius: width / 2
+                color: Qt.alpha(apkNotice.tint, 0.08)
+                border.width: 3
+                border.color: Qt.alpha(apkNotice.tint, 0.17)
+            }
+            Canvas {
+                id: ring
+                objectName: "apkScanRing"
+                anchors.fill: parent
+                readonly property real sweep: apkNotice.scanning ? 2.2 : Math.max(0, apkNotice.stage) * Math.PI / 50
+                onSweepChanged: requestPaint()
+                onVisibleChanged: if (visible) requestPaint()
+                onPaint: {
+                    const ctx = getContext("2d")
+                    ctx.clearRect(0, 0, width, height)
+                    const colors = ctx.createLinearGradient(0, 0, width, height)
+                    colors.addColorStop(0, "#5880ff")
+                    colors.addColorStop(1, "#22e3c5")
+                    ctx.strokeStyle = colors
+                    ctx.lineWidth = 3
+                    ctx.lineCap = "round"
+                    ctx.beginPath()
+                    ctx.arc(width / 2, height / 2, width / 2 - 1.5, -Math.PI / 2, sweep - Math.PI / 2)
+                    ctx.stroke()
+                }
+                RotationAnimation on rotation {
+                    running: apkNotice.visible && apkNotice.scanning
+                    from: 0; to: 360
+                    duration: 1100; loops: Animation.Infinite
+                    onRunningChanged: if (!running) ring.rotation = 0
+                }
+            }
+            Image {
+                anchors.centerIn: parent
+                width: 30; height: width
+                source: desk.icon("seven-guard")
+                sourceSize: Qt.size(72, 72)
+            }
+        }
+        Column {
+            x: 84
+            width: parent.width - x - 12
+            anchors.verticalCenter: parent.verticalCenter
+            spacing: 4
+            Text {
+                id: apkTitle
+                objectName: "apkScanTitle"
+                width: parent.width
+                text: apkNotice.stage === 100 ? "Verificação concluída" : "Verificando APK…"
+                color: desk.ink
+                font.pixelSize: 17; font.weight: Font.DemiBold
+                elide: Text.ElideRight
+            }
+            Text {
+                width: parent.width
+                text: apkNotice.detail
+                color: apkNotice.tint
+                font.pixelSize: 13; font.weight: Font.Medium
+                elide: Text.ElideRight
+            }
+        }
     }
 }
