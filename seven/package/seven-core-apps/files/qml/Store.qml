@@ -361,7 +361,7 @@ Window {
         Flickable {
             id: navigation
             anchors.top: brand.bottom; anchors.topMargin: root.gap
-            anchors.bottom: windowsButton.top; anchors.bottomMargin: 10
+            anchors.bottom: parent.bottom; anchors.bottomMargin: 12
             width: parent.width
             clip: true
             contentWidth: width; contentHeight: sections.height
@@ -390,44 +390,6 @@ Window {
                         required property var modelData
                         text: modelData[0]; symbol: modelData[1]
                     }
-                }
-            }
-        }
-        AbstractButton {
-            id: windowsButton
-            x: 10; width: parent.width - 20; height: 60
-            anchors.bottom: parent.bottom; anchors.bottomMargin: 12
-            text: "Apps Windows"
-            Accessible.name: "Escolher instalador Windows .exe ou .msi com Wine"
-            hoverEnabled: true
-            ToolTip.visible: hovered; ToolTip.delay: 500
-            ToolTip.text: "Instalar com Wine  ·  Ctrl+O"
-            onClicked: root.selectInstaller()
-            Keys.onReturnPressed: clicked()
-            background: Rectangle {
-                radius: 12
-                color: Qt.alpha("#4295ff", windowsButton.hovered ? .22 : .12)
-                border.color: windowsButton.visualFocus ? root.accent : Qt.alpha("#4c94e8",.26)
-            }
-            contentItem: Row {
-                leftPadding: root.compact ? 9 : 12; spacing: 8
-                Rectangle {
-                    anchors.verticalCenter: parent.verticalCenter
-                    width: 24; height: width
-                    radius: 7
-                    color: "#2964ba"
-                    Image {
-                        anchors.centerIn: parent
-                        source: "qrc:/seven/icons/windows.svg"
-                        width: 17; height: width
-                        sourceSize: Qt.size(40, 40)
-                    }
-                }
-                Column {
-                    anchors.verticalCenter: parent.verticalCenter
-                    spacing: 2
-                    Caption { text: windowsButton.text; font.pixelSize: 13; font.weight: Font.DemiBold }
-                    Caption { text: "Instalar com Wine"; color: root.muted; font.pixelSize: 12 }
                 }
             }
         }
@@ -958,7 +920,7 @@ Window {
 
     Dialog {
         id: confirm
-        title: "Apps Windows"
+        title: "Abrir programa"
         readonly property bool downloading: SevenSystem.visualCppProgress >= 0
         property string resultMessage: ""
         property bool error: false
