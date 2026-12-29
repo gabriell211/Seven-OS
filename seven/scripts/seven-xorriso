@@ -1,0 +1,12 @@
+#!/bin/sh
+set -eu
+# Preserve the option probes performed by grub-mkrescue.
+case " $* " in
+    *" --efi-boot "*)
+        [ "$1" = -as ] && [ "$2" = mkisofs ] || exit 2
+        shift 2
+        set -- -as mkisofs -b boot/grub/bios.img -no-emul-boot \
+            -boot-load-size 4 -boot-info-table "$@"
+        ;;
+esac
+exec xorriso "$@"

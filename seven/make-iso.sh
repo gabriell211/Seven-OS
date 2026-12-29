@@ -6,6 +6,7 @@ BUILD_ROOT="${SEVEN_BUILD_DIR:-${SEVEN_DIR%/*}-build}"
 IMAGES="$BUILD_ROOT/images"
 OUTPUT="$IMAGES/seven-os-live.iso"
 GRUB_DIR="${SEVEN_GRUB_EFI_DIR:-/usr/lib/grub/x86_64-efi}"
+PC_DIR="${SEVEN_GRUB_PC_DIR:-/usr/lib/grub/i386-pc}"
 
 die() { echo "[Seven ISO] $*" >&2; exit 1; }
 
@@ -60,10 +61,28 @@ PYTHON
 fi
 (cd "$staging/root/seven" && sha256sum -c seven-os.img.sha256)
 
-grub-mkrescue -d "$GRUB_DIR" --fonts="" --themes="" --locales="" \
+# Some BIOS implementations only inspect the first El Torito entry.
+# grub-mkrescue -d selects a single platform and puts user options after EFI.
+# Put the optical BIOS image first while preserving GRUB's EFI/GPT options.
+rescue_args=()
+if [[ -d "$PC_DIR" || -n ${SEVEN_GRUB_PC_DIR:-} ]]; then
+    command -v grub-mkimage >/dev/null || die "Missing command: grub-mkimage"
+    [[ -f "$PC_DIR/cdboot.img" ]] || die "Missing $PC_DIR/cdboot.img"
+    grub-mkimage -O i386-pc-eltorito -d "$PC_DIR" -p /boot/grub \
+        -o "$staging/root/boot/grub/bios.img" biosdisk iso9660 normal linux \
+        configfile search search_fs_file part_gpt part_msdos vbe gfxterm \
+        gfxmenu jpeg png video_bochs video_cirrus test echo font gfxterm_background
+    rescue_args+=(--xorriso="$SEVEN_DIR/scripts/seven-xorriso")
+else
+    echo "[Seven ISO] EFI only. Install grub-pc-bin to enable BIOS Live boot." >&2
+fi
+grub-mkrescue "${rescue_args[@]}" -d "$GRUB_DIR" --fonts="" --themes="" --locales="" \
     -o - -volid SEVEN_OS -iso-level 3 "$staging/root" |
     dd of="$staging/live.iso" conv=sparse bs=64K iflag=fullblock status=none
-report="$(xorriso -indev "$staging/live.iso" -report_el_torito plain 2>&1)"
+report="$(xorriso -indev "stdio:$staging/live.iso" -report_el_torito plain 2>&1)"
 grep -Eq 'El Torito boot img.*UEFI' <<< "$report" || die "ISO has no UEFI boot entry."
+if (( ${#rescue_args[@]} )); then
+    grep -Eq 'El Torito boot img *: +1 +BIOS +y' <<< "$report" || die "Missing primary BIOS boot entry"
+fi
 mv -f "$staging/live.iso" "$OUTPUT"
 echo "[Seven ISO] Created: $OUTPUT"

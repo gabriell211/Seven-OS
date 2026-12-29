@@ -231,6 +231,12 @@ objetos do kernel, LLVM, Clang, Mesa, Qt, WebKitGTK e Wine. As dependências de 
 em [seven-stage](../.github/actions/seven-stage/action.yml). Em outras
 distribuições, ajuste os nomes de pacotes e, se preciso, `SEVEN_GRUB_EFI_DIR`.
 
+Para que o DVD Live também inicie em BIOS legado, instale `grub-pc-bin`
+junto com `grub-efi-amd64-bin`. Se os módulos estiverem fora do caminho
+padrão, defina `SEVEN_GRUB_PC_DIR` com o diretório `i386-pc`. O script
+verifica as duas entradas de inicialização no catálogo El Torito. A instalação
+em disco ainda precisa de UEFI. Veja o [guia do VirtualBox](docs/virtualbox.md).
+
 Na raiz do repositório, execute
 
 ```sh
