@@ -16,6 +16,10 @@ for file in var/lib/dpkg/status usr/share/keyrings/debian-archive-keyring.pgp et
 done
 install -Dm755 "$here/seven-catalog" "$root/usr/bin/seven-catalog"
 install -Dm755 "$here/seven-discord" "$root/usr/libexec/seven-discord"
+install -Dm755 "$here/seven-desk" "$root/usr/libexec/seven-desk"
+for name in anydesk teamviewer code brave-browser google-chrome-stable; do
+    install -Dm644 "$here/vendor-keys/$name.asc" "$root/usr/share/seven-store/keyrings/$name.asc"
+done
 install -Dm644 "$here/seven-catalog.service" "$root/usr/lib/systemd/system/seven-catalog.service"
 wanted="$root/etc/systemd/system/multi-user.target.wants"
 install -d -m755 "$wanted"

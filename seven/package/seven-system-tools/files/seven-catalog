@@ -17,7 +17,7 @@ import subprocess
 import sys
 import threading
 import time
-from urllib.parse import unquote
+from urllib.parse import unquote, urlsplit
 
 # Only a key from this table may select a package. Desktop IDs and Wayland
 # integration packages are fixed here, independent of user preferences.
@@ -40,6 +40,22 @@ APPS = {
     "gnome-mines": ("Minas", "Use as pistas para localizar as minas do tabuleiro.", "Jogos", "org.gnome.Mines"),
     "gnome-sudoku": ("Sudoku", "Complete as grades em diferentes níveis de dificuldade.", "Jogos", "org.gnome.Sudoku"),
     "gnome-mahjongg": ("Mahjongg", "Combine pares de peças para limpar o tabuleiro.", "Jogos", "org.gnome.Mahjongg"),
+    "anydesk": ("AnyDesk", "Acesso remoto com janela isolada. Instala o serviço da AnyDesk.", "Internet", "anydesk"),
+    "teamviewer": ("TeamViewer", "Suporte remoto em janela isolada. Instala o serviço do TeamViewer.", "Internet", "com.teamviewer.TeamViewer"),
+    "code": ("Visual Studio Code", "Edite e depure código com o editor oficial da Microsoft.", "Utilitários", "com.microsoft.VSCode"),
+    "brave-browser": ("Brave", "Navegue com o bloqueador de rastreadores e anúncios do Brave.", "Internet", "brave-browser"),
+    "google-chrome-stable": ("Google Chrome", "Navegue e sincronize favoritos com sua conta Google.", "Internet", "google-chrome"),
+}
+
+# Each vendor key is scoped to one repository in our private APT configuration.
+# Only that vendor's product may come from it. Dependencies use the OS archive.
+KEYS = Path("/usr/share/seven-store/keyrings")
+VENDORS = {
+    "anydesk": ("https://deb.anydesk.com", "all", "06B5EA2FAE208E7CDA9761DCA2FB21D5A8772835"),
+    "teamviewer": ("https://linux.teamviewer.com/deb", "stable", "AB2985BDE164897BA46EA69A234FAACB575B15D1"),
+    "code": ("https://packages.microsoft.com/repos/code", "stable", "BC528686B50D79E339D3721CEB3E94ADBE1229CF"),
+    "brave-browser": ("https://brave-browser-apt-release.s3.brave.com", "stable", "DBF1A116C220B8C7164F98230686B78420038257"),
+    "google-chrome-stable": ("https://dl.google.com/linux/chrome/deb", "stable", "EB4C1BFD4F042F6DDDCCEC917721F63BD38B4796"),
 }
 
 RUN = Path("/run/seven-catalog")
@@ -266,11 +282,11 @@ def trusted_file(path):
     return stat.S_ISREG(info.st_mode) and info.st_uid == 0 and not info.st_mode & 0o022
 
 
-def snapshot():
+def snapshot(vendor=None):
     # Only the privileged service can publish this file. Listing apps never
     # needs the network, the daemon, or a complete APT cache.
     try:
-        path = CACHE / "versions.json"
+        path = CACHE / (vendor + ".json" if vendor else "versions.json")
         if not trusted_file(path):
             return {}
         data = json.loads(path.read_bytes())
@@ -305,23 +321,26 @@ def expiry(now):
     return end
 
 
-def policy_candidates(text):
+def policy_candidates(text, vendor=None):
     # The installed version alone can also be APT's candidate. Require an
     # actual matching version table entry from one of the signed sources.
     origins = {f"https://deb.debian.org/{repo} {suite}/main amd64 Packages"
                for suite, repo in SUITES.items()}
+    if vendor:
+        uri, suite, _ = VENDORS[vendor]
+        origins = {f"{uri} {suite}/main amd64 Packages"}
     result = {}
     key = candidate = version = None
     for line in text.splitlines():
         if not line.startswith(" "):
             key, candidate, version = line.removesuffix(":"), None, None
-        elif key in APPS:
+        elif (key == vendor if vendor else key in APPS and key not in VENDORS):
             value = line.strip().removeprefix("*** ")
             if match := re.fullmatch(r"Candidate: ([0-9][A-Za-z0-9+.:~-]*)", value):
                 candidate = match[1]
             elif match := re.fullmatch(r"(\S+) -?\d+", value):
                 version = match[1]
-            elif candidate and version == candidate and value.partition(" ")[2] in origins:
+            elif candidate and version == candidate and value.partition(" ")[2].replace("/ ", " ") in origins:
                 result[key] = candidate
     return result
 
@@ -340,10 +359,14 @@ def publish_versions(options):
 
 def refresh():
     global LAST_REFRESH
-    if not set(APPS).intersection(installed_packages()):
+    installed = set(APPS).intersection(installed_packages())
+    if not installed:
         return answer(True, "Nenhum aplicativo da loja instalado.")
     cached = snapshot()
-    if cached and time.time() - cached["created"] < 900:
+    recent = lambda entry: bool(entry) and time.time() - entry["created"] < 900
+    pending = [v for v in VENDORS if v in installed and not recent(snapshot(v))]
+    need_base = bool(installed - VENDORS.keys()) and not recent(cached)
+    if not pending and not need_base:
         return answer(True, "A lista de atualizações está em dia.")
     if LAST_REFRESH is not None and time.monotonic() - LAST_REFRESH < 120:
         raise Problem("Aguarde dois minutos antes de consultar as atualizações novamente.")
@@ -354,9 +377,15 @@ def refresh():
         prepare()
         check_space(48*MIB, 0, live())
         options = apt_options()
-        command(["/usr/bin/apt-get", *options, "-q", "-o", "Acquire::Retries=1",
-                 "-o", "Acquire::https::Timeout=25", "update"], 300)
-        publish_versions(options)
+        if need_base:
+            command(["/usr/bin/apt-get", *options, "-q", "-o", "Acquire::Retries=1",
+                     "-o", "Acquire::https::Timeout=25", "update"], 300)
+            publish_versions(options)
+        for vendor in pending:
+            # Unreachable vendors do not invalidate other signed snapshots.
+            getattr(CONTEXT, "job", ACTIVE).check()
+            with suppress(Problem, OSError):
+                lookup_vendor(vendor, options)
     except InsufficientSpace:
         return answer(True, "")
     return answer(True, "Lista de atualizações atualizada.")
@@ -366,7 +395,9 @@ def desktop(key):
     path = DESKTOP / (app(key)[3] + ".desktop")
     try:
         info = path.stat()
-        if (path.resolve().is_relative_to("/usr") and stat.S_ISREG(info.st_mode)
+        resolved = path.resolve()
+        local = resolved.is_relative_to("/usr") or (key in VENDORS and resolved.is_relative_to("/opt"))
+        if (local and stat.S_ISREG(info.st_mode)
                 and info.st_uid == 0 and not info.st_mode & 0o022):
             return path
     except (OSError, RuntimeError):
@@ -380,6 +411,8 @@ def listing():
     apps = []
     for key, value in APPS.items():
         present = key in installed and desktop(key) is not None
+        if present and key in VENDORS:
+            candidates[key] = snapshot(key).get("versions", {}).get(key)
         apps.append({"id": key, "title": value[0], "description": value[1], "category": value[2],
                      "installed": present,
                      "updateAvailable": present and newer(installed[key], candidates.get(key))})
@@ -396,6 +429,8 @@ def launch(key):
     env = os.environ.copy()
     if env.get("WAYLAND_DISPLAY"):
         env.update(QT_QPA_PLATFORM="wayland", MOZ_ENABLE_WAYLAND="1", SAL_USE_VCLPLUGIN="gtk3")
+    if key in VENDORS:
+        return launch_vendor(key, title, env)
     # GIO handles desktop field codes without a shell. Close all pipes so the
     # graphical child does not keep the store's QProcess open.
     try:
@@ -405,6 +440,99 @@ def launch(key):
     except (OSError, subprocess.SubprocessError):
         raise Problem("Não foi possível abrir o aplicativo. Confira a sessão gráfica.") from None
     return answer(True, f"Abertura de {title} solicitada.")
+
+
+def launch_vendor(key, title, env):
+    # X11-only clients receive a dedicated display with a private cookie and
+    # no TCP listener. No address, credential or unattended option is supplied.
+    remote = {"teamviewer": "/opt/teamviewer/tv_bin/script/teamviewer", "anydesk": "/usr/bin/anydesk"}
+    native = {"code": "/usr/bin/code", "brave-browser": "/usr/bin/brave-browser-stable",
+              "google-chrome-stable": "/usr/bin/google-chrome-stable"}
+    if key in remote:
+        argv = ["/usr/libexec/seven-win-x11", "--native", remote[key]]
+    else:
+        argv = [native[key], "--ozone-platform=wayland"]
+    try:
+        proc = subprocess.Popen(argv, env=env, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                                stderr=subprocess.DEVNULL, start_new_session=True)
+        if proc.wait(timeout=1):
+            raise Problem("Não foi possível abrir o aplicativo. Confira a sessão gráfica.")
+    except subprocess.TimeoutExpired:
+        pass
+    except OSError:
+        raise Problem("Não foi possível abrir o aplicativo.") from None
+    return answer(True, f"Abertura de {title} solicitada.")
+
+
+def vendor_options(key, options, combined):
+    uri, suite, fingerprint = VENDORS[key]
+    ring = KEYS / (key + ".asc")
+    if not trusted_file(ring):
+        raise Problem("A chave do fabricante não está disponível.")
+    sources = RUN / (key + ".sources")
+    prefs = RUN / (key + ".preferences")
+    base = (RUN / "debian.sources").read_text() if combined else ""
+    sources.write_text(base + f"Types: deb\nURIs: {uri}\nSuites: {suite}\nComponents: main\n"
+                       f"Architectures: amd64\nSigned-By: {ring} {fingerprint}\n")
+    origin = urlsplit(uri).hostname
+    products = "brave-browser brave-keyring" if key == "brave-browser" else key
+    prefs.write_text((RUN / "preferences").read_text() +
+                     f'\nPackage: {products}\nPin: origin "{origin}"\nPin-Priority: 990\n'
+                     f'\nPackage: *\nPin: origin "{origin}"\nPin-Priority: -1\n')
+    return [*options, "-o", f"Dir::Etc::sourcelist={sources}", "-o", f"Dir::Etc::preferences={prefs}",
+            "-o", "APT::Get::List-Cleanup=false", "-o", "Acquire::Retries=1"]
+
+
+def lookup_vendor(key, options):
+    selected = vendor_options(key, options, False)
+    command(["/usr/bin/apt-get", *selected, "-q", "update"], 180)
+    return vendor_version(key, selected)
+
+
+def vendor_version(key, selected):
+    policy = command(["/usr/bin/apt-cache", *selected, "policy", key], 60)
+    version = policy_candidates(policy, key).get(key)
+    if not version:
+        raise Problem("A versão oficial do aplicativo não pôde ser confirmada.")
+    now = int(time.time())
+    stage = CACHE / (key + ".tmp")
+    stage.write_bytes(encode({"created": now, "expires": now + TTL, "versions": {key: version}}))
+    stage.replace(CACHE / (key + ".json"))
+    return version
+
+
+def configure_browser(key):
+    # Keep the vendor keys scoped to the relevant archive. Never overwrite
+    # existing administrator settings. Brave's maintainer script checks this
+    # specific path before deciding whether to grant global repository trust.
+    chrome = key == "google-chrome-stable"
+    defaults = Path("/etc/default") / ("google-chrome" if chrome else "brave-browser")
+    try:
+        with defaults.open("x") as f:
+            f.write('repo_add_once="false"\nrepo_reenable_on_distupgrade="false"\n')
+    except FileExistsError:
+        pass
+    if not chrome:
+        config = Path("/etc/apt/sources.list.d/brave-browser-release.sources")
+        try:
+            with config.open("x") as f:
+                f.write("Enabled: no\nTypes: deb\nURIs: " + VENDORS[key][0] +
+                        "\nSuites: stable\nComponents: main\nArchitectures: amd64\n"
+                        "Signed-By: /usr/share/keyrings/brave-browser-archive-keyring.gpg\n")
+        except FileExistsError:
+            if not re.search(r"^Signed-By:\s*/usr/share/keyrings/brave-browser-archive-keyring.gpg$",
+                             config.read_text(), re.M):
+                raise Problem("Peça ao administrador para conferir a chave do Brave.")
+
+
+def configure_code():
+    # Preserve the private APT configuration and install just the editor.
+    try:
+        subprocess.run(["/usr/bin/debconf-set-selections"], env=ENV, check=True, timeout=15,
+                       input=b"code code/add-microsoft-repo boolean false\ncode code/add-copilot-command boolean false\n",
+                       stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    except (OSError, subprocess.SubprocessError):
+        raise Problem("Não foi possível configurar o instalador do editor.") from None
 
 
 def apt_options():
@@ -462,7 +590,7 @@ def plan(text, key):
         if not match:
             raise Problem(refused)
         name, old, version = match.groups()
-        if name.startswith(OTHER_STORES) or any(name == p or name.startswith(p + "-") for p in PROTECTED):
+        if (name in VENDORS and name != key) or name.startswith(OTHER_STORES) or any(name == p or name.startswith(p + "-") for p in PROTECTED):
             raise Problem(refused)
         if old:
             try:
@@ -484,10 +612,12 @@ def sizes(versions, text, archives=None):
                       if ": " in line and not line.startswith(" "))
         name = fields.get("Package")
         size = fields.get("Size", "")
-        unpacked = fields.get("Installed-Size", "")
+        # The signed, data-only Brave keyring omits Installed-Size.
+        unpacked = fields.get("Installed-Size", "1024" if name == "brave-keyring" else "")
         if (name in versions and fields.get("Version") == versions[name]
                 and fields.get("Architecture") in ("amd64", "all")
-                and fields.get("Filename", "").startswith(("pool/main/", "pool/updates/main/"))
+                and (fields.get("Filename", "").startswith(("pool/main/", "pool/updates/main/"))
+                     or (name == "teamviewer" and fields.get("Filename") == f"pool/teamviewer_{versions[name]}_amd64.deb"))
                 and re.fullmatch("[0-9a-f]{64}", fields.get("SHA256", ""))
                 and size.isdigit() and unpacked.isdigit()):
             entries[name] = int(size), int(unpacked) * 1024
@@ -561,10 +691,17 @@ def transaction(key, updating):
     if command(["/usr/bin/dpkg", "--audit"], 30).strip():
         raise Problem("Há pacotes incompletos. Peça ao administrador para reparar o sistema de pacotes.")
     options = apt_options()
+    if key in VENDORS:
+        options = vendor_options(key, options, True)
     apt = ["/usr/bin/apt-get", *options, "-q"]
     command([*apt, "update"], 300)
     target = key
-    if updating:
+    if key in VENDORS:
+        candidate = vendor_version(key, options)
+        if updating and not newer(installed[key], candidate):
+            raise Problem("Não há uma atualização disponível para este aplicativo.")
+        target = f"{key}={candidate}"
+    elif updating:
         candidate = publish_versions(options).get(key)
         if not newer(installed[key], candidate):
             raise Problem("Não há uma atualização disponível para este aplicativo.")
@@ -578,7 +715,7 @@ def transaction(key, updating):
         requested.insert(0, "--no-upgrade")
     before = dpkg_revision()
     versions = plan(command([*apt, "--simulate", *requested], 180), key)
-    if updating and versions.get(key) != candidate:
+    if (updating or key in VENDORS) and versions.get(key) != candidate:
         raise Problem("A versão selecionada mudou. Consulte as atualizações novamente.")
     records = command(["/usr/bin/apt-cache", *options, "show",
                        *(f"{n}={v}" for n, v in versions.items())], 180)
@@ -591,12 +728,18 @@ def transaction(key, updating):
     if dpkg_revision() != before:
         raise Problem("O sistema de pacotes mudou durante o download. Tente novamente.")
     ACTIVE.commit()
+    if key == "code":
+        configure_code()
+    elif key in ("google-chrome-stable", "brave-browser"):
+        configure_browser(key)
     # The network stage has ended. Never kill dpkg in the middle of a write.
     # Clients have their own deadline and can reopen the store to see completion.
     command([*apt, "--no-download", "-o", "APT::Keep-Downloaded-Packages=false", *requested], None)
     final = installed_packages()
     if key not in final or desktop(key) is None:
         raise Problem("A instalação terminou sem um atalho válido. Peça ao administrador para conferir o pacote.")
+    if key in VENDORS and final[key] != candidate:
+        raise Problem("Não foi possível confirmar a versão instalada.")
     if updating:
         if final[key] != candidate:
             raise Problem("Não foi possível confirmar a nova versão. Consulte a loja novamente.")
@@ -651,7 +794,7 @@ def request(key):
                 raise Problem(UNAVAILABLE)
             peer.sendall(key.encode("ascii"))
             if action not in ("progress", "cancel"):
-                peer.settimeout(520 if key == "refresh" else 2400)
+                peer.settimeout(1800 if key == "refresh" else 2400)
             result = json.loads(peer.recv(8192))
         except socket.timeout:
             if action in ("progress", "cancel"):
@@ -773,30 +916,36 @@ def serve():
             jobs.worker.join()
 
 
-# The Discord helper operates exclusively in the desktop account. It is not
-# part of APPS or of the privileged socket's command set.
+# User-only packages are never accepted by the administrative socket.
 DISCORD = Path("/usr/libexec/seven-discord")
-DISCORD_TIMEOUT = {"status": 5, "refresh": 45, "install": 420, "update": 420, "launch": 20,
-                   "progress": 5, "cancel": 5}
+SEVEN_DESK = Path("/usr/libexec/seven-desk")
+USER_TIMEOUT = {"status": 5, "refresh": 65, "install": 420, "update": 420,
+                "launch": 20, "progress": 5, "cancel": 5}
 
 
-def discord_available():
-    return os.getresuid() == (1000, 1000, 1000) and DISCORD.is_file() and os.access(DISCORD, os.X_OK)
+def user_apps():
+    return {"discord": (DISCORD, "Discord", "Converse por voz, vídeo e texto com seus amigos."),
+            "seven-desk": (SEVEN_DESK, "Seven Desk", "Suporte remoto em janela isolada com a edição oficial do Seven Desk.")}
 
 
-def discord(action):
-    if action not in DISCORD_TIMEOUT or not discord_available():
-        return answer(False, "O Discord não está disponível nesta sessão.")
+def available(helper):
+    return os.getresuid() == (1000, 1000, 1000) and helper.is_file() and os.access(helper, os.X_OK)
+
+
+def user_app(key, action):
+    helper, title, _ = user_apps()[key]
+    if action not in USER_TIMEOUT or not available(helper):
+        return answer(False, f"O {title} não está disponível nesta sessão.")
     try:
-        result = subprocess.run([str(DISCORD), action], stdin=subprocess.DEVNULL,
+        result = subprocess.run([str(helper), action], stdin=subprocess.DEVNULL,
                                 stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
-                                timeout=DISCORD_TIMEOUT[action])
+                                timeout=USER_TIMEOUT[action])
         data = json.loads(result.stdout)
         if (not isinstance(data, dict) or type(data.get("ok")) is not bool
                 or result.returncode != (0 if data["ok"] else 1)):
             raise ValueError()
         if action == "progress" and data["ok"]:
-            if not valid_progress(data, "discord"):
+            if not valid_progress(data, key):
                 raise ValueError()
             return data
         if action == "status" and data["ok"]:
@@ -807,52 +956,51 @@ def discord(action):
             raise ValueError()
         return answer(data["ok"], data["message"])
     except subprocess.TimeoutExpired:
-        return answer(False, "O Discord demorou a responder. Tente novamente mais tarde.")
+        return answer(False, f"O {title} demorou a responder. Tente novamente mais tarde.")
     except (OSError, ValueError, RecursionError):
-        return answer(False, "Não foi possível confirmar o estado do Discord.")
+        return answer(False, f"Não foi possível confirmar o estado do {title}.")
 
 
 def client_listing():
     data = listing()
-    if discord_available():
-        state = discord("status")
+    for key, (helper, title, description) in user_apps().items():
+        if not available(helper):
+            continue
+        state = user_app(key, "status")
         if state["ok"]:
-            data["apps"].append({"id": "discord", "title": "Discord", "category": "Internet",
-                                 "description": "Converse por voz, vídeo e texto com seus amigos.",
-                                 "installed": state["installed"],
+            data["apps"].append({"id": key, "title": title, "category": "Internet",
+                                 "description": description, "installed": state["installed"],
                                  "updateAvailable": state["installed"] and state["updateAvailable"]})
         else:
             data["message"] = state["message"]
     return data
 
 
-def refresh_discord():
-    state = discord("status")
+def refresh_user_app(key):
+    state = user_app(key, "status")
     if not state["ok"]:
         return state
-    return discord("refresh") if state["installed"] else None
+    return user_app(key, "refresh") if state["installed"] else None
 
 
 def client_refresh():
-    if not discord_available():
+    active = [key for key, (helper, _, _) in user_apps().items() if available(helper)]
+    if not active:
         return request("refresh")
-    # Neither update source should have to wait for the other to be reachable.
     from concurrent.futures import ThreadPoolExecutor
-    with ThreadPoolExecutor(max_workers=1) as pool:
-        pending = pool.submit(refresh_discord)
+    with ThreadPoolExecutor(max_workers=len(active)) as pool:
+        pending = [pool.submit(refresh_user_app, key) for key in active]
         regular = safe_call(request, "refresh")
-        extra = pending.result()
-    if extra is None:
-        return regular
-    errors = [result["message"] for result in (regular, extra) if not result["ok"]]
+        results = [regular, *(job.result() for job in pending)]
+    errors = [result["message"] for result in results if result and not result["ok"]]
     return answer(not errors, " ".join(errors) if errors else "Consulta de atualizações concluída.")
 
 
 def main(args):
     if args == ["list"]:
         return client_listing()
-    if len(args) == 2 and args[1] == "discord" and args[0] in ("install", "update", "launch", "progress", "cancel"):
-        return discord(args[0])
+    if len(args) == 2 and args[1] in user_apps() and args[0] in ("install", "update", "launch", "progress", "cancel"):
+        return user_app(args[1], args[0])
     if len(args) == 2 and args[0] == "launch":
         return launch(args[1])
     if args == ["refresh"]:

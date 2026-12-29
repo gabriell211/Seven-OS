@@ -1,0 +1,296 @@
+#!/usr/bin/python3 -I
+# SPDX-License-Identifier: MIT
+"""Install the official portable Seven Desk for this account only."""
+import errno
+import fcntl
+import hashlib
+from http.client import HTTPException
+import json
+import os
+from pathlib import Path
+import re
+import shutil
+import subprocess
+import sys
+import tempfile
+import time
+import urllib.request as http
+
+BASE = Path.home() / ".local/share/seven/seven-desk"
+INDEX = "https://seven-desk.com/api/download?format=manifest"
+ORIGIN = "https://downloads.seven-desk.com/"
+BASELINE = "1.5.9"
+PIN = "658eee45e4ba067bf5247ec9a60e10ab37878eee7caaab775a8b558e73dc1a31"
+MIB = 1024 ** 2
+MAX = 128 * MIB  # Seven Guard file limit
+SCAN = "/usr/bin/seven-scan"
+X11 = "/usr/libexec/seven-win-x11"
+
+
+class Failure(Exception):
+    pass
+
+
+class Official(http.HTTPRedirectHandler):
+    def redirect_request(self, *args):
+        raise Failure("O endereço recebido não corresponde ao canal oficial do Seven Desk.")
+
+
+def fetch(url):
+    client = http.build_opener(Official())
+    client.addheaders = [("User-Agent", "SevenStore/1 (Linux x86_64)")]
+    response = client.open(url, timeout=18)
+    if response.status != 200 or response.url != url:
+        response.close()
+        raise Failure("Não foi possível confirmar a origem do Seven Desk.")
+    return response
+
+
+def version(name):
+    if not isinstance(name, str) or not re.fullmatch(r"(?:0|[1-9]\d{0,5})(?:\.(?:0|[1-9]\d{0,5})){2}", name, re.ASCII):
+        raise ValueError()
+    return tuple(map(int, name.split(".")))
+
+
+def manifest(url):
+    with fetch(url) as response:
+        raw = response.read(65537)
+    if len(raw) > 65536:
+        raise ValueError()
+    data = json.loads(raw)
+    if not isinstance(data, dict):
+        raise ValueError()
+    return data
+
+
+def validate(name, size, digest):
+    if (version(name) < version(BASELINE) or type(size) is not int or not 64 <= size <= MAX
+            or not isinstance(digest, str) or not re.fullmatch("[0-9a-f]{64}", digest)):
+        raise Failure("A versão do Seven Desk não pôde ser confirmada.")
+    if name == BASELINE and digest != PIN:
+        raise Failure("A integridade do Seven Desk não foi confirmada.")
+
+
+def latest():
+    # Use only the Linux x64 slot. Never follow a URL or a filename supplied by a manifest.
+    index = manifest(INDEX)
+    if index.get("source") != ORIGIN:
+        raise ValueError()
+    item = index["devices"]["linux"]["x64"]
+    tag, channel, size = item["version"], item["channel"], item["size"]
+    name = tag[1:]
+    if (tag[:1] != "v" or version(name) < version(BASELINE) or channel not in ("prerelease", "stable")
+            or type(size) is not int or not 64 <= size <= MAX):
+        raise Failure("A versão do Seven Desk não está disponível para este sistema.")
+    filename = f"sevendesk-{name}-x86_64.AppImage"
+    if item["filename"] != filename:
+        raise ValueError()
+    folder = ORIGIN + ("preview/" if channel == "prerelease" else "") + tag + "/"
+    release = manifest(folder + "manifest.json")
+    if release["version"] != tag or not isinstance(release["files"], list):
+        raise ValueError()
+    matches = [x for x in release["files"] if isinstance(x, dict) and x.get("name") == filename]
+    if len(matches) != 1 or type(matches[0]["size"]) is not int or matches[0]["size"] != size:
+        raise ValueError()
+    digest = matches[0]["sha256"]
+    validate(name, size, digest)
+    return name, size, digest, folder + filename
+
+
+def image(name):
+    return BASE / f"sevendesk-{name}-x86_64.AppImage"
+
+
+def current():
+    try:
+        record = BASE / "current"
+        if record.is_symlink() or not record.is_file() or record.stat().st_size > 512:
+            return None
+        info = json.loads(record.read_text())
+        name, size, digest = info["version"], info["size"], info["sha256"]
+        validate(name, size, digest)
+        app = image(name)
+        if not app.is_symlink() and app.is_file() and app.stat().st_size == size and os.access(app, os.X_OK):
+            return info
+    except (OSError, KeyError, TypeError, ValueError, Failure):
+        pass
+    return None
+
+
+def status():
+    installed = current()
+    newer = False
+    if installed:
+        try:
+            file = BASE / "latest"
+            if (not file.is_symlink() and file.is_file() and file.stat().st_size < 32
+                    and 0 <= time.time() - file.stat().st_mtime < 21600):
+                newer = version(file.read_text()) > version(installed["version"])
+        except (OSError, ValueError):
+            pass
+    return dict(ok=True, installed=bool(installed), updateAvailable=newer)
+
+
+def progress(action, received=0, total=0):
+    # The short mutex serializes the final cancellation check and commit.
+    idle = dict(ok=True, id="seven-desk", phase="idle", received=0, total=0, cancellable=False)
+    if not BASE.is_dir():
+        if action == "cancel":
+            raise Failure("Não há um download do Seven Desk em andamento.")
+        return idle
+    with (BASE / "display.lock").open("a") as mutex:
+        fcntl.flock(mutex, fcntl.LOCK_EX)
+        path = BASE / "transfer"
+        if action == "done":
+            path.unlink(missing_ok=True)
+            return idle
+        if action in ("progress", "cancel"):
+            state = idle
+            with (BASE / "lock").open("a") as lock:
+                try:
+                    fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                except BlockingIOError:
+                    if path.is_file() and not path.is_symlink():
+                        state = json.loads(path.read_text())
+            if action == "progress":
+                return state
+            if not state.get("cancellable"):
+                raise Failure("O download do Seven Desk já terminou.")
+            state.update(cancellable=False, cancelled=True)
+        else:
+            if action != "preparing" and path.exists() and json.loads(path.read_text()).get("cancelled"):
+                raise Failure("Download do Seven Desk cancelado.")
+            state = dict(ok=True, id="seven-desk", phase=action, received=received, total=total,
+                         cancellable=action in ("preparing", "download"))
+        with tempfile.NamedTemporaryFile(dir=BASE, mode="w", delete=False) as f:
+            json.dump(state, f)
+        os.replace(f.name, path)
+        return dict(ok=True, message="Cancelamento solicitado.")
+
+
+def check_space(path, needed):
+    usage = shutil.disk_usage(path)
+    if not usage.total:  # ramfs in the live session
+        free = next((int(line.split()[1]) * 1024 for line in Path("/proc/meminfo").read_text().splitlines()
+                     if line.startswith("MemAvailable:")), 0)
+        if free < needed + 384 * MIB:
+            raise Failure("Memória insuficiente na sessão ao vivo para o Seven Desk.")
+    elif usage.free < needed:
+        raise Failure("Libere espaço para o Seven Desk e tente novamente.")
+
+
+def download(temp, name, size, digest, url):
+    check_space(temp, size + 320 * MIB)
+    archive = temp / image(name).name
+    checksum = hashlib.sha256()
+    progress("download", 0, size)
+    with fetch(url) as src, archive.open("xb") as dst:
+        if int(src.headers.get("Content-Length", size)) != size:
+            raise ValueError()
+        while block := src.read(256 * 1024):
+            if dst.tell() + len(block) > size:
+                raise ValueError()
+            checksum.update(block)
+            dst.write(block)
+            progress("download", dst.tell(), size)
+        if dst.tell() != size or checksum.hexdigest() != digest:
+            raise Failure("A integridade do Seven Desk não foi confirmada.")
+    # Only a type-2 AppImage with a little-endian x86_64 ELF runtime.
+    with archive.open("rb") as stream:
+        header = stream.read(20)
+    if header[:11] != b"\x7fELF\x02\x01\x01\x00AI\x02" or header[18:] != b"\x3e\x00":
+        raise Failure("O pacote do Seven Desk não é compatível com este sistema.")
+    if subprocess.run([SCAN, "--check", str(archive)], timeout=90, stdin=subprocess.DEVNULL,
+                      stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL).returncode:
+        raise Failure("O Seven Guard não liberou o Seven Desk. Confira a proteção e tente novamente.")
+    # The old installation stays usable until the complete new record is atomically published.
+    progress("installing", size, size)
+    record = temp / "current"
+    record.write_text(json.dumps(dict(version=name, size=size, sha256=digest)))
+    archive.chmod(0o500)
+    archive.replace(image(name))
+    record.replace(BASE / "current")
+
+
+def launch(info):
+    app = image(info["version"])
+    with app.open("rb") as stream:
+        if hashlib.file_digest(stream, "sha256").hexdigest() != info["sha256"]:
+            raise Failure("A integridade do Seven Desk não foi confirmada.")
+    try:
+        check_space(BASE, 320 * MIB)
+    except Failure:
+        raise Failure("Não foi possível preparar a sessão do Seven Desk.") from None
+    # Its GTK backend requires X11. Give it a private local display, without
+    # FUSE, system services, remote connection arguments or elevated privileges.
+    proc = subprocess.Popen([X11, "--native", str(app), "--appimage-extract-and-run"],
+                            cwd=BASE, env=dict(os.environ, TMPDIR=str(BASE)),
+                            stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                            stderr=subprocess.DEVNULL, start_new_session=True)
+    try:
+        if proc.wait(timeout=2):
+            raise Failure("O Seven Desk não iniciou. Confira a sessão gráfica e tente novamente.")
+    except subprocess.TimeoutExpired:
+        pass
+    return dict(ok=True, message="Abrindo o Seven Desk…")
+
+
+def run(action):
+    if os.getresuid() != (1000, 1000, 1000):
+        raise Failure("Abra a loja na conta do Seven OS.")
+    if action == "status":
+        return status()
+    if action in ("progress", "cancel"):
+        return progress(action)
+    old = current()
+    if action == "launch" and old:
+        return launch(old)
+    if action not in ("install", "update", "refresh") or (action != "install" and not old):
+        raise Failure("Instale o Seven Desk pela Seven Store.")
+    BASE.mkdir(mode=0o700, parents=True, exist_ok=True)
+    with (BASE / "lock").open("a") as lock:
+        try:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            raise Failure("Já há uma operação do Seven Desk em andamento.") from None
+        old = current()
+        if action == "install" and old:
+            return dict(ok=True, message="O Seven Desk já está instalado.")
+        if action != "refresh":
+            progress("preparing")
+        try:
+            with tempfile.TemporaryDirectory(dir=BASE) as stage:
+                temp = Path(stage)
+                name, size, digest, url = latest()
+                cache = temp / "latest"
+                cache.write_text(name)
+                cache.replace(BASE / "latest")
+                if action == "refresh":
+                    return dict(ok=True, message="Versão do Seven Desk consultada.")
+                if old and version(old["version"]) >= version(name):
+                    return dict(ok=True, message="O Seven Desk está atualizado.")
+                download(temp, name, size, digest, url)
+                if old:
+                    try:
+                        image(old["version"]).unlink(missing_ok=True)
+                    except OSError:
+                        pass
+        finally:
+            if action != "refresh":
+                progress("done")
+    return dict(ok=True, message="Seven Desk atualizado." if old else "Seven Desk instalado.")
+
+
+if __name__ == "__main__":
+    os.umask(0o077)
+    try:
+        result = run(sys.argv[1] if len(sys.argv) == 2 else "")
+    except Failure as error:
+        result = dict(ok=False, message=str(error))
+    except (OSError, HTTPException, KeyError, TypeError, ValueError, RecursionError, subprocess.SubprocessError) as error:
+        message = "Não foi possível concluir a operação do Seven Desk. Confira a internet e tente novamente."
+        if sys.argv[1:] in (["install"], ["update"]) and getattr(error, "errno", None) in (errno.ENOSPC, errno.EDQUOT):
+            message = "Espaço insuficiente para o Seven Desk."
+        result = dict(ok=False, message=message)
+    print(json.dumps(result, ensure_ascii=False))
+    sys.exit(0 if result["ok"] else 1)

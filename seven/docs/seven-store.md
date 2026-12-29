@@ -1,6 +1,6 @@
 # Seven Store
 
-A página Descobrir apresenta 20 aplicativos em seis categorias. O catálogo e os ícones fazem parte da imagem, por isso a pesquisa funciona sem conexão. A lista é curada. A loja não permite inserir um pacote, URL ou comando personalizado.
+A página Descobrir apresenta 26 aplicativos em seis categorias. O catálogo e os ícones fazem parte da imagem, por isso a pesquisa funciona sem conexão. A lista é curada. A loja não permite inserir um pacote, URL ou comando personalizado.
 
 Para baixar um aplicativo, clique uma vez em **Instalar**. A instalação começa sem uma segunda confirmação. A Seven Store consulta os índices assinados e calcula as dependências e o espaço disponível. A consulta automática mantém o último catálogo disponível quando o espaço é insuficiente. O aviso de memória ou espaço aparece somente se você tentar instalar ou atualizar um aplicativo que não cabe. Aguarde o fim da instalação. Em **Instalados**, selecione **Abrir** para iniciar o aplicativo como usuário comum. No modo Live, o conteúdo baixado é temporário.
 
@@ -14,7 +14,13 @@ A área **Seven OS** contém os programas que vêm com o sistema. Em **Apps Wind
 
 O **Discord** aparece em Internet. A loja instala o lançador oficial para Linux na conta atual. Abra o aplicativo com acesso à internet para concluir o download do cliente. O lançador recebe novas versões pela loja e o cliente tem seu próprio atualizador.
 
+O **Visual Studio Code** vem do canal estável da Microsoft. Para navegar, você pode escolher **Brave** ou **Google Chrome** na categoria Internet. A integração do escudo no Seven Browser é específica desse navegador. O firewall de rede continua ativo para os demais.
+
+**AnyDesk** e **TeamViewer** incluem serviços do fabricante que podem iniciar no momento da instalação. Escolha Instalar apenas se quiser esse recurso. O **Seven Desk** usa a edição comum de pré-lançamento para Linux publicada no [site oficial](https://seven-desk.com/). A loja valida os manifestos, a versão, o tamanho e o SHA-256 antes de instalar o AppImage na conta atual. O Seven Guard precisa liberar esse arquivo. A aplicação é executada sem acesso administrativo. Os três clientes usam uma janela X11 separada. Compartilhamento e controle da área de trabalho Wayland inteira podem estar indisponíveis. A loja não configura senhas de acesso permanente nem inicia conexões de suporte.
+
 ## Integração técnica
+
+A Seven Store consulta os canais oficiais de [AnyDesk](https://deb.anydesk.com/), [TeamViewer](https://linux.teamviewer.com/deb/), [Microsoft](https://packages.microsoft.com/repos/code/), [Brave](https://brave-browser-apt-release.s3.brave.com/) e [Google](https://dl.google.com/linux/chrome/deb/). Cada fonte tem uma chave específica e uma lista restrita de pacotes. A consulta automática só acessa o fornecedor de um aplicativo se o pacote estiver instalado. As demais dependências vêm dos canais do sistema. Os pacotes podem incluir termos próprios, serviços e verificações de atualização dos respectivos editores.
 
 O Discord usa o canal estável oficial para Linux x64, com HTTPS, origem restrita e validação do formato. A versão de referência tem SHA-256 fixado no código. Versões posteriores dependem da autenticidade do servidor oficial via HTTPS. O Seven Guard analisa o pacote antes da instalação e a loja extrai apenas o lançador, o atualizador, o ícone e a configuração. Esse caminho dispensa o serviço privilegiado e os scripts de pós-instalação do fornecedor.
 

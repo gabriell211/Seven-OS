@@ -45,6 +45,7 @@ void Catalog::connectTask(Task &task)
         if (error == QProcess::FailedToStart) finish(task, -1, QProcess::CrashExit);
     });
     task.timeout.setSingleShot(true);
+    task.timeout.setTimerType(Qt::PreciseTimer);
     connect(&task.timeout, &QTimer::timeout, this, [&task] {
         task.invalid = true;
         task.process.kill();
@@ -99,9 +100,12 @@ void Catalog::start(const QString &operation, const QString &id)
     task.output.clear();
     task.invalid = false;
     if (!probe) emit stateChanged();
-    // A package transaction must not be interrupted by a UI deadline.
-    if (operation == "refresh") task.timeout.start(550000);
-    else if (operation == "list" || operation == "launch") task.timeout.start(30000);
+    // The background probe checks installed publishers in sequence. Give the
+    // service time to finish, even on emulated CPUs. Install/update have no
+    // UI deadline and use a separate process from these probes.
+    if (operation == "refresh") task.timeout.start(31 * 60 * 1000);
+    else if (operation == "list") task.timeout.start(45000);
+    else if (operation == "launch") task.timeout.start(30000);
     task.process.start(helper, arguments, QIODevice::ReadOnly);
 }
 

@@ -35,9 +35,12 @@ Window {
     readonly property var storeApps: {
         if (!Catalog.available || !Catalog.apps.length) return []
         const apps = Catalog.apps
-        const discord = apps.find(app => app.id === "discord")
-        const promoted = discord ? [steamApp, discord] : [steamApp]
-        return promoted.concat(apps.filter(app => app.id !== "steam" && app.id !== "discord"))
+        // Order only entries returned by the service. Some publishers may not
+        // offer an official package for the current system.
+        const first = ["discord", "anydesk", "teamviewer", "seven-desk", "code",
+                       "brave-browser", "google-chrome-stable"]
+        const promoted = first.map(id => apps.find(app => app.id === id)).filter(app => !!app)
+        return [steamApp].concat(promoted, apps.filter(app => app.id !== "steam" && !first.includes(app.id)))
     }
     readonly property bool installing: Catalog.operation === "install" || Catalog.operation === "update"
     readonly property var activeApp: storeApps.find(app => app.id === Transfer.packageId) || null
@@ -63,6 +66,12 @@ Window {
     property string notice: ""
     property bool failed: false
     readonly property string query: normalize(search.text)
+    readonly property var searchAliases: ({
+        "anydesk": "any desk", "teamviewer": "team viewer",
+        "seven-desk": "sevendesk", "code": "vs code vscode vs-code",
+        "brave-browser": "brave browser bravebrowser navegador brave",
+        "google-chrome-stable": "googlechrome chrome stable navegador chrome"
+    })
     readonly property var items: {
         if (placeholders) return []
         const store = Transfer.packageId ? storeApps.filter(app => app.id !== Transfer.packageId) : storeApps
@@ -75,8 +84,9 @@ Window {
         else if (page === "Seven OS") list = nativeApps
         else if (page === "Instalados") list = store.concat(nativeApps).filter(app => installed(app))
         else list = store.filter(app => app.category === page)
-        return !query ? list : list.filter(app => normalize([app.title, app.description, app.id || "",
-                                                               app.category || "Seven OS"].join(" ")).includes(query))
+        return !query ? list : list.filter(app => normalize([
+            app.title, app.description, app.id || "", app.category || "Seven OS", searchAliases[app.id] || ""
+        ].join(" ")).includes(query))
     }
     readonly property var highlights: ["steam", "discord", "vlc", "inkscape", "libreoffice-writer"].map(
         id => storeApps.find(app => app.id === id)).filter(app => !!app)
@@ -885,6 +895,8 @@ Window {
                         width: badge.x - x - 6
                         text: tile.modelData.title
                         font.pixelSize: tile.width < 342 ? 14 : 16
+                        fontSizeMode: Text.HorizontalFit
+                        minimumPixelSize: 12
                         font.bold: true
                     }
                     Caption {

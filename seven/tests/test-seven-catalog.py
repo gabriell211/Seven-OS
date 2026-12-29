@@ -44,6 +44,60 @@ class Catalog(unittest.TestCase):
         absent.start()
         self.addCleanup(absent.stop)
 
+    def test_vendor_candidates_and_isolated_sources(self):
+        # All five entries must resolve only through their own publisher.
+        self.assertEqual(set(mod["VENDORS"]), {"code", "teamviewer", "anydesk", "brave-browser", "google-chrome-stable"})
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            (root / "debian.sources").write_text("Types: deb\nURIs: https://deb.debian.org/debian\n\n")
+            (root / "preferences").write_text("Package: snapd*\nPin: version *\nPin-Priority: -1\n")
+            rings = TOOL / "files/vendor-keys"
+            for key, (url, suite, fingerprint) in mod["VENDORS"].items():
+                policy = (f"{key}:\n  Candidate: 2.1-2\n  Version table:\n     2.1-2 990\n"
+                          f"         -1 {url} {suite}/main amd64 Packages\n")
+                with self.subTest(key=key), patch.dict(mod, RUN=root, KEYS=rings, trusted_file=lambda p:p.is_file()):
+                    self.assertEqual(mod["policy_candidates"](policy, key), {key: "2.1-2"})
+                    self.assertFalse(mod["policy_candidates"](policy))
+                    self.assertFalse(mod["policy_candidates"](policy.replace(url, "https://invalid.example"), key))
+                    self.assertFalse(mod["policy_candidates"](policy.replace("2.1-2 990", "1.2 990"), key))
+                    options = mod["vendor_options"](key, [], False)
+                    sources = root / (key + ".sources")
+                    self.assertIn("Dir::Etc::sourcelist=" + str(sources), options)
+                    self.assertNotIn("deb.debian.org", sources.read_text())
+                    self.assertIn(f"Signed-By: {rings / (key + '.asc')} {fingerprint}", sources.read_text())
+                    self.assertEqual(sources.read_text().count("URIs: "), 1)
+                    mod["vendor_options"](key, [], True)
+                    self.assertEqual(sources.read_text().count("URIs: "), 2)
+                    prefs = (root / (key + ".preferences")).read_text()
+                    self.assertIn("Pin-Priority: 990", prefs)
+                    self.assertIn("Package: *\nPin: origin", prefs)
+                    self.assertNotIn("trusted=yes", sources.read_text())
+                with patch.dict(mod, RUN=root, trusted_file=lambda p:False), self.assertRaises(Problem):
+                    mod["vendor_options"](key, [], False)
+
+    def test_vendor_policy_cannot_authorize_unselected_product(self):
+        self.assertRaises(Problem, mod["plan"], SIM.replace("libquadmath0", "anydesk"), "galculator")
+        self.assertRaises(Problem, mod["operation"], "seven-desk")
+        self.assertRaises(Problem, mod["operation"], "update seven-desk")
+        self.assertRaises(Problem, mod["operation"], "brave-keyring")
+        entry = record("brave-keyring", "1.20", "main").replace("Installed-Size: 1024\n", "")
+        self.assertEqual(mod["sizes"]({"brave-keyring":"1.20"}, entry), (123, 1024**2))
+        with self.assertRaises(Problem):
+            mod["sizes"]({"code":"1.20"}, entry.replace("brave-keyring","code"))
+
+    def test_vendor_launch_is_user_initiated_and_keeps_sandbox(self):
+        with patch.object(subprocess, "Popen") as run:
+            run.return_value.wait.return_value = 0
+            for key in mod["VENDORS"]:
+                self.assertTrue(mod["launch_vendor"](key, "Test", {})["ok"])
+                args = run.call_args.args[0]
+                self.assertNotIn("--no-sandbox", args)
+                if key in ("anydesk", "teamviewer"):
+                    self.assertEqual(args[:2], ["/usr/libexec/seven-win-x11", "--native"])
+                    self.assertEqual(len(args), 3)
+                else:
+                    self.assertEqual(args[1:], ["--ozone-platform=wayland"])
+
     def test_contract_and_categories(self):
         with patch.dict(mod, live=lambda: True, desktop=lambda key: Path("/shortcut"),
                         installed_packages=lambda: {"galculator": "1.0"}, snapshot=dict):
@@ -528,7 +582,7 @@ class DiscordClient(unittest.TestCase):
         self.helper = Path(directory.name) / "seven-discord"
         self.helper.touch(mode=0o700)
         self.service = Mock(return_value=mod["answer"](True, "Catálogo consultado."))
-        for fixture in (patch.dict(mod, DISCORD=self.helper, installed_packages=dict, live=lambda: False,
+        for fixture in (patch.dict(mod, DISCORD=self.helper, SEVEN_DESK=Path(directory.name) / "missing", installed_packages=dict, live=lambda: False,
                                    snapshot=dict, request=self.service),
                         patch.object(os, "getresuid", return_value=(1000, 1000, 1000))):
             fixture.start()
@@ -542,15 +596,15 @@ class DiscordClient(unittest.TestCase):
         return subprocess.CompletedProcess([], 0 if fields["ok"] else 1, stdout=mod["encode"](fields) + b"\n")
 
     def test_local_status_only_and_not_an_authorized_package(self):
-        self.assertEqual(len(mod["APPS"]), 18)
+        self.assertEqual(len(mod["APPS"]), 23)
         self.assertNotIn("discord", mod["APPS"])
-        self.assertEqual(len(mod["listing"]()["apps"]), 18)
+        self.assertEqual(len(mod["listing"]()["apps"]), 23)
         for request in ("discord", "update discord"):
             with self.assertRaises(Problem):
                 mod["operation"](request)
         self.run_helper.side_effect = [self.result(ok=True, installed=True, updateAvailable=True)]
         data = mod["main"](["list"])
-        self.assertEqual(len(data["apps"]), 19)
+        self.assertEqual(len(data["apps"]), 24)
         self.assertEqual(data["apps"][-1], {
             "id": "discord", "title": "Discord", "category": "Internet",
             "description": "Converse por voz, vídeo e texto com seus amigos.",
@@ -562,7 +616,7 @@ class DiscordClient(unittest.TestCase):
     def test_never_root_or_other_account(self):
         for ids in ((0, 0, 0), (0, 1000, 0), (1000, 0, 1000), (1000, 1000, 0), (1001, 1001, 1001)):
             with patch.object(os, "getresuid", return_value=ids):
-                self.assertEqual(len(mod["main"](["list"])["apps"]), 18)
+                self.assertEqual(len(mod["main"](["list"])["apps"]), 23)
                 for action in ("install", "update", "launch", "progress", "cancel"):
                     self.assertFalse(mod["main"]([action, "discord"])["ok"])
                 self.assertTrue(mod["main"](["refresh"])["ok"])
@@ -607,7 +661,7 @@ class DiscordClient(unittest.TestCase):
             self.assertEqual("Erro da loja." in result["message"], not regular_ok)
             self.assertEqual("Erro do Discord." in result["message"], not discord_ok)
             self.assertEqual(self.run_helper.call_args.args[0], [str(self.helper), "refresh"])
-            self.assertEqual(self.run_helper.call_args.kwargs["timeout"], 45)
+            self.assertEqual(self.run_helper.call_args.kwargs["timeout"], 65)
         self.assertEqual(self.service.call_count, 5)
 
     def test_helper_failure_keeps_other_apps_visible(self):
@@ -617,7 +671,7 @@ class DiscordClient(unittest.TestCase):
         for _ in range(3):
             data = mod["main"](["list"])
             self.assertTrue(data["ok"])
-            self.assertEqual(len(data["apps"]), 18)
+            self.assertEqual(len(data["apps"]), 23)
             self.assertIn("Discord", data["message"])
         self.run_helper.side_effect = [self.result(ok=False, message="Erro do Discord.")]
         self.assertFalse(mod["main"](["refresh"])["ok"])

@@ -1,5 +1,5 @@
 #!/usr/bin/python3 -I
-"""One authenticated, local Xwayland display per legacy Wine invocation."""
+"""One authenticated, local Xwayland display per Wine or native application."""
 from contextlib import ExitStack
 import os
 from pathlib import Path
@@ -38,6 +38,9 @@ def geometry():
 
 
 def run(args):
+    native = args[:1] == ["--native"]
+    if native:
+        args = args[1:]
     if not args or os.getuid() == 0 or not os.getenv("WAYLAND_DISPLAY"):
         raise SystemExit("Seven WinExec precisa de uma sessão Wayland de usuário.")
     with tempfile.TemporaryDirectory(prefix="seven-x11-") as work, ExitStack() as stack:
@@ -67,7 +70,8 @@ def run(args):
                    QT_QPA_PLATFORM="xcb", GDK_BACKEND="x11", XDG_SESSION_TYPE="x11")
         for key in ("WAYLAND_DISPLAY", "WAYLAND_SOCKET"):
             env.pop(key, None)
-        env["WINEDLLOVERRIDES"] = "winewayland.drv=d;" + env.get("WINEDLLOVERRIDES", "")
+        if not native:
+            env["WINEDLLOVERRIDES"] = "winewayland.drv=d;" + env.get("WINEDLLOVERRIDES", "")
         wm = subprocess.Popen(["openbox", "--sm-disable"], env=env)
         stack.callback(stop, wm)
         wallpaper = "/usr/share/seven-win/aura.jpg"
@@ -80,7 +84,7 @@ def run(args):
         proc = subprocess.Popen(args, env=env)
         stack.callback(stop, proc)
         code = proc.wait()
-        if not code:
+        if not code and not native:
             # Launchers can exit while their children still use this display.
             subprocess.run(["wineserver", "-w"], env=env, check=True)
         return code
