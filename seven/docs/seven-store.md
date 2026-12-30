@@ -12,6 +12,12 @@ A Seven Store procura atualizações automaticamente em segundo plano enquanto e
 
 A área **Seven OS** contém os programas que vêm com o sistema. Abra arquivos EXE e MSI diretamente em **Arquivos**. O Seven Guard verifica o programa antes de o Wine iniciar. Para instalar um aplicativo Android, abra um APK local de origem confiável em **Arquivos**. Um aviso com um arco de progresso acompanha a verificação rápida do APK. O suporte ao Android funciona em segundo plano.
 
+## Atalhos na área de trabalho
+
+Quando a instalação termina, a Seven Store cria um atalho para o aplicativo escolhido, inclusive para a Steam. Clique no ícone para abrir o aplicativo. Pelo menu do botão direito, você pode renomear o atalho ou movê-lo para a lixeira sem desinstalar o programa. Uma atualização mantém os atalhos existentes e respeita os que você apagou.
+
+Se você ocultou os ícones, os novos atalhos também ficam ocultos. Para vê-los, clique com o botão direito na área de trabalho e escolha **Exibir → Mostrar ícones**.
+
 ## Steam e jogos instalados
 
 Na Seven Store, procure **Steam** na busca, nos destaques ou na categoria **Jogos**. Para instalar o cliente oficial da Valve, use o Seven instalado em disco, com conexão à internet e 8 GiB livres além do espaço dos jogos.
@@ -85,6 +91,8 @@ Para preparar a árvore de montagem, compile seven-store e seven-games e execute
 O cliente padrão de e-mail na imagem do Cloud é o [Seven Mail oficial](https://github.com/gabriell211/Seven-Mail/releases/tag/v1.1.4). O script `seven/scripts/install-seven-mail-release.sh` recebe a pasta de destino e o pacote amd64, confere seu SHA-256 e instala o executável original e os ícones. O sistema precisa das bibliotecas GTK 3, WebKitGTK 4.1 e de integração com a bandeja. A associação de mailto e EML utiliza o atalho seven-mail.desktop.
 
 ## Janelas e senhas
+
+Em tela cheia, a barra de tarefas fica oculta. Use **Super+F11** para entrar ou sair desse modo na janela ativa. O atalho **F11** continua disponível para o próprio aplicativo. Ao sair da tela cheia ou alternar para uma janela comum, a barra reaparece. Janelas maximizadas mantêm a barra visível.
 
 A barra de tarefas usa os ícones da loja para as janelas do Chrome, Brave e Visual Studio Code quando o cliente não fornece um ícone próprio. As janelas que desenham seus controles podem ser minimizadas, maximizadas, restauradas ou fechadas também pelo menu da barra. A identificação do aplicativo serve apenas para apresentação.
 

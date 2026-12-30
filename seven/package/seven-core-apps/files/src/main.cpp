@@ -97,6 +97,7 @@ int main(int argc, char *argv[])
 #ifdef SEVEN_STORE
     Catalog catalog;
     Transfer transfer(catalog, steam);
+    QObject::connect(&transfer, &Transfer::installed, &system, &SystemBridge::createStoreShortcut);
 #endif
     QQmlApplicationEngine engine;
 #ifdef SEVEN_STORE

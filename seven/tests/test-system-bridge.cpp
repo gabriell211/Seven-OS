@@ -1,4 +1,7 @@
 #include "SystemBridge.hpp"
+#include "Catalog.hpp"
+#include "Steam.hpp"
+#include "Transfer.hpp"
 
 #include <QDir>
 #include <QDBusConnection>
@@ -23,6 +26,70 @@ static bool waitUntil(auto predicate)
         QThread::msleep(5);
     }
     return predicate();
+}
+
+static void checkStoreShortcuts()
+{
+    SystemBridge bridge;
+    Catalog catalog;
+    Steam steam;
+    Transfer transfer(catalog, steam);
+    QObject::connect(&transfer, &Transfer::installed, &bridge, &SystemBridge::createStoreShortcut);
+    const auto find = [&](const QString &id) {
+        for (const auto &entry : bridge.desktopItems()) {
+            const auto item = entry.toMap();
+            if (item.value("app") == "store:" + id) return item;
+        }
+        return QVariantMap{};
+    };
+    auto home = QDir::home();
+    bridge.refreshDesktop();
+    catalog.load();
+    CHECK(waitUntil([&] { return !catalog.apps().isEmpty(); }));
+    CHECK(bridge.showShortcuts() && bridge.desktopItems().size() == 3);
+    catalog.install("galculator");
+    CHECK(!transfer.packageId().isEmpty());
+    CHECK(waitUntil([&] { return transfer.packageId().isEmpty(); }));
+    CHECK(find("galculator").isEmpty() && bridge.showShortcuts());
+    CHECK(QFile(home.filePath("online")).open(QIODevice::WriteOnly));
+    catalog.install("galculator");
+    CHECK(waitUntil([&] { return !find("galculator").isEmpty(); }));
+    auto item = find("galculator");
+    CHECK(bridge.showShortcuts() && item["name"] == "Galculator" && item["kind"] == "shortcut");
+    CHECK(bridge.desktopItemAction(item["path"].toString(), "rename", "Minha calculadora"));
+    CHECK(bridge.createStoreShortcut("galculator", "Galculator"));
+    CHECK(bridge.desktopItems().size() == 4);
+    item = find("galculator");
+    CHECK(item["name"] == "Minha calculadora");
+    const QString path = item["path"].toString();
+    CHECK(bridge.openDesktopItem(path));
+    CHECK(waitUntil([&] { return home.exists("galculator-launched"); }));
+    CHECK(bridge.desktopItemAction(path, "trash", {}));
+    CHECK(waitUntil([&] { return catalog.apps().first().toMap()["updateAvailable"].toBool(); }));
+    catalog.update("galculator");
+    CHECK(transfer.packageId() == "galculator");
+    CHECK(waitUntil([&] { return transfer.packageId().isEmpty(); }));
+    CHECK(find("galculator").isEmpty());
+
+    bridge.setShowShortcuts(false);
+    steam.refresh();
+    CHECK(waitUntil([&] { return steam.state() == "install"; }));
+    CHECK(find("steam").isEmpty());
+    steam.prepare();
+    CHECK(waitUntil([&] { return steam.state() == "ready"; }));
+    CHECK(!bridge.showShortcuts());
+    const QString steamPath = find("steam")["path"].toString();
+    CHECK(bridge.openDesktopItem(steamPath));
+    CHECK(waitUntil([&] { return home.exists("steam-launched"); }));
+    CHECK(!bridge.createStoreShortcut("../steam", "Steam"));
+    CHECK(bridge.createStoreShortcut("other", "Steam"));
+    CHECK(find("other")["name"] == "Steam (2)" && find("steam")["path"] == steamPath);
+    QFile malformed(steamPath);
+    CHECK(malformed.open(QIODevice::WriteOnly | QIODevice::Truncate));
+    CHECK(malformed.write("store:steam; whoami") > 0);
+    malformed.close();
+    CHECK(!bridge.openDesktopItem(steamPath));
+    qInfo("SEVEN_STORE_SHORTCUTS_OK");
 }
 
 static void checkSession()
@@ -115,6 +182,10 @@ int main(int argc, char **argv)
 {
     QGuiApplication app(argc, argv);
     const QString mode = app.arguments().value(1);
+    if (mode == "store-shortcuts") {
+        checkStoreShortcuts();
+        return 0;
+    }
     if (mode == "desktop-items") {
         SystemBridge bridge;
         bridge.refreshDesktop();
@@ -210,14 +281,15 @@ int main(int argc, char **argv)
     if (mode == "write") {
         CHECK(bridge.setProperty("lightTheme", true));
         CHECK(bridge.setProperty("showClock", false));
-        CHECK(bridge.setProperty("showShortcuts", true));
+        CHECK(bridge.setProperty("showShortcuts", false));
         CHECK(bridge.setProperty("accent", "#73aaff"));
         CHECK(bridge.setProperty("wallpaper", "horizonte"));
         bridge.setPinnedApps({"seven-files", "seven-browser", "seven-files", "../bad"});
         return 0;
     }
     if (mode == "replace") {
-        CHECK(bridge.lightTheme() && !bridge.showClock() && bridge.showShortcuts());
+        CHECK(bridge.lightTheme() && !bridge.showClock() && !bridge.showShortcuts());
+        bridge.setShowShortcuts(true);
         bridge.setPinnedApps({});
         bridge.setWallpaper("aurora");
         return 0;
@@ -240,7 +312,7 @@ int main(int argc, char **argv)
         return 0;
     }
 
-    CHECK(!bridge.lightTheme() && bridge.showClock() && !bridge.showShortcuts());
+    CHECK(!bridge.lightTheme() && bridge.showClock() && bridge.showShortcuts());
     CHECK(bridge.accent() == "#58d6c7" && bridge.wallpaper() == "aura");
     CHECK(bridge.pinnedApps() == QStringList({"seven-browser", "seven-files", "seven-terminal",
                                              "seven-store", "seven-games", "seven-settings"}));
@@ -279,10 +351,11 @@ int main(int argc, char **argv)
     QObject::connect(&bridge, &SystemBridge::wallpaperChanged, [&] { ++notifications; });
     CHECK(QProcess::execute(app.applicationFilePath(), {"write"}) == 0);
     CHECK(waitUntil([&] { return bridge.wallpaper() == "horizonte" && bridge.lightTheme(); }));
-    CHECK(!bridge.showClock() && bridge.showShortcuts() && bridge.accent() == "#73aaff");
+    CHECK(!bridge.showClock() && !bridge.showShortcuts() && bridge.accent() == "#73aaff");
     CHECK(bridge.pinnedApps() == QStringList({"seven-files", "seven-browser"}));
     CHECK(QProcess::execute(app.applicationFilePath(), {"replace"}) == 0);
     CHECK(waitUntil([&] { return bridge.wallpaper() == "aurora" && bridge.pinnedApps().isEmpty(); }));
+    CHECK(bridge.showShortcuts());
     bridge.setWallpaper("../../etc/passwd");
     bridge.setAccent("not-a-color");
     CHECK(notifications == 2 && bridge.wallpaper() == "aurora" && bridge.accent() == "#73aaff");

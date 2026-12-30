@@ -25,6 +25,7 @@
 #include <QStandardPaths>
 #include <QStorageInfo>
 #include <QSysInfo>
+#include <QTemporaryFile>
 #include <QTextStream>
 
 #include <algorithm>
@@ -272,7 +273,7 @@ void SystemBridge::reloadPreferences()
     update(m_desktopSort, choice("desktopSort", {"name", "size", "type", "modified"}),
            &SystemBridge::desktopLayoutChanged);
     update(m_showClock, flag("showClock", true), &SystemBridge::showClockChanged);
-    update(m_showShortcuts, flag("showShortcuts", false), &SystemBridge::showShortcutsChanged);
+    update(m_showShortcuts, flag("showShortcuts", true), &SystemBridge::showShortcutsChanged);
     update(m_wallpaper, choice("wallpaper", wallpapers), &SystemBridge::wallpaperChanged);
     update(m_accent, choice("accent", accents), &SystemBridge::accentChanged);
     update(m_pinnedApps, knownPrograms(settings.value("pinnedApps", defaultPins).toStringList()),
@@ -431,7 +432,7 @@ bool SystemBridge::isInstalled(const QString &program) const
         && (program != QStringLiteral("seven-terminal") || executableFile(QStringLiteral("/usr/bin/foot")));
 }
 
-bool SystemBridge::startClient(const QString &program, const QStringList &arguments)
+static QProcessEnvironment clientEnvironment()
 {
     // The compositor owns EGLFS. Its clients must connect to the Wayland socket.
     QProcessEnvironment env = QProcessEnvironment::systemEnvironment();
@@ -444,8 +445,13 @@ bool SystemBridge::startClient(const QString &program, const QStringList &argume
     if (QCoreApplication::instance()->property("sevenWaylandGpu").toBool()
         && !env.contains("QT_QUICK_BACKEND") && !env.contains("QSG_RHI_BACKEND"))
         env.insert(QStringLiteral("QSG_RHI_BACKEND"), QStringLiteral("opengl"));
+    return env;
+}
+
+bool SystemBridge::startClient(const QString &program, const QStringList &arguments)
+{
     QProcess process;
-    process.setProcessEnvironment(env);
+    process.setProcessEnvironment(clientEnvironment());
     process.setProgram(program);
     process.setArguments(arguments);
     return process.startDetached();
@@ -844,6 +850,14 @@ void SystemBridge::requestPower(const QString &method)
 namespace {
 const QStringList desktopApps{"seven-files", "seven-browser", "seven-settings"};
 const QString linkSuffix = QStringLiteral(".seven-link");
+const QString storePrefix = QStringLiteral("store:");
+bool storeId(const QString &id)
+{
+    static const QRegularExpression valid(QRegularExpression::anchoredPattern(
+        QStringLiteral("[a-z0-9][a-z0-9+._-]{0,63}")));
+    return valid.match(id).hasMatch();
+}
+
 QString desktopDirectory(bool create = false)
 {
     const auto home = QDir::home().canonicalPath();
@@ -872,6 +886,7 @@ QString shortcutTarget(const QFileInfo &f)
 {
     if (!f.isFile() || !f.fileName().endsWith(linkSuffix) || f.size() > 100) return {};
     const auto id = QString::fromUtf8(readValue(f.filePath()));
+    if (id.startsWith(storePrefix) && storeId(id.mid(storePrefix.size()))) return id;
     return programs.contains(id) ? id : QString{};
 }
 
@@ -1030,6 +1045,30 @@ bool SystemBridge::openDesktopItem(const QString &path)
     const QFileInfo file(path);
     if (!desktopFile(file)) return desktopResult(false, "O item não está disponível.");
     const auto app = shortcutTarget(file);
+    if (app.startsWith(storePrefix)) {
+        const auto id = app.mid(storePrefix.size());
+        const QString error = tr("Não foi possível abrir o aplicativo. Confira a instalação na Seven Store.");
+        if (id == "steam")
+            return desktopResult(startClient("/usr/bin/seven-steam", {"launch"}), error);
+        // The catalog verifies membership and installed state. Never use the
+        // contents of a desktop file as an executable or a command line.
+        auto *process = new QProcess(this);
+        process->setProcessEnvironment(clientEnvironment());
+        process->setStandardOutputFile(QProcess::nullDevice());
+        process->setStandardErrorFile(QProcess::nullDevice());
+        connect(process, &QProcess::errorOccurred, this, [this, process, error](QProcess::ProcessError e) {
+            if (e == QProcess::FailedToStart) {
+                process->deleteLater();
+                emit desktopError(error);
+            }
+        });
+        connect(process, &QProcess::finished, this, [this, process, error](int code, QProcess::ExitStatus status) {
+            process->deleteLater();
+            if (status != QProcess::NormalExit || code != 0) emit desktopError(error);
+        });
+        process->start("/usr/bin/seven-catalog", {"launch", id}, QIODevice::ReadOnly);
+        return true;
+    }
     if (!app.isEmpty()) return launch(app);
     if (file.isDir()) return desktopResult(startClient("/usr/bin/seven-files", {"--folder", path}),
                                            "Não foi possível abrir a pasta.");
@@ -1043,6 +1082,32 @@ bool SystemBridge::openDesktopItem(const QString &path)
     if (file.isExecutable() || suffix == "desktop" || suffix == "seven-link")
         return desktopResult(false, "Abra o item em Arquivos para conferir seu conteúdo.");
     return desktopResult(startClient("/usr/bin/gio", {"open", path}), "Não foi possível abrir o arquivo.");
+}
+
+bool SystemBridge::createStoreShortcut(const QString &id, const QString &title)
+{
+    const QString error = tr("Aplicativo instalado, mas não foi possível criar o atalho na área de trabalho.");
+    if (!storeId(id)) return desktopResult(false, error);
+    const auto folder = desktopDirectory(true);
+    if (folder.isEmpty()) return desktopResult(false, error);
+    const QDir dir(folder);
+    const auto target = storePrefix + id;
+    // Compare the payload, not the display name. Keep renamed and moved links.
+    for (const auto &file : dir.entryInfoList({"*" + linkSuffix}, QDir::Files | QDir::NoSymLinks)) {
+        if (desktopFile(file) && shortcutTarget(file) == target) return true;
+    }
+    auto name = title.simplified().replace('/', '-');
+    if (name.isEmpty() || name.startsWith('.') || name.toUtf8().size() > 230
+        || name.contains(QRegularExpression("[\\x00-\\x1f]"))) name = id;
+    const auto path = uniqueDesktopName(folder, name, linkSuffix);
+    const auto data = target.toUtf8();
+    // Publish only a complete link. The shell watches the folder for changes.
+    QTemporaryFile file(dir.filePath(".seven-store-XXXXXX"));
+    if (path.isEmpty() || !file.open() || file.write(data) != data.size() || !file.flush()
+        || !file.rename(path)) return desktopResult(false, error);
+    file.setAutoRemove(false);
+    emit desktopItemsChanged();
+    return true;
 }
 
 bool SystemBridge::createDesktopItem(const QString &kind, const QString &target)

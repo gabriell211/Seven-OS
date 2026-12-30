@@ -83,6 +83,7 @@ public:
     Q_INVOKABLE bool openDesktopItem(const QString &path);
     Q_INVOKABLE bool desktopItemAction(const QString &path, const QString &action, const QString &value);
     Q_INVOKABLE bool createDesktopItem(const QString &kind, const QString &target);
+    bool createStoreShortcut(const QString &id, const QString &title);
     Q_INVOKABLE bool desktopAction(const QString &action);
 
     void setLightTheme(bool value);
@@ -161,7 +162,7 @@ private:
     QFileSystemWatcher m_settingsWatcher;
     bool m_lightTheme{false};
     bool m_showClock{true};
-    bool m_showShortcuts{false};
+    bool m_showShortcuts{true};
     QString m_wallpaper;
     QString m_accent;
     QStringList m_pinnedApps;

@@ -36,10 +36,11 @@ public:
 
 signals:
     void changed();
+    void installed(const QString &id, const QString &title);
 
 private:
     void begin(const QString &id);
-    void finish(bool success);
+    void finish(bool success, bool installation);
     void request(bool cancel);
     void stopRequest();
     void handleReply(bool cancel, bool normal, int code);

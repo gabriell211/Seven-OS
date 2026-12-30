@@ -71,7 +71,9 @@ Consulte o [guia de jogos e controles](docs/jogos.md).
 
 ## Menu da área de trabalho
 
-Clique com o botão direito no fundo para abrir **Exibir**, **Classificar por**, **Atualizar**, **Novo**, **Configurações de exibição**, **Personalizar**, **Abrir no Terminal** ou **Mostrar mais opções**. Para revelar os ícones, use **Exibir → Mostrar ícones**. É possível ajustar o tamanho, ativar a organização automática e alinhar à grade. Os objetos podem ser ordenados por nome, tamanho, tipo e data de modificação. Com a área de trabalho em foco, use **Shift+F10**, **F5** ou **Ctrl+Shift+N**.
+Os ícones de Arquivos, Configurações e Seven Browser aparecem desde o primeiro acesso. Para ocultá-los ou voltar a exibi-los, clique com o botão direito no fundo e escolha **Exibir → Mostrar ícones**. O Seven OS guarda essa preferência.
+
+O menu também oferece **Classificar por**, **Atualizar**, **Novo**, **Configurações de exibição**, **Personalizar**, **Abrir no Terminal** e **Mostrar mais opções**. É possível ajustar o tamanho, ativar a organização automática e alinhar à grade. Os objetos podem ser ordenados por nome, tamanho, tipo e data de modificação. Com a área de trabalho em foco, use **Shift+F10**, **F5** ou **Ctrl+Shift+N**.
 
 **Novo** cria pastas, atalhos para aplicativos do Seven e documentos de texto. O editor local abre arquivos de texto UTF-8 de até 1 MiB. Para colar, escolha um único arquivo local da conta, de até 64 MiB. Desfazer leva a última criação ou cópia inalterada para a lixeira. Arquivos e pastas têm ações próprias no botão direito. Aplicativos de outros sistemas podem ter extensões de menu que não fazem parte desta edição.
 
@@ -180,6 +182,7 @@ sistema em `$XDG_CONFIG_HOME/seven/desktop.ini`, normalmente dentro de
 | --- | --- |
 | Super+D | Mostrar a área de trabalho ou restaurar as janelas |
 | Super+E | Abrir Arquivos |
+| Super+F11 | Entrar ou sair da tela cheia na janela ativa |
 | Super+G | Abrir a lista de jogos instalados pela Steam |
 | Super+I | Abrir Configurações |
 | Super+A | Abrir os controles rápidos |

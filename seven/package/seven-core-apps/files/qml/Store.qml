@@ -227,6 +227,13 @@ Window {
         }
     }
     Connections {
+        target: SevenSystem
+        function onDesktopError(message) {
+            // Keep the shortcut warning visible after the installation notice.
+            Qt.callLater(function() { root.notify(message, true) })
+        }
+    }
+    Connections {
         target: Catalog
         function onAppsChanged() {
             if (root.featuredIndex >= root.highlights.length) root.featuredIndex = 0

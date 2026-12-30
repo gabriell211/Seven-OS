@@ -11,6 +11,7 @@ Item {
     property bool minimized: false
     property bool maximized: false
     property bool fullscreen: false
+    property size normalGeometry: Qt.size(0, 0)
     property real normalWidth: Math.min(1060, parent.width - (parent.width > 960 ? 94 : 24))
     property real normalHeight: Math.min(706, parent.height - (parent.height > 680 ? 48 : 16))
     property real posX: Math.round((parent.width - width) / 2) + index % 4 * 22
@@ -68,8 +69,10 @@ Item {
         return Object.keys(host.catalog).includes(key) ? key : ""
     }
     signal destroyedByClient()
-    x: expanded ? 0 : Math.max(0, Math.min(posX, parent.width - width))
-    y: expanded ? 0 : Math.max(0, Math.min(posY, parent.height - height))
+    function bindPosition() {
+        x = Qt.binding(() => expanded ? 0 : Math.max(0, Math.min(posX, parent.width - width)))
+        y = Qt.binding(() => expanded ? 0 : Math.max(0, Math.min(posY, parent.height - height)))
+    }
     width: expanded ? parent.width : Math.min(parent.width, nativeSize ? view.width : normalWidth)
     height: fullscreen ? host.height : maximized ? parent.height : Math.min(parent.height, nativeSize ? view.height : normalHeight)
     visible: !minimized
@@ -81,7 +84,10 @@ Item {
         const size = Qt.size(Math.max(1, width), Math.max(1, height - titleBar.height))
         if (fullscreen) toplevel.sendFullscreen(size)
         else if (maximized) toplevel.sendMaximized(size)
-        else if (clientFrame && view.width <= parent.width && view.height <= parent.height)
+        else if (clientFrame && normalGeometry.width > 0 && normalGeometry.height > 0) {
+            toplevel.sendUnmaximized(normalGeometry)
+            normalGeometry = Qt.size(0, 0)
+        } else if (clientFrame && view.width <= parent.width && view.height <= parent.height)
             toplevel.sendUnmaximized()
         else toplevel.sendUnmaximized(size)
     }
@@ -110,8 +116,16 @@ Item {
     onHeightChanged: configureLater.restart()
     onClientFrameChanged: configureLater.restart()
     onExpandedChanged: configureLater.restart()
-    onFullscreenChanged: configureLater.restart()
-    Component.onCompleted: configure()
+    onFullscreenChanged: {
+        // A compositor shortcut bypasses Qt's handler for client requests.
+        // Save the logical size without the client-side shadow margins.
+        if (fullscreen && !maximized && clientFrame && client) {
+            const geometry = client.windowGeometry
+            normalGeometry = Qt.size(geometry.width, geometry.height)
+        }
+        configureLater.restart()
+    }
+    Component.onCompleted: { bindPosition(); configure() }
     Timer { id: configureLater; interval: 24; onTriggered: frame.configure() }
     Connections {
         target: frame.toplevel
@@ -120,6 +134,12 @@ Item {
         function onUnsetMaximized() { frame.maximized = false }
         function onSetFullscreen() { frame.fullscreen = true }
         function onUnsetFullscreen() { frame.fullscreen = false }
+        function onFullscreenChanged() {
+            // Qt moves the item on acknowledgement, after the compositor
+            // has already restored the Seven frame. Reapply its saved position.
+            if (!frame.toplevel.fullscreen && !frame.clientFrame)
+                Qt.callLater(frame.bindPosition)
+        }
     }
     TapHandler {
         acceptedButtons: Qt.AllButtons

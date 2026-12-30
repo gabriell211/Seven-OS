@@ -16,12 +16,12 @@ Transfer::Transfer(Catalog &catalog, Steam &steam)
             begin(m_catalog.currentId());
     });
     connect(&catalog, &Catalog::result, this, [this](const QString &op, bool ok, const QString &) {
-        if (m_id != "steam" && (op == "install" || op == "update")) finish(ok);
+        if (m_id != "steam" && (op == "install" || op == "update")) finish(ok, op == "install");
     });
     connect(&steam, &Steam::changed, this, [this] {
         const QString state = m_steam.state();
         if (state == "prepare") begin(QStringLiteral("steam"));
-        else if (m_id == "steam") finish(state == "ready");
+        else if (m_id == "steam") finish(state == "ready", true);
     });
 }
 
@@ -50,7 +50,7 @@ void Transfer::setAutoOpen(bool enabled)
     emit changed();
 }
 
-void Transfer::finish(bool success)
+void Transfer::finish(bool success, bool installation)
 {
     if (m_id.isEmpty()) return;
     // A complete byte count never implies success. Only the installer result does.
@@ -63,6 +63,21 @@ void Transfer::finish(bool success)
     m_autoOpen = m_cancelling = false;
     resetProgress();
     emit changed();
+    // Only a completed install may add a shortcut. Never recreate one the
+    // user deleted during a later update or a background catalog refresh.
+    if (success && installation) {
+        if (id == "steam") {
+            emit installed(id, QStringLiteral("Steam"));
+        } else {
+            for (const auto &item : m_catalog.apps()) {
+                const auto app = item.toMap();
+                if (app.value("id").toString() == id) {
+                    emit installed(id, app.value("title").toString());
+                    break;
+                }
+            }
+        }
+    }
     if (open) {
         QTimer::singleShot(0, this, [this, id] {
             if (id == "steam") m_steam.launch();

@@ -28,6 +28,26 @@ FocusScope {
     property date now: new Date()
     property string panel: ""
     property var activeFrame: null
+    // A transient dialog belongs to its fullscreen parent. An unrelated
+    // foreground app (Alt+Tab) still needs its own taskbar.
+    readonly property bool fullscreenActive: {
+        let frame = activeFrame
+        for (let depth = 0; frame && depth < frames.count; ++depth) {
+            if (frame.minimized || !frame.taskVisible) break
+            if (frame.fullscreen) return true
+            const owner = frame.toplevel && frame.toplevel.parentToplevel
+            if (!owner) break
+            frame = null
+            for (let i = 0; i < frames.count; ++i) {
+                const candidate = frames.itemAt(i)
+                if (candidate && candidate.toplevel === owner) {
+                    frame = candidate
+                    break
+                }
+            }
+        }
+        return false
+    }
     property int stacking: 0
     property int revision: 0
     property bool showingDesktop: false
@@ -50,6 +70,10 @@ FocusScope {
 
     function glyph(name) { return "qrc:/seven/icons/" + name + (light ? "-dark" : "") + ".svg" }
     function icon(key) {
+        if (String(key).startsWith("store:")) {
+            const artwork = typeof SevenIcons === "undefined" ? "" : SevenIcons.applicationIcon(key.slice(6))
+            return artwork || "qrc:/seven/icons/seven-store.svg"
+        }
         const name = catalog[key] || key === "seven-setup" ? key : String(key).startsWith("android:") ? "seven-android" : "seven"
         return "qrc:/seven/icons/" + name + ".svg"
     }
@@ -158,6 +182,13 @@ FocusScope {
     Shortcut { sequence: "Ctrl+Alt+B"; onActivated: SevenSystem.openBrowser("", true) }
     Shortcut { sequence: "Meta+Shift+B"; onActivated: SevenSystem.openPrivateBrowser() }
     Shortcut { sequence: "Meta+D"; onActivated: desk.showDesktop() }
+    // Keep F11 itself for the app, including web video and games.
+    Shortcut {
+        sequence: "Meta+F11"
+        autoRepeat: false
+        enabled: !desk.panel && !!desk.activeFrame && desk.activeFrame.taskVisible
+        onActivated: desk.activeFrame.fullscreen = !desk.activeFrame.fullscreen
+    }
     Shortcut { sequence: "Meta+G"; onActivated: desk.launch("seven-games") }
     Shortcut { sequence: "Meta+E"; onActivated: desk.launch("seven-files") }
     Shortcut { sequence: "Meta+I"; onActivated: desk.launch("seven-settings") }

@@ -29,7 +29,7 @@ Item {
         x: tray.x - 7
         width: tray.width + 14
     }
-    visible: !host.activeFrame || !host.activeFrame.fullscreen || host.panel !== ""
+    visible: !host.fullscreenActive
 
     AbstractButton {
         id: finder
@@ -85,7 +85,7 @@ Item {
             hoverEnabled: true
             Accessible.name: "Iniciar"
             ToolTip.text: "Iniciar"
-            ToolTip.visible: hovered
+            ToolTip.visible: bar.visible && hovered
             ToolTip.delay: 550
             onClicked: bar.host.toggle("start")
             background: Rectangle {
@@ -130,7 +130,7 @@ Item {
                 hoverEnabled: true
                 Accessible.name: frame ? frame.caption : bar.host.label(modelData.key)
                 ToolTip.text: Accessible.name
-                ToolTip.visible: hovered && !pressed && bar.host.panel !== "application"
+                ToolTip.visible: bar.visible && hovered && !pressed && bar.host.panel !== "application"
                 ToolTip.delay: 520
                 onClicked: {
                     if (!frame) bar.host.launch(modelData.key)

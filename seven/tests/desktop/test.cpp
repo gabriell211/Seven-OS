@@ -206,6 +206,14 @@ int main(int argc, char **argv)
     auto *feedback = window->findChild<QQuickItem *>("desktopNoticeText");
     auto *install = window->findChild<QQuickItem *>("startInstaller");
     CHECK(desk && bar && start && theme && search && apps && actions && install && notice && feedback);
+    // Both normal and Live sessions must start with icons, before any menu interaction.
+    CHECK(system.showShortcuts());
+    for (const auto *name : {"shortcut-seven-files", "shortcut-seven-browser", "shortcut-seven-settings"}) {
+        CHECK(QTest::qWaitFor([&] {
+            const auto *tile = findTile(desk, name);
+            return tile && tile->isVisible() && tile->width() > 0 && tile->height() > 0;
+        }, 1800));
+    }
     for (const auto &asset : {"wallpapers/aura.jpg", "icons/seven-games.svg", "wallpapers/laguna.jpg", "wallpapers/horizonte.jpg",
                               "wallpapers/aurora.svg", "icons/seven.svg", "icons/seven-settings.svg", "icons/seven-setup.svg",
                               "icons/seven-mail.svg", "icons/seven-android.svg"}) {
