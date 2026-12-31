@@ -7,5 +7,8 @@ A instalação nova apaga todos os dados do disco escolhido.
 Guia e resultados da prévia
 https://github.com/gabriell211/Seven-OS/releases/tag/aura-cloud-preview-0.4.5-fe04e2f
 
+Comparativo Live com Ubuntu e Mint, incluindo dados, método e kernel
+https://github.com/gabriell211/Seven-OS/tree/main/benchmarks/aura-0.4.5
+
 O kernel fica na raiz do repositório. Consulte COPYING e LICENSES para as
 licenças e seven/README.md para as instruções de compilação.

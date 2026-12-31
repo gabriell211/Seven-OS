@@ -1,6 +1,6 @@
 # Seven OS Aura
 
-**[Baixar a ISO 0.4.5 em ZIP · 1,58 GB][zip]** · [Guia de instalação][guia] · [Notas da versão][release] · [Resultados dos testes][testes]
+**[Baixar a ISO 0.4.5 em ZIP · 1,58 GB][zip]** · [Guia de instalação][guia] · [Notas da versão][release] · [Resultados dos testes][testes] · [Comparativo com Ubuntu e Mint](benchmarks/aura-0.4.5/)
 
 O Seven OS Aura é um sistema operacional para computadores x86-64 com área de trabalho em português do Brasil. A versão **0.4.5** é uma prévia de testes. Escolha **Seven OS Live** para experimentar o sistema antes de instalar.
 
@@ -63,6 +63,12 @@ O Seven OS verifica a integridade da base do sistema, montada em modo somente le
 | Jogos | A Epic abriu pela Seven Store. Easy Anti-Cheat e BattlEye dependem da integração de cada jogo. A proteção em partidas não foi testada. |
 
 O Seven Guard isolou uma biblioteca usada pelo FiveM Legacy e pelo RedM. A abertura desses clientes continua sem confirmação. O [relatório de testes][testes] também descreve as falhas do Battle.net e do Ubisoft Connect.
+
+## Comparativo com Ubuntu e Mint
+
+Na rodada Live emulada no Cloud, o **Seven OS Aura mostrou o painel primeiro**. A primeira captura com os controles visíveis ocorreu aos 135 s no Seven, 595 s no Mint e 1.095 s no Ubuntu. A coleta usou duas CPUs virtuais e 4 GiB por vez, com uma inicialização medida por imagem. O assistente do Ubuntu apresentou erro após a exibição do painel. Esses tempos não estimam a inicialização em um PC físico.
+
+[Resultados, capturas e dados brutos](benchmarks/aura-0.4.5/) · [Como repetir](benchmarks/aura-0.4.5/METODO.md) · [Configuração e origem do kernel](benchmarks/aura-0.4.5/kernel/)
 
 ## Código-fonte
 

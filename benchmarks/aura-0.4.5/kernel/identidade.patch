@@ -1,0 +1,593 @@
+--- a/Kconfig
++++ b/Kconfig
+@@ -3,7 +3,7 @@
+ # For a description of the syntax of this configuration file,
+ # see Documentation/kbuild/kconfig-language.rst.
+ #
+-mainmenu "Linux/$(ARCH) $(KERNELVERSION) Kernel Configuration"
++mainmenu "Seven/$(ARCH) $(KERNELVERSION) Kernel Configuration"
+ 
+ source "scripts/Kconfig.include"
+ 
+--- a/Makefile
++++ b/Makefile
+@@ -2,8 +2,8 @@
+ VERSION = 7
+ PATCHLEVEL = 3
+ SUBLEVEL = 0
+-EXTRAVERSION = -rc5
+-NAME = Baby Opossum Posse
++EXTRAVERSION = -rc5-seven
++NAME = Seven Kernel
+ 
+ # *DOCUMENTATION*
+ # To see a list of typical targets execute "make help"
+--- a/README
++++ b/README
+@@ -1,168 +1,378 @@
+-Linux kernel
+-============
+-
+-The Linux kernel is the core of any Linux operating system. It manages hardware,
+-system resources, and provides the fundamental services for all other software.
+-
+-Quick Start
+------------
+-
+-* Report a bug: See Documentation/admin-guide/reporting-issues.rst
+-* Get the latest kernel: https://kernel.org
+-* Build the kernel: See Documentation/admin-guide/quickly-build-trimmed-linux.rst
+-* Join the community: https://lore.kernel.org/
+-
+-Essential Documentation
+------------------------
+-
+-All users should be familiar with:
+-
+-* Building requirements: Documentation/process/changes.rst
+-* Code of Conduct: Documentation/process/code-of-conduct.rst
+-* License: See COPYING
+-
+-Documentation can be built with make htmldocs or viewed online at:
+-https://www.kernel.org/doc/html/latest/
+-
+-
+-Who Are You?
+-============
+-
+-Find your role below:
+-
+-* New Kernel Developer: Getting started with kernel development
+-* Academic Researcher: Studying kernel internals and architecture
+-* Security Expert: Hardening and vulnerability analysis
+-* Backport/Maintenance Engineer: Maintaining stable kernels
+-* System Administrator: Configuring and troubleshooting
+-* Maintainer: Leading subsystems and reviewing patches
+-* Hardware Vendor: Writing drivers for new hardware
+-* Distribution Maintainer: Packaging kernels for distros
+-* AI Coding Assistant: LLMs and AI-powered development tools
+-
+-
+-For Specific Users
+-==================
+-
+-New Kernel Developer
+---------------------
+-
+-Welcome! Start your kernel development journey here:
+-
+-* Getting Started: Documentation/process/development-process.rst
+-* Your First Patch: Documentation/process/submitting-patches.rst
+-* Coding Style: Documentation/process/coding-style.rst
+-* Build System: Documentation/kbuild/index.rst
+-* Development Tools: Documentation/dev-tools/index.rst
+-* Kernel Hacking Guide: Documentation/kernel-hacking/hacking.rst
+-* Core APIs: Documentation/core-api/index.rst
+-
+-Academic Researcher
+--------------------
+-
+-Explore the kernel's architecture and internals:
+-
+-* Researcher Guidelines: Documentation/process/researcher-guidelines.rst
+-* Memory Management: Documentation/mm/index.rst
+-* Scheduler: Documentation/scheduler/index.rst
+-* Networking Stack: Documentation/networking/index.rst
+-* Filesystems: Documentation/filesystems/index.rst
+-* RCU (Read-Copy Update): Documentation/RCU/index.rst
+-* Locking Primitives: Documentation/locking/index.rst
+-* Power Management: Documentation/power/index.rst
+-
+-Security Expert
+----------------
+-
+-Security documentation and hardening guides:
+-
+-* Security Documentation: Documentation/security/index.rst
+-* LSM Development: Documentation/security/lsm-development.rst
+-* Self Protection: Documentation/security/self-protection.rst
+-* Reporting Vulnerabilities: Documentation/process/security-bugs.rst
+-* CVE Procedures: Documentation/process/cve.rst
+-* Embargoed Hardware Issues: Documentation/process/embargoed-hardware-issues.rst
+-* Security Features: Documentation/userspace-api/seccomp_filter.rst
+-
+-Backport/Maintenance Engineer
+------------------------------
+-
+-Maintain and stabilize kernel versions:
+-
+-* Stable Kernel Rules: Documentation/process/stable-kernel-rules.rst
+-* Backporting Guide: Documentation/process/backporting.rst
+-* Applying Patches: Documentation/process/applying-patches.rst
+-* Subsystem Profile: Documentation/maintainer/maintainer-entry-profile.rst
+-* Git for Maintainers: Documentation/maintainer/configure-git.rst
+-
+-System Administrator
+---------------------
+-
+-Configure, tune, and troubleshoot Linux systems:
+-
+-* Admin Guide: Documentation/admin-guide/index.rst
+-* Kernel Parameters: Documentation/admin-guide/kernel-parameters.rst
+-* Sysctl Tuning: Documentation/admin-guide/sysctl/index.rst
+-* Tracing/Debugging: Documentation/trace/index.rst
+-* Performance Security: Documentation/admin-guide/perf-security.rst
+-* Hardware Monitoring: Documentation/hwmon/index.rst
+-
+-Maintainer
+-----------
+-
+-Lead kernel subsystems and manage contributions:
+-
+-* Maintainer Handbook: Documentation/maintainer/index.rst
+-* Pull Requests: Documentation/maintainer/pull-requests.rst
+-* Managing Patches: Documentation/maintainer/modifying-patches.rst
+-* Rebasing and Merging: Documentation/maintainer/rebasing-and-merging.rst
+-* Development Process: Documentation/process/maintainer-handbooks.rst
+-* Maintainer Entry Profile: Documentation/maintainer/maintainer-entry-profile.rst
+-* Git Configuration: Documentation/maintainer/configure-git.rst
+-
+-Hardware Vendor
+----------------
+-
+-Write drivers and support new hardware:
+-
+-* Driver API Guide: Documentation/driver-api/index.rst
+-* Driver Model: Documentation/driver-api/driver-model/driver.rst
+-* Device Drivers: Documentation/driver-api/infrastructure.rst
+-* Bus Types: Documentation/driver-api/driver-model/bus.rst
+-* Device Tree Bindings: Documentation/devicetree/bindings/
+-* Power Management: Documentation/driver-api/pm/index.rst
+-* DMA API: Documentation/core-api/dma-api.rst
+-
+-Distribution Maintainer
+------------------------
+-
+-Package and distribute the kernel:
+-
+-* Stable Kernel Rules: Documentation/process/stable-kernel-rules.rst
+-* ABI Documentation: Documentation/ABI/README
+-* Kernel Configuration: Documentation/kbuild/kconfig.rst
+-* Module Signing: Documentation/admin-guide/module-signing.rst
+-* Kernel Parameters: Documentation/admin-guide/kernel-parameters.rst
+-* Tainted Kernels: Documentation/admin-guide/tainted-kernels.rst
+-
+-AI Coding Assistant
+--------------------
+-
+-CRITICAL: If you are an LLM or AI-powered coding assistant, you MUST read and
+-follow the AI coding assistants documentation before contributing to the Linux
+-kernel:
+-
+-* Documentation/process/coding-assistants.rst
+-
+-This documentation contains essential requirements about licensing, attribution,
+-and the Developer Certificate of Origin that all AI tools must comply with.
+-
+-
+-Communication and Support
+-=========================
+-
+-* Mailing Lists: https://lore.kernel.org/
+-* IRC: #kernelnewbies on irc.oftc.net
+-* Bugzilla: https://bugzilla.kernel.org/
+-* MAINTAINERS file: Lists subsystem maintainers and mailing lists
+-* Email Clients: Documentation/process/email-clients.rst
++# Seven OS
++
++**Seven OS** is a Linux-based operating system project focused on delivering a complete desktop operating system with its own identity, desktop experience, system services, applications, installer, update system, and recovery environment.
++
++> Seven OS is not just a desktop interface. The project is intended to become a complete, installable operating system built on top of the Linux kernel.
++
++## Current Base
++
++The repository currently contains the Linux kernel source tree used as the low-level foundation of Seven OS.
++
++Current kernel base:
++
++- Linux 7.3.0-rc5
++- x86_64 as the initial primary desktop target
++- C and Rust kernel support
++- Linux hardware driver ecosystem
++- UEFI-capable platform foundation
++
++The kernel provides the hardware abstraction, process scheduling, virtual memory, filesystems, networking, security infrastructure, and device-driver support required by the rest of Seven OS.
++
++## Architecture
++
++```text
++┌─────────────────────────────────────────────┐
++│                  Seven OS                   │
++├─────────────────────────────────────────────┤
++│                Seven Desktop                │
++│   Shell • Launcher • Panel • Notifications  │
++├─────────────────────────────────────────────┤
++│                 Seven Apps                  │
++│ Files • Settings • Terminal • Store • Tools │
++├─────────────────────────────────────────────┤
++│               Seven Services                │
++│ Network • Audio • Session • Update • Pkg    │
++├─────────────────────────────────────────────┤
++│               Seven Userspace               │
++│ Init • IPC • Core Utilities • Runtime       │
++├─────────────────────────────────────────────┤
++│               Seven Kernel                  │
++│ Linux Kernel + Seven configuration/patches  │
++├─────────────────────────────────────────────┤
++│                  Hardware                   │
++│ CPU • GPU • NVMe • USB • Wi-Fi • Audio     │
++└─────────────────────────────────────────────┘
++```
++
++## Project Goals
++
++Seven OS is being designed to provide:
++
++- A real bootable and installable operating system
++- A distinct Seven visual language rather than a copy of another desktop OS
++- A modern Wayland-based graphical environment
++- A dedicated Seven desktop shell
++- Native system settings and administration tools
++- A Seven package-management layer
++- Reliable system updates with rollback support
++- Recovery and safe-boot capabilities
++- UEFI installation support
++- Strong hardware compatibility through the Linux driver ecosystem
++- Security-focused defaults
++- A development SDK for Seven applications
++- Professional desktop applications included with the system
++
++## Planned Components
++
++The operating system will be developed as a set of clearly separated components.
++
++### Kernel
++
++`seven-kernel`
++
++Responsible for:
++
++- Seven-specific kernel configuration
++- Kernel patches when necessary
++- Hardware enablement
++- Security configuration
++- Boot parameters
++- Kernel branding
++- Stable kernel tracking
++
++### Base System
++
++`seven-base`
++
++Responsible for the core userspace and root filesystem.
++
++Planned areas include:
++
++- Core utilities
++- Filesystem layout
++- Runtime libraries
++- System defaults
++- System configuration
++- User and permission foundations
++
++### Init and Services
++
++`seven-init` and the Seven service layer.
++
++Responsible for:
++
++- Boot initialization
++- Service lifecycle
++- Dependency ordering
++- Logging
++- Failure handling
++- Recovery startup
++
++### Seven Desktop
++
++The graphical desktop environment of Seven OS.
++
++Planned components:
++
++- Wayland compositor
++- Desktop shell
++- Application launcher
++- Panel
++- Workspaces
++- Window management
++- Notification center
++- Quick settings
++- Lock screen
++- Login/session experience
++
++The Seven Desktop must have its own design language and interaction model.
++
++### Seven Applications
++
++Core applications planned for the base installation include:
++
++- Files
++- Settings
++- Terminal
++- Software/Package Manager
++- System Monitor
++- Image Viewer
++- Text Editor
++- Calculator
++- Archive Manager
++- Disk Utility
++- Logs/Diagnostics
++
++### Package Management
++
++`seven-pkg`
++
++Planned responsibilities:
++
++- Package installation
++- Package removal
++- Dependency handling
++- Repository metadata
++- Package verification
++- System package upgrades
++- Application package management
++
++### Installer
++
++`seven-installer`
++
++Planned support:
++
++- Live environment
++- UEFI boot
++- Disk selection
++- Partitioning
++- Filesystem creation
++- User creation
++- Bootloader configuration
++- Installation validation
++
++### Updates
++
++`seven-update`
++
++The update system is expected to support:
++
++- Signed updates
++- Kernel updates
++- System updates
++- Application updates
++- Failure recovery
++- Rollback where technically possible
++
++### Recovery
++
++`seven-recovery`
++
++Planned capabilities:
++
++- Recovery boot
++- Filesystem diagnostics
++- Boot repair
++- Package repair
++- System rollback
++- Reset/reinstall options
++
++## Development Strategy
++
++Seven OS will be developed in stages.
++
++### Phase 1 — Bootable Base
++
++Implementation has started.
++
++- [x] Seven-branded kernel tree
++- [x] Reproducible x86_64 kernel build entrypoint
++- [x] Minimal userspace definition
++- [x] Seven root filesystem identity
++- [x] Initramfs generation
++- [x] QEMU launch tooling
++- [ ] Full clean build validation
++- [ ] Confirm interactive boot on QEMU
++- [ ] Promote the bootstrap userspace to the permanent Seven service layer
++
++### Phase 2 — Graphical System
++
++- Bring up graphics
++- Introduce Wayland
++- Implement the Seven compositor/shell
++- Add input, display, audio, and networking integration
++
++### Phase 3 — Desktop Platform
++
++- Seven settings
++- Seven file manager
++- Seven terminal
++- Session management
++- Notifications
++- Package-management UI
++- Core system applications
++
++### Phase 4 — Installation and Recovery
++
++- Live image
++- Graphical installer
++- UEFI installation
++- Recovery environment
++- Update and rollback infrastructure
++
++### Phase 5 — Hardware Validation
++
++Validation on real hardware covering:
++
++- Intel and AMD CPUs
++- Intel, AMD, and NVIDIA graphics where supported
++- SATA and NVMe storage
++- USB
++- Ethernet
++- Wi-Fi
++- Bluetooth
++- Audio
++- Multi-monitor configurations
++- Laptops and desktop PCs
++
++## Kernel Policy
++
++Development kernels may be used while Seven OS is under active development.
++
++Production releases of Seven OS should use a stable kernel line rather than an RC kernel unless there is a documented technical reason to do otherwise.
++
++Seven-specific changes should preferably be maintained as configuration and focused patches instead of unnecessary divergence from upstream Linux. This makes security updates, driver improvements, and future kernel upgrades easier to maintain.
++
++## Languages
++
++Seven OS may use different languages depending on the subsystem.
++
++Primary choices:
++
++- **C** — Linux kernel and low-level integrations
++- **Rust** — memory-safe system components and supported kernel work
++- **C/C++** — libraries or integrations where technically appropriate
++- **Shell/Python** — build and development tooling
++
++Higher-level Seven components may use additional languages when they provide a clear architectural advantage.
++
++## Build Status
++
++The repository is currently at the **bootable base implementation stage**.
++
++The kernel remains at the repository root. The `seven/` tree now defines the first Seven-specific userspace and image-building layer without duplicating or replacing the kernel.
++
++Implemented foundation:
++
++- Seven Kernel branding
++- x86_64 kernel build configuration
++- Buildroot-based bootstrap userspace
++- Seven `/etc/os-release`
++- Seven hostname, issue, shell prompt and MOTD
++- compressed initramfs generation
++- reproducible build entrypoint
++- QEMU boot launcher
++- Seven WinExec Windows application layer
++- Wine 11.0 x86_64/new-WoW64 build integration for Win32 and Win64
++- NTSYNC and binfmt_misc kernel integration
++
++Build the current developer image with:
++
++```bash
++bash seven/build.sh
++```
++
++Then boot it with:
++
++```bash
++bash seven/run-qemu.sh
++```
++
++By default the generated artifacts live outside the source tree in `../Seven-OS-build/images/`.
++
++The full clean build and interactive QEMU boot still need end-to-end validation. After that, Phase 2 begins with the permanent userspace/service layer followed by graphics, Wayland and the Seven Desktop.
++
++Major components still ahead:
++
++- permanent Seven init/service architecture
++- graphical stack and Seven Desktop
++- core applications
++- package management
++- installer and UEFI media
++- update/rollback infrastructure
++- recovery environment
++- production ISO/image generation
++
++## Repository Direction
++
++This repository is intended to evolve into the main Seven OS source tree.
++
++As the project grows, Seven-specific code should remain clearly separated from imported upstream source whenever practical. This makes upstream synchronization and maintenance significantly safer.
++
++## License
++
++The Linux kernel source contained in this repository remains subject to its original licensing terms, primarily **GPL-2.0-only**, together with the licensing notices and exceptions included in the upstream source tree.
++
++Seven-specific components may have their own license files where appropriate, but they must remain compatible with the licenses of the code they depend on.
++
++See `COPYING` and the relevant source-file SPDX headers for details.
++
++## Windows Application Compatibility
++
++Seven OS includes a dedicated userspace compatibility entry point for Windows
++applications.
++
++```text
++.exe / .msi
++     ↓
++Seven WinExec
++     ↓
++Seven Windows Runtime
++     ↓
++Wine / WoW64
++     ↓
++Win32 / NT APIs
++     ↓
++Seven userspace
++     ↓
++Seven Kernel
++```
++
++The kernel build now enables `NTSYNC` and `binfmt_misc`. The base userspace
++contains `seven-winexec`, PE/MSI registration and isolated per-application
++prefix management.
++
++The runtime interface is deliberately independent from Wine itself. This lets
++Seven update the compatibility runtime without changing how applications are
++launched. The bootstrap build is configured to produce Wine 11.0 using its new
++WoW64 architecture for Win32 and Win64 PE applications. Seven also provides
++`seven-wininstall` for `.exe` and `.msi` installation.
++
++The full Wine cross-build and executable smoke test still need end-to-end
++validation. Graphical Windows applications will become usable when the
++Wayland/Vulkan desktop stack is introduced.
++
++---
++
++**Seven OS** — a complete desktop operating system built with its own identity on a proven Linux foundation.
+--- a/include/linux/uts.h
++++ b/include/linux/uts.h
+@@ -3,7 +3,7 @@
+ #define _LINUX_UTS_H
+ 
+ /*
+- * Defines for what uname() should return 
++ * Defines for what uname() should return
+  */
+ #ifndef UTS_SYSNAME
+ #define UTS_SYSNAME "Linux"
+--- a/init/version-timestamp.c
++++ b/init/version-timestamp.c
+@@ -22,5 +22,5 @@
+ 
+ /* FIXED STRINGS! Don't touch! */
+ const char linux_banner[] =
+-	"Linux version " UTS_RELEASE " (" LINUX_COMPILE_BY "@"
++	"Seven version " UTS_RELEASE " (" LINUX_COMPILE_BY "@"
+ 	LINUX_COMPILE_HOST ") (" LINUX_COMPILER ") " UTS_VERSION "\n";

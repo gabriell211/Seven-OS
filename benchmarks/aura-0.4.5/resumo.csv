@@ -1,0 +1,4 @@
+sistema,anterior_s,desktop_s,ram_60_MiB,repouso_inicio_s,repouso_fim_s,cpu_ociosa_pct,ram_repouso_MiB,swap_max_MiB,partida_ms,cena_ms,pacote,discos
+ubuntu,1090.000,1095.024,1146.314,ND,ND,ND,ND,ND,0.213264,60.336,OK,OK
+mint,590.000,595.008,908.016,659.561,684.985,97.95,908.016,0.0,0.040587,16.781,OK,OK
+seven,130.000,135.006,1117.992,273.5,298.713,80.237,1341.611,0.0,0.036024,16.017,OK,OK

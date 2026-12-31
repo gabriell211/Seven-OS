@@ -1,0 +1,7 @@
+[Unit]
+Description=Coleta local da sessão de teste
+After=local-fs.target
+[Service]
+Type=simple
+ExecStart=/bin/sh /opt/bench/guest.sh
+RuntimeMaxSec=2400

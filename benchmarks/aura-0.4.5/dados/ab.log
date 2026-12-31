@@ -1,0 +1,14 @@
+test_ambiguous_or_inconsistent (__main__.UpdateTest.test_ambiguous_or_inconsistent) ... ok
+test_failed_unmount_does_not_remove_contents (__main__.UpdateTest.test_failed_unmount_does_not_remove_contents) ... ok
+test_firmware_enrollment (__main__.UpdateTest.test_firmware_enrollment) ... ok
+test_install_and_confirm (__main__.UpdateTest.test_install_and_confirm) ... ok
+test_interrupted_install (__main__.UpdateTest.test_interrupted_install) ... ok
+test_revert_keeps_known_good_slot (__main__.UpdateTest.test_revert_keeps_known_good_slot) ... ok
+test_signature_and_bounds (__main__.UpdateTest.test_signature_and_bounds) ... ok
+test_truncation_and_modified_content (__main__.UpdateTest.test_truncation_and_modified_content) ... ok
+
+----------------------------------------------------------------------
+Ran 8 tests in 0.191s
+
+OK
+A próxima partida usará o sistema A.

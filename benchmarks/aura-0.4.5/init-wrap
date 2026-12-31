@@ -1,0 +1,11 @@
+#!/bin/sh
+# Instrument only the in-memory copy, after the live overlay is mounted.
+export PATH=/bin:/sbin:/usr/bin:/usr/sbin
+while IFS= read -r line; do
+ case "$line" in
+   "exec switch_root /newroot "*) echo '/bin/sh /attach /newroot';;
+   "exec "*run-init*) echo '/bin/sh /attach "${rootmnt:-/root}"';;
+ esac
+ printf '%s\n' "$line"
+done < /init > /bench-original
+exec /bin/sh /bench-original "$@"

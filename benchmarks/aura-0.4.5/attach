@@ -1,0 +1,7 @@
+#!/bin/sh
+set -eu
+d="$1/opt/bench"
+u="$1/etc/systemd/system"
+mkdir -p "$d" "$u"
+cp /guest.sh /transaction.sh /graphics /partida "$d/"
+cp /bench.service "$u/"
