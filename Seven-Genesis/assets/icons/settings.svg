@@ -1,0 +1,35 @@
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" width="128" height="128" viewBox="0 0 128 128">
+<title>Configurações</title>
+<defs>
+<linearGradient id="case" x1=".2" y1="0" x2=".5" y2="1"><stop stop-color="#d9e2f1"/><stop offset=".44" stop-color="#8c98b1"/><stop offset="1" stop-color="#48536c"/></linearGradient>
+<linearGradient id="al" x1=".15" y1="0" x2=".62" y2="1"><stop stop-color="#fff"/><stop offset=".4" stop-color="#f6f9ff"/><stop offset=".68" stop-color="#a1abc1"/><stop offset=".91" stop-color="#dce2ef"/><stop offset="1" stop-color="#8f9ab7"/></linearGradient>
+<linearGradient id="core" x1="0" y1="0" x2=".8" y2="1"><stop stop-color="#202742"/><stop offset=".56" stop-color="#4e5973"/><stop offset="1" stop-color="#111831"/></linearGradient>
+<path id="tooth" d="M57 29L59 17Q64 15 69 17L71 29Z"/>
+<g id="ring">
+<use xlink:href="#tooth" transform="rotate(0 64 64)"/>
+<use xlink:href="#tooth" transform="rotate(30 64 64)"/>
+<use xlink:href="#tooth" transform="rotate(60 64 64)"/>
+<use xlink:href="#tooth" transform="rotate(90 64 64)"/>
+<use xlink:href="#tooth" transform="rotate(120 64 64)"/>
+<use xlink:href="#tooth" transform="rotate(150 64 64)"/>
+<use xlink:href="#tooth" transform="rotate(180 64 64)"/>
+<use xlink:href="#tooth" transform="rotate(210 64 64)"/>
+<use xlink:href="#tooth" transform="rotate(240 64 64)"/>
+<use xlink:href="#tooth" transform="rotate(270 64 64)"/>
+<use xlink:href="#tooth" transform="rotate(300 64 64)"/>
+<use xlink:href="#tooth" transform="rotate(330 64 64)"/>
+<circle cx="64" cy="64" r="38"/>
+</g>
+</defs>
+<rect x="3" y="4" width="122" height="122" rx="33" fill="#162340"/>
+<rect x="4" y="3" width="120" height="120" rx="32" fill="url(#case)" stroke="#dae4fa" stroke-width="2"/>
+<circle cx="64" cy="66" r="53" fill="#ffffff" opacity=".25"/>
+<circle cx="64" cy="64" r="51" fill="url(#core)" stroke="#25304d" stroke-width="2"/>
+<circle cx="64" cy="64" r="45" stroke="#8590ae" stroke-width="7" stroke-dasharray="1 4" fill="none"/>
+<use xlink:href="#ring" transform="translate(0 4)" fill="#050e25"/>
+<use xlink:href="#ring" fill="url(#al)"/>
+<circle cx="64" cy="64" r="32" fill="url(#case)"/>
+<circle cx="64" cy="64" r="29" fill="url(#al)"/>
+<circle cx="64" cy="64" r="19" fill="url(#core)" stroke="#f8fbff" stroke-width="3"/>
+<path d="M53 55H76L62 75H55L66 60H51Z" fill="#eef6ff"/>
+</svg>

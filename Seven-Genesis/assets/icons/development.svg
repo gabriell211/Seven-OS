@@ -1,0 +1,32 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 504 224">
+<title>Desenvolvimento</title>
+<defs>
+<linearGradient id="night" x1="0" x2=".7" y1="0" y2="1"><stop stop-color="#141a4a"/><stop offset=".53" stop-color="#6b43a2"/><stop offset="1" stop-color="#171532"/></linearGradient>
+<linearGradient id="editor" x2=".8" y2="1"><stop stop-color="#181936"/><stop offset="1" stop-color="#110e20"/></linearGradient>
+</defs>
+<rect width="504" height="224" fill="url(#night)"/>
+<g stroke="#9c85de" stroke-opacity=".4" fill="url(#editor)">
+<rect x="10" y="17" width="315" height="209" rx="8"/><rect x="331" y="17" width="164" height="209" rx="8"/>
+</g>
+<path d="M109 17V224 M110 42H325" stroke="#b4b6eb" opacity=".24"/>
+<g font-family="DejaVu Sans Mono" font-size="10" fill="#e6f6ff">
+<text x="21" y="38">src</text>
+<text x="33" y="57">genesis</text>
+<text x="47" y="74">boot.rs</text>
+<text x="47" y="91">main.rs</text>
+<text x="47" y="108">gpu.rs</text>
+<text x="31" y="125">Cargo.toml</text>
+<text x="120" y="34">main.rs   ×</text>
+<text x="122" y="65"><tspan fill="#e596f7">mod </tspan>desktop<tspan fill="#ffc780">;</tspan></text>
+<text x="122" y="93"><tspan fill="#f7a4dc">fn </tspan><tspan fill="#99daff">main</tspan>() {</text>
+<text x="144" y="110">desktop::<tspan fill="#7deede">start</tspan>();</text>
+<text x="122" y="127">}</text>
+<text x="345" y="42" fill="#6be4d5">~/genesis <tspan fill="#f899b8">git:(main)</tspan></text>
+<text x="345" y="63"><tspan fill="#80f7ba">&gt; </tspan>pwd</text>
+<text x="345" y="89"><tspan fill="#80f7ba">+ </tspan>/</text>
+<text x="345" y="106"><tspan fill="#80f7ba">+ </tspan>ls</text>
+</g>
+<path d="M22 49l4 4 4-4" stroke="white" fill="none"/>
+<path d="M37 69H42 M37 86H42 M37 103H42" stroke="#f4a860" stroke-width="5"/>
+<rect x="345" y="121" width="5" height="10" fill="#adfcea"/>
+</svg>

@@ -1,0 +1,16 @@
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" width="128" height="128" viewBox="0 0 128 128">
+<title>Disco pessoal</title>
+<defs>
+<linearGradient id="body" x1="0" y1="0" x2="1" y2="1"><stop offset="0.00" stop-color="#93e9ff"/><stop offset="0.50" stop-color="#34bcd1"/><stop offset="1.00" stop-color="#066a9a"/></linearGradient><linearGradient id="glaze" x2="0" y2="1"><stop stop-color="#fff" stop-opacity=".5"/><stop offset=".23" stop-color="#fff" stop-opacity=".04"/><stop offset=".7" stop-color="#fff" stop-opacity="0"/><stop offset="1" stop-color="#111331" stop-opacity=".3"/></linearGradient><path id="tile" d="M64 2 C85 2 100 2 110 9 C121 17 126 28 126 51 L126 77 C126 100 121 111 110 119 C100 126 85 126 64 126 C43 126 28 126 18 119 C7 111 2 100 2 77 L2 51 C2 28 7 17 18 9 C28 2 43 2 64 2Z"/><clipPath id="clip"><path d="M64 2 C85 2 100 2 110 9 C121 17 126 28 126 51 L126 77 C126 100 121 111 110 119 C100 126 85 126 64 126 C43 126 28 126 18 119 C7 111 2 100 2 77 L2 51 C2 28 7 17 18 9 C28 2 43 2 64 2Z"/></clipPath>
+<linearGradient id="steel" x2=".2" y2=".96"><stop stop-color="#fff"/><stop offset="1" stop-color="#add9f2"/></linearGradient>
+</defs>
+<use xlink:href="#tile" fill="url(#body)"/>
+<g clip-path="url(#clip)">
+<rect x="18" y="65" width="92" height="39" rx="13" fill="#0a5181"/>
+<path d="M18 71L28 37Q30 26 43 26H85Q98 26 100 37L110 71Z" fill="url(#steel)"/>
+<rect x="18" y="62" width="92" height="36" rx="12" fill="#eefaff"/>
+<rect x="26" y="71" width="76" height="18" rx="7" fill="#244071"/>
+<circle cx="90" cy="80" r="5" fill="#4affbe"/>
+<use xlink:href="#tile" fill="none" stroke="url(#glaze)" stroke-width="6"/></g>
+<use xlink:href="#tile" fill="none" stroke="#fff" stroke-width="1.4" opacity=".52"/>
+</svg>

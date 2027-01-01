@@ -1,0 +1,37 @@
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" width="128" height="128" viewBox="0 0 128 128">
+<title>Notas</title>
+<defs>
+<linearGradient id="body" x1="0" y1="0" x2="1" y2="1"><stop offset="0.00" stop-color="#fff6b6"/><stop offset="0.33" stop-color="#ffcc46"/><stop offset="0.67" stop-color="#ff9635"/><stop offset="1.00" stop-color="#e75523"/></linearGradient><linearGradient id="glaze" x2="0" y2="1"><stop stop-color="#fff" stop-opacity=".5"/><stop offset=".23" stop-color="#fff" stop-opacity=".04"/><stop offset=".7" stop-color="#fff" stop-opacity="0"/><stop offset="1" stop-color="#111331" stop-opacity=".3"/></linearGradient><path id="tile" d="M64 2 C85 2 100 2 110 9 C121 17 126 28 126 51 L126 77 C126 100 121 111 110 119 C100 126 85 126 64 126 C43 126 28 126 18 119 C7 111 2 100 2 77 L2 51 C2 28 7 17 18 9 C28 2 43 2 64 2Z"/><clipPath id="clip"><path d="M64 2 C85 2 100 2 110 9 C121 17 126 28 126 51 L126 77 C126 100 121 111 110 119 C100 126 85 126 64 126 C43 126 28 126 18 119 C7 111 2 100 2 77 L2 51 C2 28 7 17 18 9 C28 2 43 2 64 2Z"/></clipPath>
+<linearGradient id="paper" x2=".16" y2="1"><stop stop-color="#fff6d9"/><stop offset=".38" stop-color="#fff"/><stop offset="1" stop-color="#fff0ca"/></linearGradient>
+<linearGradient id="pencil" x2="1" y2="0">
+ <stop stop-color="#2838a3"/><stop offset=".35" stop-color="#247cee"/><stop offset=".54" stop-color="#76e8ff"/><stop offset=".85" stop-color="#3ca1f6"/><stop offset="1" stop-color="#1753b1"/>
+</linearGradient>
+<linearGradient id="ring" x2="1" y2="0">
+ <stop stop-color="#765129"/><stop offset=".36" stop-color="#fff1b7"/><stop offset=".63" stop-color="#e0a435"/><stop offset="1" stop-color="#4f342b"/>
+</linearGradient>
+<g id="loop">
+ <circle cx="0" cy="32" r="6.5" fill="#cb8a28"/>
+ <rect x="-4" y="14" width="8" height="21" rx="4" fill="url(#ring)" stroke="#96532b" stroke-width="1"/>
+</g>
+</defs>
+<use xlink:href="#tile" fill="url(#body)"/>
+<g clip-path="url(#clip)">
+<rect x="18" y="26" width="83" height="88" rx="13" fill="#b34110" opacity=".35"/>
+<rect x="18" y="23" width="83" height="87" rx="12" fill="#ffd768" stroke="#fff5b6" stroke-width="1.5"/>
+<path d="M18 34 Q18 22 30 22H87Q99 22 99 34V79L77 105H30Q18 105 18 93Z" fill="url(#paper)" stroke="#fff" stroke-width="2"/>
+<g stroke-linecap="round" stroke-width="5.5" fill="none">
+ <path d="M32 51H77" stroke="#cf7726"/><path d="M32 65H68M32 79H51" stroke="#f0b354"/>
+</g>
+<use xlink:href="#loop" x="34"/><use xlink:href="#loop" x="57"/><use xlink:href="#loop" x="80"/>
+<g transform="translate(102 41) rotate(34)">
+ <path d="M-10 6 Q-10 0 0 0 Q10 0 10 6 V60 L0 82 L-10 60Z" fill="#ad570b" opacity=".36" transform="translate(1 4)"/>
+ <path d="M-10 6 Q-10 0 0 0 Q10 0 10 6 V60 L0 80 L-10 60Z" fill="#f9d591" stroke="#ae591a" stroke-width="1"/>
+ <path d="M-10 13 H10V60 Q5 56 0 60 Q-5 56 -10 60Z" fill="url(#pencil)"/>
+ <path d="M-10 5 Q-10 -2 0 -2 Q10 -2 10 5 V11 H-10Z" fill="#fc6874"/>
+ <path d="M-8 4L-8 8" stroke="#ffbbb1" stroke-width="2.5" stroke-linecap="round"/>
+ <rect x="-11" y="10" width="22" height="7" rx="2" fill="#f3f9ff" stroke="#acb2bd" stroke-width="1"/>
+ <path d="M-5 70L0 80L5 70Z" fill="#293052"/>
+</g>
+<use xlink:href="#tile" fill="none" stroke="url(#glaze)" stroke-width="6"/></g>
+<use xlink:href="#tile" fill="none" stroke="#fff" stroke-width="1.4" opacity=".52"/>
+</svg>

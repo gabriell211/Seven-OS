@@ -1,0 +1,13 @@
+LIBRARY KERNEL32.dll
+EXPORTS
+    ExitProcess
+    OutputDebugStringA
+    GetStdHandle
+    SetLastError
+    GetLastError
+    WriteConsoleW
+    GetProcessHeap
+    HeapAlloc
+    HeapReAlloc
+    HeapSize
+    HeapFree

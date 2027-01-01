@@ -1,0 +1,30 @@
+[package]
+name = "seven-genesis"
+version = "0.1.0"
+edition = "2021"
+publish = false
+
+[features]
+laboratorio = []
+
+[profile.release]
+panic = "abort"
+opt-level = 2
+codegen-units = 1
+lto = true
+overflow-checks = true
+
+[profile.dev]
+panic = "abort"
+
+[dependencies]
+zeroize = { version = "1.9.2", default-features = false }
+ring = { version="0.17.14",default-features=false,features=["less-safe-getrandom-custom-or-rdrand"] }
+encoding_rs = { version = "=0.8.44", default-features = false, features = ["alloc"] }
+
+[target.'cfg(target_os = "none")'.dependencies]
+linked_list_allocator = "0.10.5"
+smoltcp = { version="0.14.0",default-features=false, features=["medium-ethernet","proto-ipv4","socket-tcp","socket-dns","socket-dhcpv4"] }
+rustls = { version="0.23",default-features=false,features=["ring","tls12"] }
+webpki-roots = {version="1",default-features=false}
+getrandom = {version="0.2",default-features=false, features=["rdrand"]}

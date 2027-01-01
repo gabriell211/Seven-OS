@@ -1,0 +1,566 @@
+Dataset genesis [ZPL], ID 51, cr_txg 1, 84.5K, 20 objects, rootbp DVA[0]=<0:28c00:200> DVA[1]=<0:1022a00:200> [L0 DMU objset] fletcher4 lzjb unencrypted LE contiguous unique double size=1000L/200P birth=7L/7P fill=20 cksum=0000001f7f3f77be:000008f3efe8efe9:000178e9a680155a:002dfcab4c0c6de2
+
+    ZIL header: claim_txg 0, claim_blk_seq 0, claim_lr_seq 0 replay_seq 0, flags 0x0
+
+	Block seqno 2, won't claim, DVA[0]=<0:25c00:3000> [L0 ZIL intent log] zilog2 uncompressed unencrypted LE contiguous unique single size=3000L/3000P birth=7L/7P fill=0 cksum=4f6e3477b4f56311:c5414a64213f74c5:0000000000000033:0000000000000002
+
+
+    Deadlist: 0 (0/0 comp), 1 entries
+
+    mintxg 0 -> obj 54: object 54, 0 blkptrs, 0
+
+
+    Object  lvl   iblk   dblk  dsize  dnsize  lsize   %full  type
+         0    6   128K    16K    51K     512    32K   31.25  DMU dnode (K=inherit) (Z=inherit=uncompressed)
+	dnode flags: USED_BYTES
+	dnode maxblkid: 1
+Indirect blocks:
+               0 L5      0:1fa00:1200 0:101c800:1200 20000L/1200P F=20 B=6/6 cksum=000002a9d527c655:000655563b45c890:096e7be4cf3d9477:7f89fd2ad3287f4a
+               0  L4     0:1e800:1200 0:101b600:1200 20000L/1200P F=20 B=6/6 cksum=000002ab5d7c4285:00065c271d249027:097da777177828a4:961175b11817f90c
+               0   L3    0:1d600:1200 0:101a400:1200 20000L/1200P F=20 B=6/6 cksum=000002accaa31938:00066280fbbbdea7:098bce55ee088418:ab1c0a177b17888f
+               0    L2   0:1c400:1200 0:1019200:1200 20000L/1200P F=20 B=6/6 cksum=000002ac68adf143:000663bc60653ea9:098ee7dabd595dfd:af9a431b592ab42c
+               0     L1  0:1b200:1200 0:1018000:1200 20000L/1200P F=20 B=6/6 cksum=000002af94fa3589:000649a7f3a63b14:094f7e030008e049:518f90f2028251e1
+               0      L0 0:1a600:800 0:1017400:800 4000L/800P F=15 B=6/6 cksum=000000959d90251c:00009d106b075987:00676c0d9d8b4bb9:3367c531d603852b
+            4000      L0 0:1ae00:400 0:1017c00:400 4000L/400P F=5 B=6/6 cksum=0000006f559b6d92:00002ebc0ac2d6c1:000db6b3158afb89:03302fd22fb9ab34
+
+		segment [0000000000000200, 0000000000002000) size 7.50K
+		segment [0000000000004000, 0000000000004a00) size 2.50K
+
+    Object  lvl   iblk   dblk  dsize  dnsize  lsize   %full  type
+        -1    1   128K    512     1K     512    512  100.00  ZFS user/group/project used (K=inherit) (Z=inherit=uncompressed)
+	dnode flags: USED_BYTES
+	dnode maxblkid: 0
+	microzap: 512 bytes, 1 entries
+
+		0 = 27648
+Indirect blocks:
+               0 L0 0:20e00:200 0:101dc00:200 200L/200P F=1 B=6/6 cksum=000000027ab1bed1:00000137e04602e5:00004d3cb25af98c:000cda63a77a4cc1
+
+		segment [0000000000000000, 0000000000000200) size   512
+
+    Object  lvl   iblk   dblk  dsize  dnsize  lsize   %full  type
+        -2    1   128K    512     1K     512    512  100.00  ZFS user/group/project used (K=inherit) (Z=inherit=uncompressed)
+	dnode flags: USED_BYTES
+	dnode maxblkid: 0
+	microzap: 512 bytes, 1 entries
+
+		0 = 27648
+Indirect blocks:
+               0 L0 0:21000:200 0:101de00:200 200L/200P F=1 B=6/6 cksum=000000027ab1acaf:00000137e03d1629:00004d3cb02440ea:000cda63490631c1
+
+		segment [0000000000000000, 0000000000000200) size   512
+
+    Object  lvl   iblk   dblk  dsize  dnsize  lsize   %full  type
+         1    1   128K     1K     1K     512     1K  100.00  ZFS master node (K=inherit) (Z=inherit=uncompressed)
+	dnode flags: USED_BYTES USERUSED_ACCOUNTED
+	dnode maxblkid: 0
+	microzap: 1024 bytes, 13 entries
+
+		normalization = 0
+		defaultuserquota = 0
+		utf8only = 0
+		defaultprojectquota = 0
+		defaultgroupobjquota = 0
+		casesensitivity = 0
+		defaultuserobjquota = 0
+		defaultgroupquota = 0
+		defaultprojectobjquota = 0
+		VERSION = 5
+		SA_ATTRS = 32
+		DELETE_QUEUE = 33
+		ROOT = 34
+Indirect blocks:
+               0 L0 0:0:200 0:1000000:200 400L/200P F=1 B=4/4 cksum=0000000de660037c:000005c5ee976ec1:00013a62e3b36920:002d9ad9606ea9e5
+
+		segment [0000000000000000, 0000000000000400) size    1K
+
+    Object  lvl   iblk   dblk  dsize  dnsize  lsize   %full  type
+         2    1   128K    512     1K     512    512  100.00  ZFS directory (K=inherit) (Z=inherit=uncompressed)
+                                               168   bonus  System attributes
+	dnode flags: USED_BYTES USERUSED_ACCOUNTED
+	dnode maxblkid: 0
+	path	/Pessoas
+	uid     0
+	gid     0
+	atime	Thu Dec 31 02:51:23 2026
+	mtime	Thu Dec 31 02:51:23 2026
+	ctime	Thu Dec 31 02:51:23 2026
+	crtime	Thu Dec 31 02:51:23 2026
+	gen	6
+	mode	40700
+	size	3
+	parent	34
+	links	3
+	pflags	40800000044
+	microzap: 512 bytes, 1 entries
+
+		Gabriel = 3 (type: Directory)
+Indirect blocks:
+               0 L0 0:1a400:200 0:1017200:200 200L/200P F=1 B=6/6 cksum=000000018c2e8b19:000000b227c76342:0000289f621f9e41:00064318b77bd670
+
+		segment [0000000000000000, 0000000000000200) size   512
+
+    Object  lvl   iblk   dblk  dsize  dnsize  lsize   %full  type
+         3    1   128K    512     1K     512    512  100.00  ZFS directory (K=inherit) (Z=inherit=uncompressed)
+                                               168   bonus  System attributes
+	dnode flags: USED_BYTES USERUSED_ACCOUNTED
+	dnode maxblkid: 0
+	path	/Pessoas/Gabriel
+	uid     0
+	gid     0
+	atime	Thu Dec 31 02:51:23 2026
+	mtime	Thu Dec 31 02:51:23 2026
+	ctime	Thu Dec 31 02:51:23 2026
+	crtime	Thu Dec 31 02:51:23 2026
+	gen	6
+	mode	40700
+	size	3
+	parent	2
+	links	3
+	pflags	40800000044
+	microzap: 512 bytes, 1 entries
+
+		Documentos = 4 (type: Directory)
+Indirect blocks:
+               0 L0 0:18c00:200 0:1016200:200 200L/200P F=1 B=6/6 cksum=000000020d9eeb7f:000000e85dbc0330:00003414b8e13cfd:0007e445220dabe8
+
+		segment [0000000000000000, 0000000000000200) size   512
+
+    Object  lvl   iblk   dblk  dsize  dnsize  lsize   %full  type
+         4    1   128K    512     1K     512    512  100.00  ZFS directory (K=inherit) (Z=inherit=uncompressed)
+                                               168   bonus  System attributes
+	dnode flags: USED_BYTES USERUSED_ACCOUNTED
+	dnode maxblkid: 0
+	path	/Pessoas/Gabriel/Documentos
+	uid     0
+	gid     0
+	atime	Thu Dec 31 02:51:23 2026
+	mtime	Thu Dec 31 02:51:23 2026
+	ctime	Thu Dec 31 02:51:23 2026
+	crtime	Thu Dec 31 02:51:23 2026
+	gen	6
+	mode	40700
+	size	3
+	parent	3
+	links	2
+	pflags	40800000044
+	microzap: 512 bytes, 1 entries
+
+		nota.txt = 5 (type: Regular File)
+Indirect blocks:
+               0 L0 0:1a200:200 0:1017000:200 200L/200P F=1 B=6/6 cksum=00000001e91ae84d:000000da29a4d696:000031506adfb179:00078849bf039e90
+
+		segment [0000000000000000, 0000000000000200) size   512
+
+    Object  lvl   iblk   dblk  dsize  dnsize  lsize   %full  type
+         5    1   128K    512    512     512    512  100.00  ZFS plain file (K=inherit) (Z=inherit=uncompressed)
+                                               168   bonus  System attributes
+	dnode flags: USED_BYTES USERUSED_ACCOUNTED
+	dnode maxblkid: 0
+	path	/Pessoas/Gabriel/Documentos/nota.txt
+	uid     0
+	gid     0
+	atime	Thu Dec 31 02:51:23 2026
+	mtime	Thu Dec 31 02:51:23 2026
+	ctime	Thu Dec 31 02:51:23 2026
+	crtime	Thu Dec 31 02:51:23 2026
+	gen	6
+	mode	100600
+	size	21
+	parent	4
+	links	1
+	pflags	40800000004
+Indirect blocks:
+               0 L0 0:1a000:200 200L/200P F=1 B=6/6 cksum=00000001ae66c0b5:000000d4d7179995:0000350c66d46621:0008e2798e799dc9
+
+		segment [0000000000000000, 0000000000000200) size   512
+
+    Object  lvl   iblk   dblk  dsize  dnsize  lsize   %full  type
+         6    1   128K    512     1K     512    512  100.00  ZFS directory (K=inherit) (Z=inherit=uncompressed)
+                                               168   bonus  System attributes
+	dnode flags: USED_BYTES USERUSED_ACCOUNTED
+	dnode maxblkid: 0
+	path	/Seven
+	uid     0
+	gid     0
+	atime	Thu Dec 31 02:51:23 2026
+	mtime	Thu Dec 31 02:51:23 2026
+	ctime	Thu Dec 31 02:51:23 2026
+	crtime	Thu Dec 31 02:51:23 2026
+	gen	6
+	mode	40700
+	size	8
+	parent	34
+	links	8
+	pflags	40800000044
+	microzap: 512 bytes, 6 entries
+
+		Nucleo = 9 (type: Directory)
+		Servicos = 7 (type: Directory)
+		Drivers = 10 (type: Directory)
+		Recursos = 8 (type: Directory)
+		Ajustes = 15 (type: Directory)
+		Aplicativos = 11 (type: Directory)
+Indirect blocks:
+               0 L0 0:19000:200 0:1016600:200 200L/200P F=1 B=6/6 cksum=00000007812d1af9:00000218cd3ba914:0000593a4c3c3c16:000b1fc5c7072444
+
+		segment [0000000000000000, 0000000000000200) size   512
+
+    Object  lvl   iblk   dblk  dsize  dnsize  lsize   %full  type
+         7    1   128K    512     1K     512    512  100.00  ZFS directory (K=inherit) (Z=inherit=uncompressed)
+                                               168   bonus  System attributes
+	dnode flags: USED_BYTES USERUSED_ACCOUNTED
+	dnode maxblkid: 0
+	path	/Seven/Servicos
+	uid     0
+	gid     0
+	atime	Thu Dec 31 02:51:23 2026
+	mtime	Thu Dec 31 02:51:23 2026
+	ctime	Thu Dec 31 02:51:23 2026
+	crtime	Thu Dec 31 02:51:23 2026
+	gen	6
+	mode	40700
+	size	2
+	parent	6
+	links	2
+	pflags	40800000044
+	microzap: 512 bytes, 0 entries
+
+Indirect blocks:
+               0 L0 0:18a00:200 0:1016000:200 200L/200P F=1 B=6/6 cksum=00000000857e0c72:00000042340a2022:0000108ba882f9ef:0002c73c15d49300
+
+		segment [0000000000000000, 0000000000000200) size   512
+
+    Object  lvl   iblk   dblk  dsize  dnsize  lsize   %full  type
+         8    1   128K    512     1K     512    512  100.00  ZFS directory (K=inherit) (Z=inherit=uncompressed)
+                                               168   bonus  System attributes
+	dnode flags: USED_BYTES USERUSED_ACCOUNTED
+	dnode maxblkid: 0
+	path	/Seven/Recursos
+	uid     0
+	gid     0
+	atime	Thu Dec 31 02:51:23 2026
+	mtime	Thu Dec 31 02:51:23 2026
+	ctime	Thu Dec 31 02:51:23 2026
+	crtime	Thu Dec 31 02:51:23 2026
+	gen	6
+	mode	40700
+	size	2
+	parent	6
+	links	2
+	pflags	40800000044
+	microzap: 512 bytes, 0 entries
+
+Indirect blocks:
+               0 L0 0:18800:200 0:1015e00:200 200L/200P F=1 B=6/6 cksum=00000000857e0494:00000042340640de:0000108ba78d1891:0002c73becd9ae00
+
+		segment [0000000000000000, 0000000000000200) size   512
+
+    Object  lvl   iblk   dblk  dsize  dnsize  lsize   %full  type
+         9    1   128K    512     1K     512    512  100.00  ZFS directory (K=inherit) (Z=inherit=uncompressed)
+                                               168   bonus  System attributes
+	dnode flags: USED_BYTES USERUSED_ACCOUNTED
+	dnode maxblkid: 0
+	path	/Seven/Nucleo
+	uid     0
+	gid     0
+	atime	Thu Dec 31 02:51:23 2026
+	mtime	Thu Dec 31 02:51:23 2026
+	ctime	Thu Dec 31 02:51:23 2026
+	crtime	Thu Dec 31 02:51:23 2026
+	gen	6
+	mode	40700
+	size	2
+	parent	6
+	links	2
+	pflags	40800000044
+	microzap: 512 bytes, 0 entries
+
+Indirect blocks:
+               0 L0 0:19a00:200 0:1016a00:200 200L/200P F=1 B=6/6 cksum=0000000085793856:0000004231a9ba5a:0000108b1199bad3:0002c722eef4b900
+
+		segment [0000000000000000, 0000000000000200) size   512
+
+    Object  lvl   iblk   dblk  dsize  dnsize  lsize   %full  type
+        10    1   128K    512     1K     512    512  100.00  ZFS directory (K=inherit) (Z=inherit=uncompressed)
+                                               168   bonus  System attributes
+	dnode flags: USED_BYTES USERUSED_ACCOUNTED
+	dnode maxblkid: 0
+	path	/Seven/Drivers
+	uid     0
+	gid     0
+	atime	Thu Dec 31 02:51:23 2026
+	mtime	Thu Dec 31 02:51:23 2026
+	ctime	Thu Dec 31 02:51:23 2026
+	crtime	Thu Dec 31 02:51:23 2026
+	gen	6
+	mode	40700
+	size	2
+	parent	6
+	links	2
+	pflags	40800000044
+	microzap: 512 bytes, 0 entries
+
+Indirect blocks:
+               0 L0 0:19e00:200 0:1016e00:200 200L/200P F=1 B=6/6 cksum=0000000085792028:00000042319dd3b6:0000108b0ea60525:0002c72271011c00
+
+		segment [0000000000000000, 0000000000000200) size   512
+
+    Object  lvl   iblk   dblk  dsize  dnsize  lsize   %full  type
+        11    1   128K    512     1K     512    512  100.00  ZFS directory (K=inherit) (Z=inherit=uncompressed)
+                                               168   bonus  System attributes
+	dnode flags: USED_BYTES USERUSED_ACCOUNTED
+	dnode maxblkid: 0
+	path	/Seven/Aplicativos
+	uid     0
+	gid     0
+	atime	Thu Dec 31 02:51:23 2026
+	mtime	Thu Dec 31 02:51:23 2026
+	ctime	Thu Dec 31 02:51:23 2026
+	crtime	Thu Dec 31 02:51:23 2026
+	gen	6
+	mode	40700
+	size	5
+	parent	6
+	links	2
+	pflags	40800000044
+	microzap: 512 bytes, 3 entries
+
+		teste.exe = 12 (type: Regular File)
+		teste.elf = 13 (type: Regular File)
+		teste.apk = 14 (type: Regular File)
+Indirect blocks:
+               0 L0 0:18e00:200 0:1016400:200 200L/200P F=1 B=6/6 cksum=00000003c23ce755:00000171b6c14cb7:000049cdc0c2f9ab:000a2f30d3df64fe
+
+		segment [0000000000000000, 0000000000000200) size   512
+
+    Object  lvl   iblk   dblk  dsize  dnsize  lsize   %full  type
+        12    1   128K     2K     2K     512     2K  100.00  ZFS plain file (K=inherit) (Z=inherit=uncompressed)
+                                               168   bonus  System attributes
+	dnode flags: USED_BYTES USERUSED_ACCOUNTED
+	dnode maxblkid: 0
+	path	/Seven/Aplicativos/teste.exe
+	uid     0
+	gid     0
+	atime	Thu Dec 31 02:51:23 2026
+	mtime	Thu Dec 31 02:51:23 2026
+	ctime	Thu Dec 31 02:51:23 2026
+	crtime	Thu Dec 31 02:51:23 2026
+	gen	6
+	mode	100600
+	size	2048
+	parent	11
+	links	1
+	pflags	40800000004
+Indirect blocks:
+               0 L0 0:18000:800 800L/800P F=1 B=6/6 cksum=0000006f1ed3ba5f:000058fa7fa21f1e:00291b6388857406:0f2976397377b3ef
+
+		segment [0000000000000000, 0000000000000800) size    2K
+
+    Object  lvl   iblk   dblk  dsize  dnsize  lsize   %full  type
+        13    1   128K  4.50K  4.50K     512  4.50K  100.00  ZFS plain file (K=inherit) (Z=inherit=uncompressed)
+                                               168   bonus  System attributes
+	dnode flags: USED_BYTES USERUSED_ACCOUNTED
+	dnode maxblkid: 0
+	path	/Seven/Aplicativos/teste.elf
+	uid     0
+	gid     0
+	atime	Thu Dec 31 02:51:23 2026
+	mtime	Thu Dec 31 02:51:23 2026
+	ctime	Thu Dec 31 02:51:23 2026
+	crtime	Thu Dec 31 02:51:23 2026
+	gen	6
+	mode	100600
+	size	4107
+	parent	11
+	links	1
+	pflags	40800000004
+Indirect blocks:
+               0 L0 0:16e00:1200 1200L/1200P F=1 B=6/6 cksum=00000001a9b21f2b:000005b00b2ffedf:000bf80853b08163:11485f976caa0d58
+
+		segment [0000000000000000, 0000000000001200) size 4.50K
+
+    Object  lvl   iblk   dblk  dsize  dnsize  lsize   %full  type
+        14    1   128K  1.50K  1.50K     512  1.50K  100.00  ZFS plain file (K=inherit) (Z=inherit=uncompressed)
+                                               168   bonus  System attributes
+	dnode flags: USED_BYTES USERUSED_ACCOUNTED
+	dnode maxblkid: 0
+	path	/Seven/Aplicativos/teste.apk
+	uid     0
+	gid     0
+	atime	Thu Dec 31 02:51:23 2026
+	mtime	Thu Dec 31 02:51:23 2026
+	ctime	Thu Dec 31 02:51:23 2026
+	crtime	Thu Dec 31 02:51:23 2026
+	gen	6
+	mode	100600
+	size	1358
+	parent	11
+	links	1
+	pflags	40800000004
+Indirect blocks:
+               0 L0 0:19400:600 600L/600P F=1 B=6/6 cksum=0000003372563960:00003237f5e5de9a:001b88f3c59adf44:0abb10e41ca10529
+
+		segment [0000000000000000, 0000000000000600) size 1.50K
+
+    Object  lvl   iblk   dblk  dsize  dnsize  lsize   %full  type
+        15    1   128K    512     1K     512    512  100.00  ZFS directory (K=inherit) (Z=inherit=uncompressed)
+                                               168   bonus  System attributes
+	dnode flags: USED_BYTES USERUSED_ACCOUNTED
+	dnode maxblkid: 0
+	path	/Seven/Ajustes
+	uid     0
+	gid     0
+	atime	Thu Dec 31 02:51:23 2026
+	mtime	Thu Dec 31 02:51:23 2026
+	ctime	Thu Dec 31 02:51:23 2026
+	crtime	Thu Dec 31 02:51:23 2026
+	gen	6
+	mode	40700
+	size	2
+	parent	6
+	links	2
+	pflags	40800000044
+	microzap: 512 bytes, 0 entries
+
+Indirect blocks:
+               0 L0 0:19c00:200 0:1016c00:200 200L/200P F=1 B=6/6 cksum=00000000857933e2:0000004231a78942:0000108b110e8d5f:0002c722d7c27b00
+
+		segment [0000000000000000, 0000000000000200) size   512
+
+    Object  lvl   iblk   dblk  dsize  dnsize  lsize   %full  type
+        32    1   128K    512     1K     512    512  100.00  SA master node (K=inherit) (Z=inherit=uncompressed)
+	dnode flags: USED_BYTES USERUSED_ACCOUNTED
+	dnode maxblkid: 0
+	microzap: 512 bytes, 2 entries
+
+		LAYOUTS = 36
+		REGISTRY = 35
+Indirect blocks:
+               0 L0 0:400:200 0:1000400:200 200L/200P F=1 B=4/4 cksum=00000001ed4fb240:000000d526c55825:00002f392fcf7d43:0007247c258a230e
+
+		segment [0000000000000000, 0000000000000200) size   512
+
+    Object  lvl   iblk   dblk  dsize  dnsize  lsize   %full  type
+        33    1   128K    512     1K     512    512  100.00  ZFS delete queue (K=inherit) (Z=inherit=uncompressed)
+	dnode flags: USED_BYTES USERUSED_ACCOUNTED
+	dnode maxblkid: 0
+	microzap: 512 bytes, 0 entries
+
+Indirect blocks:
+               0 L0 0:1600:200 0:1001600:200 200L/200P F=1 B=4/4 cksum=00000000be08b686:0000005e0849d5fa:00001772ce509503:0003edc262c3c100
+
+		segment [0000000000000000, 0000000000000200) size   512
+
+    Object  lvl   iblk   dblk  dsize  dnsize  lsize   %full  type
+        34    1   128K    512     1K     512    512  100.00  ZFS directory (K=inherit) (Z=inherit=uncompressed)
+                                               168   bonus  System attributes
+	dnode flags: USED_BYTES USERUSED_ACCOUNTED
+	dnode maxblkid: 0
+	path	/
+	uid     0
+	gid     0
+	atime	Thu Dec 31 02:51:23 2026
+	mtime	Thu Dec 31 02:51:23 2026
+	ctime	Thu Dec 31 02:51:23 2026
+	crtime	Thu Dec 31 02:51:23 2026
+	gen	4
+	mode	40755
+	size	4
+	parent	34
+	links	4
+	pflags	40800000144
+	microzap: 512 bytes, 2 entries
+
+		Seven = 6 (type: Directory)
+		Pessoas = 2 (type: Directory)
+Indirect blocks:
+               0 L0 0:19200:200 0:1016800:200 200L/200P F=1 B=6/6 cksum=000000026a8980cc:0000010abd2ac353:00003ac6d26fce89:0008d10c846aa1f6
+
+		segment [0000000000000000, 0000000000000200) size   512
+
+    Object  lvl   iblk   dblk  dsize  dnsize  lsize   %full  type
+        35    1   128K  1.50K     1K     512  1.50K  100.00  SA attr registration (K=inherit) (Z=inherit=uncompressed)
+	dnode flags: USED_BYTES USERUSED_ACCOUNTED
+	dnode maxblkid: 0
+	microzap: 1536 bytes, 22 entries
+
+		ZPL_MODE =  8000005 : [8:0:5]
+		ZPL_ATIME =  10000000 : [16:0:0]
+		ZPL_LINKS =  8000008 : [8:0:8]
+		ZPL_PAD =  2000000e : [32:0:14]
+		ZPL_SIZE =  8000006 : [8:0:6]
+		ZPL_DACL_ACES =  40013 : [0:4:19]
+		ZPL_GID =  800000d : [8:0:13]
+		ZPL_PROJID =  8000015 : [8:0:21]
+		ZPL_SYMLINK =  30011 : [0:3:17]
+		ZPL_FLAGS =  800000b : [8:0:11]
+		ZPL_PARENT =  8000007 : [8:0:7]
+		ZPL_GEN =  8000004 : [8:0:4]
+		ZPL_ZNODE_ACL =  5803000f : [88:3:15]
+		ZPL_RDEV =  800000a : [8:0:10]
+		ZPL_CTIME =  10000002 : [16:0:2]
+		ZPL_MTIME =  10000001 : [16:0:1]
+		ZPL_CRTIME =  10000003 : [16:0:3]
+		ZPL_DACL_COUNT =  8000010 : [8:0:16]
+		ZPL_XATTR =  8000009 : [8:0:9]
+		ZPL_SCANSTAMP =  20030012 : [32:3:18]
+		ZPL_UID =  800000c : [8:0:12]
+		ZPL_DXATTR =  30014 : [0:3:20]
+Indirect blocks:
+               0 L0 0:200:200 0:1000200:200 600L/200P F=1 B=4/4 cksum=00000012e317ebc2:000006cc83c7cd6b:00014d229e276ccc:002cb6c1d16e13b5
+
+		segment [0000000000000000, 0000000000000600) size 1.50K
+
+    Object  lvl   iblk   dblk  dsize  dnsize  lsize   %full  type
+        36    1   128K    16K     7K     512    32K  100.00  SA attr layouts (K=inherit) (Z=inherit=uncompressed)
+	dnode flags: USED_BYTES USERUSED_ACCOUNTED
+	dnode maxblkid: 1
+	Fat ZAP stats:
+		Pointer table:
+			1024 elements
+			zt_blk: 0
+			zt_numblks: 0
+			zt_shift: 10
+			zt_blks_copied: 0
+			zt_nextblk: 0
+		ZAP entries: 1
+		Leaf blocks: 1
+		Total blocks: 2
+		zap_block_type: 0x8000000000000001
+		zap_magic: 0x2f52ab2ab
+		zap_salt: 0x3e08af89
+		Leafs with 2^n pointers:
+			  9:      1 *
+		Blocks with n*5 entries:
+			  0:      1 *
+		Blocks n/10 full:
+			  1:      1 *
+		Entries with n chunks:
+			  4:      1 *
+		Buckets with n entries:
+			  0:    511 ****************************************
+			  1:      1 *
+
+		2 = [ 5  6  4  12  13  7  11  0  1  2  3  8  16  19 ]
+Indirect blocks:
+               0 L0 0:600:400 0:1000600:400 4000L/400P F=1 B=4/4 cksum=0000005f2749e24b:00003e3e01166bd9:00166b1de493cbcd:05c63e68a8709d2c
+            4000 L0 0:a00:a00 0:1000a00:a00 4000L/a00P F=1 B=4/4 cksum=000000a519a3fea9:0000e71c5cb22b3f:00bf2d293b82ab64:751866f8b4c96b68
+
+		segment [0000000000000000, 0000000000008000) size   32K
+
+    Dnode slots:
+	Total used:            20
+	Max used:              36
+	Percent empty:  44.444444
+
+
+    Deadlist: 0 (0/0 comp), 1 entries
+
+    mintxg 0 -> obj 50: object 50, 0 blkptrs, 0
+
+
+    Deadlist: 0 (0/0 comp), 0 entries
+
+Verified device_removal feature refcount of 0 is correct
+Verified indirect_refcount feature refcount of 0 is correct

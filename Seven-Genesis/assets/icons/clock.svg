@@ -1,0 +1,14 @@
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" width="128" height="128" viewBox="0 0 128 128">
+<title>Relógio</title>
+<defs>
+<linearGradient id="body" x1="0" y1="0" x2="1" y2="1"><stop offset="0.00" stop-color="#698cba"/><stop offset="0.50" stop-color="#303765"/><stop offset="1.00" stop-color="#0a1743"/></linearGradient><linearGradient id="glaze" x2="0" y2="1"><stop stop-color="#fff" stop-opacity=".5"/><stop offset=".23" stop-color="#fff" stop-opacity=".04"/><stop offset=".7" stop-color="#fff" stop-opacity="0"/><stop offset="1" stop-color="#111331" stop-opacity=".3"/></linearGradient><path id="tile" d="M64 2 C85 2 100 2 110 9 C121 17 126 28 126 51 L126 77 C126 100 121 111 110 119 C100 126 85 126 64 126 C43 126 28 126 18 119 C7 111 2 100 2 77 L2 51 C2 28 7 17 18 9 C28 2 43 2 64 2Z"/><clipPath id="clip"><path d="M64 2 C85 2 100 2 110 9 C121 17 126 28 126 51 L126 77 C126 100 121 111 110 119 C100 126 85 126 64 126 C43 126 28 126 18 119 C7 111 2 100 2 77 L2 51 C2 28 7 17 18 9 C28 2 43 2 64 2Z"/></clipPath>
+
+</defs>
+<use xlink:href="#tile" fill="url(#body)"/>
+<g clip-path="url(#clip)">
+<circle cx="64" cy="65" r="47" fill="#0b1424"/>
+<circle cx="64" cy="63" r="46" fill="#f5fcff"/>
+<g stroke-linecap="round" fill="none"><path d="M64 31V64L41 53" stroke="#242c59" stroke-width="9"/><path d="M59 68L90 40" stroke="#ff4d30" stroke-width="5.5"/></g><circle cx="64" cy="63" r="6" fill="#ff654c"/>
+<use xlink:href="#tile" fill="none" stroke="url(#glaze)" stroke-width="6"/></g>
+<use xlink:href="#tile" fill="none" stroke="#fff" stroke-width="1.4" opacity=".52"/>
+</svg>

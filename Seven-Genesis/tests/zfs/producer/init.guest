@@ -1,0 +1,43 @@
+#!/bin/sh
+# Somente como PID 1 da VM descartável preparada pelo gerador.
+[ "$$" = 1 ] && [ "${GENESIS_PRODUCER}" = 1 ] || exit 2
+export PATH=/bin:/sbin:/usr/bin:/usr/sbin
+/bin/busybox --install -s
+mount -t devtmpfs devtmpfs /dev
+mount -t proc proc /proc
+mount -t sysfs sysfs /sys
+ln -s /proc/self/fd /dev/fd
+echo 'root:x:0:0:root:/:/bin/sh' >/etc/passwd
+echo 'root:x:0:' >/etc/group
+finish() {
+  echo "GUEST_EXIT $?"
+  sync
+  poweroff -f
+  sleep 1
+}
+trap finish EXIT
+set -ex
+insmod /virtio_blk.ko
+ls -l /dev/vda
+mount -t tmpfs -o size=180m tmpfs /vdev
+truncate -s 128M /vdev/genesis.raw
+insmod /spl.ko
+insmod /zfs.ko
+zfs version
+zpool create -o version=28 -o ashift=9 -o cachefile=none -O mountpoint=legacy -O compression=off -O checksum=fletcher4 -O atime=off -O xattr=off genesis /vdev/genesis.raw
+mount.zfs -n genesis /mnt
+grep '^genesis /mnt zfs ' /proc/mounts
+cp -R /arquivos/* /mnt/
+find /mnt -print
+(cd /mnt;sha256sum -c /files.sha256)
+sync
+zpool sync genesis
+zpool status -P genesis
+zfs get compression,xattr,atime,checksum,mounted genesis
+zpool get ashift,version,cachefile genesis
+umount /mnt
+zpool export genesis
+dd if=/vdev/genesis.raw of=/dev/vda bs=1M
+sync
+sha256sum /vdev/genesis.raw /dev/vda
+echo ZFS_FIXTURE_OK

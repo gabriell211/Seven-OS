@@ -1,0 +1,22 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="28" height="28" viewBox="0 0 28 28">
+  <title>Espaços</title>
+  <defs>
+    <linearGradient id="base" x1=".4" y1="0" x2=".6" y2="1">
+      <stop stop-color="#B597FF"/>
+      <stop offset=".48" stop-color="#8D68FB"/>
+      <stop offset="1" stop-color="#6440E5"/>
+    </linearGradient>
+    <linearGradient id="rim" x2="0" y2="1">
+      <stop stop-color="#fff" stop-opacity=".48"/>
+      <stop offset=".45" stop-color="#fff" stop-opacity=".05"/>
+      <stop offset="1" stop-color="#140F3F" stop-opacity=".19"/>
+    </linearGradient>
+  </defs>
+  <rect y="1" width="28" height="26" rx="6.25" fill="url(#base)"/>
+  <rect x=".5" y="1.5" width="27" height="25" rx="5.75" fill="none" stroke="url(#rim)"/>
+  <g fill="none" stroke="#fff" stroke-width="2" stroke-linecap="round">
+    <path d="M5 15V8a2 2 0 0 1 2-2h10"/>
+    <rect x="9" y="10" width="14" height="12" rx="2"/>
+  </g>
+  <path d="M10 13h12" stroke="#fff" stroke-width="1.5"/>
+</svg>
