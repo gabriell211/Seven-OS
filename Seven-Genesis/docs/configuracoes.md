@@ -12,7 +12,7 @@ Clique em **Buscar ajustes** ou pressione a tecla de barra, digite parte do tít
 | --- | --- |
 | Visão geral | Abrir informações do sistema, ajustar o brilho da imagem, testar o [volume de saída](audio.md) com AC'97 e consultar o uso do espaço reservado à nota. A imagem é escurecida no compositor. Não há controle físico de retroiluminação. |
 | Sistema | Versão do protótipo, firmware, relógio, resolução, bloco de notas e estado do perfil. |
-| Rede e Bluetooth | Mostra a indisponibilidade das interfaces. O estado não simula nenhuma rede ou dispositivo conectado. |
+| Rede e Bluetooth | Exibe o endereço IPv4, o roteador e o DNS da RTL8139. A tecla D solicita a renovação por DHCP se a rede estiver livre. Bluetooth ainda indisponível. |
 | Dispositivos | Português do Brasil e teclado ABNT2 por padrão, com opção de teclado US. Identificação do mouse, vídeo, disco pessoal e saída de áudio. Clique na linha Áudio para testar o som quando houver placa compatível. |
 | Aparência | Escolher o espaço, o tema, uma das sete cores, um dos quatro fundos, a transparência das barras e a posição do Dock. |
 | Espaços | Alternar entre os espaços já criados na sessão. |
@@ -21,7 +21,20 @@ Clique em **Buscar ajustes** ou pressione a tecla de barra, digite parte do tít
 | Privacidade e segurança | Consultar os limites de proteção do protótipo. |
 | Atualizações | Conferir a versão local. Não há serviço de atualizações nem confirmação de que esta seja a versão mais recente. |
 
-**Gabriel** vem da referência visual e é o nome de exibição do perfil de demonstração. Não existe autenticação de contas. O acesso ao perfil é local na VM. A RAM usada pelo terminal é independente do armazenamento da nota.
+Em **F6 → U**, pressione **N** para alterar o nome da conta local. Enter salva e Esc cancela. O nome pode ser lido no disco e a alteração mantém o PIN. Há uma única conta. A tecla **P** mostra as pastas da raiz pessoal do espaço. Selecione uma linha para abrir a pasta em Arquivos.
+
+## Arquivos
+
+Abra **F2**. A seção Aplicativos mostra a base somente para leitura. A barra lateral abre a Lixeira e oferece atalhos para **Início** (H), **Mesa**, **Documentos**, **Downloads**, **Imagens**, **Música** e **Filmes** em uma sessão cadastrada. Alternar de lugar não move os dados. Para retornar aos aplicativos use A.
+
+- **Lista** ou **Grade** (V) muda a visualização. Espaço percorre as páginas.
+- Dentro da pasta pessoal, use **Nova pasta** (N), digite o nome e confirme com Enter ou cancele com Esc. O limite é de 16 bytes, sem espaços ou barras.
+- Um clique seleciona um item pessoal. Dois cliques ou Enter abrem a pasta ou uma prévia de texto. A seta de retorno ou Backspace sobe um nível.
+- O Terminal e Arquivos veem os mesmos itens no espaço atual e navegam independentemente. A árvore cabe em 15 itens, incluindo as seis pastas iniciais. Bloquear mantém a árvore. Sair da conta ou reiniciar descarta seu conteúdo. Ainda não existe sincronização entre espaços, pasta pública nem escrita dessas pastas em ZFS.
+
+As referências de interação são os guias da Apple sobre [pastas pessoais](https://support.apple.com/pt-br/guide/mac-help/mchlp1143/mac), [barra lateral](https://support.apple.com/pt-br/guide/mac-help/mchl83c9e8b8/mac) e [criação de pastas](https://support.apple.com/pt-br/guide/mac-help/mh26885/mac). A implementação e os controles visuais são do Genesis.
+
+Após `make iso`, rode `python3 -B tools/account_checks.py` e `python3 -B tools/folder_views.py` na mesma pasta de saída. O primeiro teste cria a conta, renomeia o perfil, abre a grade com o mouse, cria uma subpasta e testa o duplo clique e o retorno após reiniciar. O segundo muda apenas a resolução na configuração de vídeo de cada cópia temporária da GPT. As capturas com 800 × 600 e 1280 × 720 comparam grade e lista em temas claro e escuro. Os testes usam SeaBIOS e OVMF sem rede.
 
 ## Aparência
 

@@ -22,7 +22,6 @@ SIZE = LAB_MIB * MIB
 MARK = 1024 * SECTOR
 PARTIAL_END = 6 * MIB
 SCENARIOS = ('vazio', 'ocupado', 'retomada', 'divergente')
-FORMATS = ('elf', 'exe', 'apk')
 
 
 def sha(path):
@@ -308,21 +307,16 @@ def install(case, disk, folder, scenario, timeout):
 
 def restart(case, disk, folder, checksum):
     folder.mkdir(parents=True, exist_ok=True)
-    expected = [f'DUPLO {ext} retorno=42 texto=Ola do {ext.upper()}' for ext in FORMATS]
-    row = run(None, case, folder, expected, 'extra', disk=disk, disk_kind='zfs-virtio')
-    name = row['caso']
-    boot = (folder / (name + '.log')).read_text()
+    # O disco foi instalado sem perfil. Em modo somente leitura o
+    # cadastro é impossível e nenhum aplicativo pode ser iniciado.
+    row = run(None, case, folder, [], 'blocked', disk=disk, disk_kind='zfs-virtio',
+              script=lambda *_: None)
+    boot = (folder / (row['caso'] + '.log')).read_text()
     require('MIDIA instalador=false' in boot and 'INSTALADOR Menu' not in boot and
             'bytes_residentes_apps=0' in boot and 'etiquetas=4' in boot and 'ZFS abertura=' not in boot,
             boot)
-    log = (folder / (name + '-mouse.log')).read_text()
-    opened = re.findall(r'ZFS abertura=teste\.(\w+) bytes=(\d+) setores=(\d+)', log)
-    require(tuple(ext for ext, _, _ in opened) == FORMATS, log)
-    for ext, count, reads in opened:
-        require(int(count) > 0 and int(reads) > 0 and log.index('ZFS abertura=teste.' + ext)
-                < log.index('DUPLO ' + ext), log)
     require(sha(disk) == checksum, 'O reinício alterou o disco')
-    row.update(setores_ao_abrir={ext: int(n) for ext, _, n in opened}, disco_sha256=checksum)
+    row.update(cadastro_bloqueado=True, disco_sha256=checksum)
     return row
 
 

@@ -150,6 +150,21 @@ def exercise(iso, case, dest, public, rtc):
         pixels = desktop.tobytes()
         try:
             start = record.stat().st_size
+            if not public:
+                wait_network(record, 0, r"REDE ipv4=ativo\b", 30)
+                send_key(send, "f6")
+                expect(record, start, "JANELA Ajustes")
+                send_key(send, "2")
+                expect(record, start, "CONFIG pagina=2")
+                from desktop_checks import settle
+                settle(send, path, folder / "ethernet.png")
+                renew = record.stat().st_size
+                send_key(send, "d")
+                expect(record, renew, "REDE renovar DHCP")
+                wait_network(record, renew, r"REDE ipv4=ativo\b", 30)
+                send_key(send, "esc")
+                expect(record, renew, "FECHAR Ajustes")
+                start = record.stat().st_size
             send_key(send, "f9")
             expect(record, start, "JANELA Seven Orbit\n")
             expect(record, start, "PARTICULAS fim\n")

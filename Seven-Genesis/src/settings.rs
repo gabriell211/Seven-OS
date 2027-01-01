@@ -27,6 +27,12 @@ pub enum Adjustment {
 #[derive(Default)]
 pub struct Config {
     pub page: usize,
+    pub editing: bool,
+    pub rename: crate::personal::DisplayName,
+    pub caret: usize,
+    pub folder: Text<16>,
+    pub start: usize,
+    pub notice: &'static str,
     pub query: Text<18>,
     pub writing: bool,
     pub draft: Look,
@@ -139,6 +145,9 @@ impl Config {
         })
     }
     pub fn select(&mut self, index: usize) {
+        self.editing = false;
+        self.notice = "";
+        self.start = 0;
         self.page = index;
         self.query = Text::default();
         self.writing = false;
@@ -210,7 +219,84 @@ impl Desktop {
             self.cfg.draft.raised
         );
     }
+    pub fn network_details(&self) -> [Line; 3] {
+        #[cfg(not(test))]
+        if let Some(net) = &self.network {
+            return net.details();
+        }
+        core::array::from_fn(|_| Line::from("Indisponível"))
+    }
+    fn renew_address(&mut self) {
+        self.cfg.notice = "Sem adaptador";
+        #[cfg(not(test))]
+        if let Some(net) = self.network.as_mut() {
+            self.cfg.notice = if net.renew() {
+                ""
+            } else if net.busy() {
+                "Navegador em uso"
+            } else {
+                "Sem conexão"
+            };
+        }
+    }
+    fn begin_edit(&mut self) {
+        self.cfg.notice = "";
+        self.cfg.writing = false;
+        self.cfg.editing = true;
+        self.cfg.rename = self.user.name;
+        self.cfg.caret = self.cfg.rename.text().len();
+        self.cfg.folder = Text::default();
+    }
+    fn apply_edit(&mut self) {
+        if self.cfg.page == 11 {
+            match self.shell.fs.add_folder(self.cfg.folder.string()) {
+                Err(_) => {
+                    self.cfg.notice = "Nome inválido, repetido ou sem espaço";
+                    return;
+                }
+                Ok(()) => {
+                    self.cfg.start = (self.shell.fs.root_folders().count() - 1) / 3 * 3;
+                    self.cfg.notice = "Pasta criada nesta sessão";
+                    crate::log!("PASTA criada");
+                }
+            }
+        } else if self.cfg.page == 10 {
+            let next = self.cfg.rename.trimmed();
+            if !next.complete() {
+                self.cfg.notice = "Informe um nome";
+                return;
+            }
+            let old = self.user.name;
+            self.user.name = next;
+            if self.user.confirm_settings().is_err() {
+                self.user.name = old;
+                self.cfg.notice = "Não foi possível salvar";
+                return;
+            }
+            self.cfg.notice = "Nome salvo";
+            crate::log!("CONTA nome salvo");
+        }
+        self.cfg.editing = false;
+    }
     pub fn config_key(&mut self, key: u8) -> bool {
+        if self.cfg.editing {
+            match key {
+                10 | 13 => self.apply_edit(),
+                27 => {
+                    self.cfg.editing = false;
+                    self.cfg.notice = "";
+                }
+                _ => {
+                    self.cfg.notice = "";
+                    if self.cfg.page == 11 {
+                        self.cfg.folder.push(key);
+                    } else {
+                        self.cfg.rename.edit(&mut self.cfg.caret, key);
+                    }
+                }
+            }
+            return true;
+        }
         if self.cfg.writing {
             match key {
                 10 | 13 => {
@@ -256,6 +342,12 @@ impl Desktop {
             }
         }
         match key.to_ascii_lowercase() {
+            b'd' if self.cfg.page == 2 => self.renew_address(),
+            b'u' => self.cfg.select(10),
+            b'p' if self.cfg.page == 10 => self.cfg.select(11),
+            b'n' if self.cfg.page == 11 || (self.cfg.page == 10 && self.user.pin.is_some()) => {
+                self.begin_edit()
+            }
             b't' => self.setting(0),
             b'c' => self.setting(1),
             b'b' => self.setting(2),
@@ -334,6 +426,15 @@ impl Desktop {
     pub fn config_press(&mut self, pt: (i32, i32), sys: &System) {
         let l = Layout(self.windows.area(Ajustes));
         let hit = |r: Rect| r.hit(pt);
+        if self.cfg.editing {
+            if hit(l.row(1)) {
+                self.apply_edit();
+            } else if !hit(l.row(0)) {
+                self.cfg.editing = false;
+                self.cfg.notice = "";
+            }
+            return;
+        }
         self.cfg.writing = hit(l.search());
         if self.cfg.writing {
             return;
@@ -384,6 +485,32 @@ impl Desktop {
                     self.toggle_sound();
                 } else if hit(l.block(352, 405, 333, 67)) {
                     self.cfg.select(3);
+                }
+            }
+            2 if row == Some(5) => self.renew_address(),
+            10 if row == Some(0) && self.user.pin.is_some() => self.begin_edit(),
+            10 if row == Some(5) => self.cfg.select(11),
+            11 if row == Some(0) => self.begin_edit(),
+            11 if row == Some(1) => self.cfg.select(10),
+            11 if row == Some(5) => {
+                self.cfg.start = if self.cfg.start + 3 < self.shell.fs.root_folders().count() {
+                    self.cfg.start + 3
+                } else {
+                    0
+                };
+            }
+            11 => {
+                if let Some(i @ 2..=4) = row {
+                    let folder = self
+                        .shell
+                        .fs
+                        .root_folders()
+                        .nth(self.cfg.start + i - 2)
+                        .map(|n| alloc::format!("/{n}"));
+                    if let Some(name) = folder {
+                        self.tools.files.visit(&name);
+                        self.open(Arquivos, sys);
+                    }
                 }
             }
             10 if matches!(row, Some(3 | 4)) => self.session_action(row == Some(4)),

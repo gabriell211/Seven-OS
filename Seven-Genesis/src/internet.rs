@@ -60,6 +60,18 @@ impl Client {
         })
     }
 
+    pub fn details(&self) -> [crate::console::Line; 3] {
+        self.net.details()
+    }
+    pub fn renew(&mut self) -> bool {
+        if self.busy() || !self.net.linked() {
+            return false;
+        }
+        self.net.renew();
+        self.online = false;
+        crate::log!("REDE renovar DHCP");
+        true
+    }
     pub fn status(&self) -> &'static str {
         if self.online {
             "Ethernet · IPv4"

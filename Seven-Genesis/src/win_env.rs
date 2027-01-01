@@ -16,6 +16,7 @@ pub const ERROR: u64 = TEB + 0x68;
 const CMD_W: u64 = TEB + 2 * PAGE;
 const CMD_A: u64 = CMD_W + 2048;
 pub const PEB: u64 = TEB + 3 * PAGE;
+pub const VARS: u64 = PEB + 2 * PAGE;
 const PARAM: usize = 0x400;
 const PATH_W: usize = 0x900;
 const PATH_A: usize = 0xc00;
@@ -76,19 +77,23 @@ impl Strings {
         ] {
             mem.store(TEB + off, &val.to_le_bytes())?;
         }
+        mem.store(
+            VARS,
+            &wide("PROCESSOR_ARCHITECTURE=AMD64\0SystemDrive=C:\0"),
+        )?;
         mem.store(CMD_W, &wide(&self.command))?;
         mem.store(CMD_A, &ansi(&self.command))
     }
     pub fn metadata(&self, page: &mut [u8], base: u64) {
         // PEB, RTL_USER_PROCESS_PARAMETERS normalizado, caminho e ambiente
-        // vazio na mesma página de leitura. Sem inventar uma lista de DLLs.
+        // em página privada. Sem inventar uma lista de DLLs.
         for (off, val) in [
             (0x10, base),
             (0x20, PEB + PARAM as u64),
             (0x30, Heap::HANDLE),
             (PARAM + 0x28, 0x101),
             (PARAM + 0x30, 0x102),
-            (PARAM + 0x80, PEB + 0x880),
+            (PARAM + 0x80, VARS),
         ] {
             page[off..off + 8].copy_from_slice(&val.to_le_bytes());
         }
@@ -133,6 +138,15 @@ pub fn call(
     size: u32,
     error: &mut u32,
 ) -> Check<u64> {
+    if (Api::EnvGetA as u64..=Api::EnvExpandW as u64).contains(&api) {
+        return Ok(match variables(mem, api, handle, dst, size) {
+            Ok(n) => n,
+            Err(code) => {
+                *error = code;
+                0
+            }
+        });
+    }
     if api == Api::CmdA as u64 {
         return Ok(CMD_A);
     }
@@ -184,6 +198,142 @@ pub fn call(
     Ok(units as u64)
 }
 
+// O processo pode alterar toda a página pelo PEB. Validar o bloco completo
+// em cada chamada antes de usá-lo. Nenhuma variável vem do hospedeiro.
+type EnvResult<T> = Result<T, u32>;
+const INVALID: u32 = 87;
+const ACCESS: u32 = 998;
+const MISSING: u32 = 203;
+const LARGE: u32 = 206; // ERROR_FILENAME_EXCED_RANGE
+const UNITS: usize = PAGE as usize / 2;
+
+fn input(mem: &Space, ptr: u64, utf16: bool) -> EnvResult<String> {
+    if ptr == 0 {
+        return Err(INVALID);
+    }
+    let width = if utf16 { 2 } else { 1 };
+    let mut text = Vec::new();
+    for i in 0..UNITS {
+        let p = ptr.checked_add((i * width) as u64).ok_or(ACCESS)?;
+        let bytes = mem.read(p, width).map_err(|_| ACCESS)?;
+        let unit = u16::from(bytes[0]) | u16::from(*bytes.get(1).unwrap_or(&0)) << 8;
+        if unit == 0 {
+            return String::from_utf16(&text).map_err(|_| 1113u32);
+        }
+        text.push(unit);
+    }
+    Err(LARGE)
+}
+
+fn environment(mem: &Space) -> EnvResult<Vec<(String, String)>> {
+    let page = mem.read(VARS, PAGE as usize).map_err(|_| ACCESS)?;
+    let mut units = Vec::new();
+    let mut entries = Vec::new();
+    for pair in page.as_chunks::<2>().0 {
+        let unit = u16::from_le_bytes([pair[0], pair[1]]);
+        if unit != 0 {
+            units.push(unit);
+        } else if units.is_empty() {
+            return Ok(entries);
+        } else {
+            let entry = String::from_utf16(&units).map_err(|_| INVALID)?;
+            let (name, value) = entry.split_once('=').ok_or(INVALID)?;
+            if name.is_empty() || entries.len() >= 64 || lookup(&entries, name).is_some() {
+                return Err(INVALID);
+            }
+            entries.push((String::from(name), String::from(value)));
+            units.clear();
+        }
+    }
+    Err(INVALID)
+}
+
+fn lookup<'a>(entries: &'a [(String, String)], name: &str) -> Option<&'a str> {
+    entries
+        .iter()
+        .find(|(k, _)| k.eq_ignore_ascii_case(name))
+        .map(|(_, v)| v.as_str())
+}
+
+fn expand(entries: &[(String, String)], mut text: &str) -> EnvResult<String> {
+    let mut out = String::new();
+    while let Some(start) = text.find('%') {
+        let Some(end) = text[start + 1..].find('%').map(|n| n + start + 1) else {
+            break;
+        };
+        out.push_str(&text[..start]);
+        out.push_str(lookup(entries, &text[start + 1..end]).unwrap_or(&text[start..=end]));
+        if out.len() > UNITS * 3 {
+            return Err(LARGE);
+        }
+        text = &text[end + 1..];
+    }
+    out.push_str(text);
+    if out.encode_utf16().count() >= UNITS {
+        return Err(LARGE);
+    }
+    Ok(out)
+}
+
+fn variables(mem: &mut Space, api: u64, name: u64, ptr: u64, capacity: u32) -> EnvResult<u64> {
+    let wide_api = [Api::EnvGetW, Api::EnvSetW, Api::EnvExpandW]
+        .iter()
+        .any(|&n| api == n as u64);
+    let expanding = api == Api::EnvExpandA as u64 || api == Api::EnvExpandW as u64;
+    let key = input(mem, name, wide_api)?;
+    if !expanding && (key.is_empty() || key.contains('=')) {
+        return Err(INVALID);
+    }
+    let mut entries = environment(mem)?;
+    if api == Api::EnvSetA as u64 || api == Api::EnvSetW as u64 {
+        let existing = entries
+            .iter()
+            .position(|(k, _)| k.eq_ignore_ascii_case(&key));
+        if ptr == 0 {
+            entries.remove(existing.ok_or(MISSING)?);
+        } else {
+            let value = input(mem, ptr, wide_api)?;
+            if let Some(i) = existing {
+                entries[i].1 = value;
+            } else {
+                if entries.len() >= 64 {
+                    return Err(8);
+                }
+                entries.push((key, value));
+            }
+        }
+        entries.sort_by_cached_key(|(name, _)| name.to_ascii_uppercase());
+        let mut block = String::new();
+        for (k, v) in entries {
+            block.push_str(&k);
+            block.push('=');
+            block.push_str(&v);
+            block.push('\0');
+        }
+        let mut bytes = wide(&block);
+        if bytes.len() > PAGE as usize {
+            return Err(LARGE);
+        }
+        bytes.resize(PAGE as usize, 0);
+        mem.store(VARS, &bytes).map_err(|_| ACCESS)?;
+        return Ok(1);
+    }
+    let expanded;
+    let value = if expanding {
+        expanded = expand(&entries, &key)?;
+        &expanded
+    } else {
+        lookup(&entries, &key).ok_or(MISSING)?
+    };
+    let output = if wide_api { wide(value) } else { ansi(value) };
+    let size = (output.len() / if wide_api { 2 } else { 1 }) as u64;
+    if u64::from(capacity) < size {
+        return Ok(size);
+    }
+    mem.store(ptr, &output).map_err(|_| ACCESS)?;
+    Ok(if expanding { size } else { size - 1 })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -200,10 +350,51 @@ mod tests {
     }
 
     #[test]
+    fn variaveis_por_processo_sem_herdar_dados_ou_tocar_area_protegida() {
+        let mut mem = Space::create().unwrap();
+        let plan = crate::pe_loader::parse(C_EXE).unwrap();
+        mem.load_command(&plan, "A.exe", "").unwrap();
+        assert_eq!(word(&mem, word(&mem, PEB + 0x20) + 0x80), VARS);
+        mem.store(CMD_A, b"teste\0").unwrap();
+        mem.store(CMD_W, &wide("Teste")).unwrap();
+        let value = CMD_W + 64;
+        mem.store(value, &wide("São Paulo")).unwrap();
+        assert_eq!(
+            variables(&mut mem, Api::EnvSetW as u64, CMD_W, value, 0),
+            Ok(1)
+        );
+        let get = Api::EnvGetA as u64;
+        assert_eq!(variables(&mut mem, get, CMD_A, PEB, 1), Ok(10));
+        assert_eq!(variables(&mut mem, get, CMD_A, PEB, 10), Err(ACCESS));
+        assert_eq!(variables(&mut mem, get, CMD_A, u64::MAX, 10), Err(ACCESS));
+        assert_eq!(variables(&mut mem, get, CMD_A, 0, 0), Ok(10));
+        assert_eq!(variables(&mut mem, get, CMD_A, value, 10), Ok(9));
+        assert_eq!(mem.read(value, 10).unwrap(), ansi("São Paulo"));
+        mem.load_command(&plan, "B.exe", "").unwrap();
+        mem.store(CMD_A, b"teste\0").unwrap();
+        assert_eq!(variables(&mut mem, get, CMD_A, value, 10), Err(MISSING));
+    }
+
+    #[test]
+    fn ambiente_adulterado_e_expansao_limitada() {
+        let mut mem = Space::create().unwrap();
+        mem.load(&crate::pe_loader::parse(C_EXE).unwrap()).unwrap();
+        for data in ["a=1\0A=2\0", "sem separador\0", "=invalido\0"] {
+            mem.store(VARS, &wide(data)).unwrap();
+            assert_eq!(environment(&mem), Err(INVALID));
+        }
+        mem.store(VARS, &[1; PAGE as usize]).unwrap();
+        assert_eq!(environment(&mem), Err(INVALID));
+        let entries = [(String::from("a"), String::from("%b%"))];
+        assert_eq!(expand(&entries, "%A%/%c%/fim%").unwrap(), "%b%/%c%/fim%");
+        assert_eq!(expand(&entries, &"%a%".repeat(700)), Err(LARGE));
+    }
+
+    #[test]
     fn ambiente_do_exe_em_c_com_espacos_e_argumentos() {
         let mut mem = Space::create().unwrap();
         let plan = crate::pe_loader::parse(C_EXE).unwrap();
-        assert_eq!(plan.patches.iter().flatten().count(), 13);
+        assert_eq!(plan.patches.iter().flatten().count(), 19);
         let sp = mem
             .load_command(&plan, "Meu app.exe", r#""São Paulo" 7"#)
             .unwrap();

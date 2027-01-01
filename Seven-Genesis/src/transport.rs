@@ -118,6 +118,30 @@ fn valid_name(host: &str) -> bool {
 }
 
 impl Net {
+    pub fn renew(&mut self) {
+        self.sockets.get_mut::<dhcpv4::Socket>(self.dhcp).reset();
+        self.configure(None);
+    }
+
+    pub fn details(&self) -> [crate::console::Line; 3] {
+        use crate::console::Line;
+        let Some(lease) = self.lease else {
+            return core::array::from_fn(|_| Line::from("Indisponível"));
+        };
+        [
+            Line::format(format_args!("{}", lease.address)),
+            lease.router.map_or_else(
+                || Line::from("Ausente"),
+                |ip| Line::format(format_args!("{ip}")),
+            ),
+            if lease.count > 0 {
+                Line::format(format_args!("{}", lease.servers[0]))
+            } else {
+                Line::from("Ausente")
+            },
+        ]
+    }
+
     pub fn linked(&self) -> bool {
         self.device.link()
     }

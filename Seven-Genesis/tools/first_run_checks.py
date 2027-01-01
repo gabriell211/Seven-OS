@@ -12,7 +12,7 @@ import time
 import zlib
 
 from check import CASES, OUT, compare, digest, require, run
-from console_checks import changed, expect, send_key
+from console_checks import changed, expect, mouse, send_key
 from desktop_checks import settle
 from personal_disk import GPT_SIZE, gpt_marker
 from seven_disk import MIB, SECTOR
@@ -312,6 +312,20 @@ def boot(case, disk, output, phase):
                         'A escolha de contraste não foi aplicada à sessão')
             else:
                 key('esc', 'FECHAR Ajustes')
+            if phase == 'reinicio':
+                # Abrir a partir da instalação com perfil já autenticado, sem CD.
+                # O teste de mouse exige seis cliques e verifica os três retornos.
+                offset = record.stat().st_size
+                mouse(send, record, path, folder / 'aplicativos.png',
+                      desktop.tobytes(), [], initial.size)
+                trace = public_log(record, offset).decode(errors='replace')
+                for ext in ('elf', 'exe', 'apk'):
+                    source = f'ZFS abertura=teste.{ext} '
+                    result = f'DUPLO {ext} retorno=42 texto=Ola do {ext.upper()}'
+                    require(trace.count(source) == trace.count(result) == 1
+                            and trace.index(source) < trace.index(result),
+                            f'Faltou a execução de {ext} a partir da base instalada')
+                system['duplos_cliques'] = 3
             send('stop')
             stats['fim'] = written()
             require(stats['fim'] - stats['inicio'] == (3 * SECTOR if first else 0),

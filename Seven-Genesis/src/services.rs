@@ -254,7 +254,7 @@ impl Console {
                 self.output = body;
                 Dialog(title, body)
             }
-            n if (Api::CmdA as u64..=Api::FileNameW as u64).contains(&n) => {
+            n if (Api::CmdA as u64..=Api::EnvExpandW as u64).contains(&n) => {
                 Return(env::call(memory, n, a, b, c as u32, &mut last_error)?)
             }
             _ => Return(crate::win_abi::system(

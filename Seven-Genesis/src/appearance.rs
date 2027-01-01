@@ -246,10 +246,44 @@ impl Desktop {
         let (w, h) = self.bounds();
         let res = Line::format(format_args!("{w} × {h}"));
         let profile = Line::format(format_args!(
-            "{} de 960 bytes",
-            self.user.note.string().len()
+            "{} de {} bytes",
+            self.user.note.string().len(),
+            self.user.note_limit()
         ));
+        let cfg = &self.cfg;
+        let net = self.network_details();
+        let folder = |i| {
+            self.shell
+                .fs
+                .root_folders()
+                .nth(cfg.start + i)
+                .map_or(("", ""), |name| (name, "Abrir em Arquivos  >"))
+        };
         let rows: [(&str, &str); 6] = match page {
+            10 | 11 if cfg.editing => [
+                if page == 10 {
+                    ("Nome", cfg.rename.text())
+                } else {
+                    ("Pasta", cfg.folder.string())
+                },
+                ("Salvar", "Enter"),
+                ("Cancelar", "Esc"),
+                ("", ""),
+                ("", ""),
+                (cfg.notice, ""),
+            ],
+            11 => [
+                ("Nova pasta", "N"),
+                ("Voltar ao perfil", "<"),
+                folder(0),
+                folder(1),
+                folder(2),
+                if self.shell.fs.root_folders().count() > 3 {
+                    ("Mais pastas", ">")
+                } else {
+                    ("Temporárias", cfg.notice)
+                },
+            ],
             1 => [
                 ("Seven OS Genesis", "0.1.0"),
                 ("Inicialização", sys.firmware),
@@ -259,12 +293,19 @@ impl Desktop {
                 ("Ajustes", self.user.settings_status()),
             ],
             2 => [
-                ("Wi-Fi", "Sem adaptador"),
-                ("Bluetooth", "Indisponível"),
-                ("Conexão de rede", self.net_status()),
-                ("", ""),
-                ("", ""),
-                ("", ""),
+                ("Conexão", self.net_status()),
+                ("IPv4", net[0].text()),
+                ("Roteador", net[1].text()),
+                ("DNS", net[2].text()),
+                ("Wi-Fi e Bluetooth", "Indisponíveis"),
+                (
+                    "Renovar DHCP",
+                    if cfg.notice.is_empty() {
+                        "D"
+                    } else {
+                        cfg.notice
+                    },
+                ),
             ],
             3 => [
                 ("Teclado ABNT2", "B"),
@@ -306,12 +347,12 @@ impl Desktop {
                 ("", ""),
             ],
             10 if self.user.pin.is_some() => [
-                ("Perfil local", self.user.profile_name()),
+                ("Editar nome · N", self.user.profile_name()),
                 ("Notas", self.user.status()),
                 ("Autenticação", "PIN de 4 dígitos"),
                 ("Bloquear tela", "Super + L"),
                 ("Encerrar sessão", "Ctrl + Alt + Del"),
-                ("", ""),
+                ("Pastas da sessão", "P"),
             ],
             10 => [
                 ("Perfil local", self.user.profile_name()),
@@ -319,7 +360,7 @@ impl Desktop {
                 ("Autenticação", "Indisponível"),
                 ("", ""),
                 ("", ""),
-                ("", ""),
+                ("Pastas da sessão", "P"),
             ],
             _ => [("", ""); 6],
         };
@@ -375,7 +416,7 @@ impl Desktop {
                     r.x + 17
                 };
                 c.text(x, y - 9, Bold, p.ink, name);
-                let value = if page == 10 && i == 0 {
+                let value = if matches!(page, 2 | 10 | 11) {
                     browser_ui::fit(Small, value, r.right() - x - Bold.width(name) - 32)
                 } else {
                     value

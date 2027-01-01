@@ -332,7 +332,9 @@ pub extern "C" fn genesis_boot() -> ! {
     user.add_target(alternate);
     let mut first = false;
     if installed && !cfg!(feature = "laboratorio") {
-        if let Some(boot::Installed::Gpt(id, _)) = source {
+        if legacy {
+            first = user.legacy_start();
+        } else if let Some(boot::Installed::Gpt(id, _)) = source {
             user.disk_id = id;
             if let Some((dev, intact)) = machine {
                 first = user.machine(dev, intact);

@@ -69,6 +69,7 @@ seguir a ordem dos descritores e não sobrepor os metadados.
 | `USER32.dll` | `MessageBoxW` | `Api::MessageW` |
 | `KERNEL32.dll` | `GetProcessHeap`, `HeapAlloc`, `HeapFree`, `HeapSize`, `HeapReAlloc` | [Heap do processo](../src/win_heap.rs) |
 | `KERNEL32.dll` | `GetCurrentThreadId`, `GetCurrentProcess`, `GetCurrentThread`, `GetProcessId`, `GetThreadId` | [Identificadores locais](../src/win_abi.rs) |
+| `KERNEL32.dll` | `GetEnvironmentVariableA/W`, `SetEnvironmentVariableA/W`, `ExpandEnvironmentStringsA/W` | [Variáveis privadas do processo](windows.md#variáveis-de-ambiente) |
 | `KERNEL32.dll` | `GetCommandLineA`, `GetCommandLineW` | [Argumentos do processo](windows.md#ambiente-do-processo) |
 | `KERNEL32.dll` | `GetModuleHandleA`, `GetModuleHandleW`, `GetModuleFileNameA`, `GetModuleFileNameW` | [Executável principal](windows.md#ambiente-do-processo) |
 | `KERNEL32.dll` | `GetTickCount`, `GetTickCount64`, `GetSystemTimeAsFileTime`, `QueryPerformanceCounter`, `QueryPerformanceFrequency` | [Relógios](../src/win_abi.rs) |

@@ -10,7 +10,7 @@ Só então a interface mostra o retorno **1**.
 
 A entrada de um EXE usa a [convenção de chamadas x64](../src/process.rs). O código de máquina do programa executa diretamente na CPU virtual com privilégio de usuário. O [mapeador](../src/address.rs) liga os símbolos importados a rotinas curtas do próprio Genesis. Elas salvam RCX em R10 antes de `SYSCALL`. O kernel recebe os demais argumentos em RDX, R8 e R9, ou na pilha do processo após os 32 bytes reservados pela ABI. O retorno passa por RAX. Os executáveis de teste não abrem outro programa para realizar essa tradução.
 
-O perfil de aplicativo oferece 33 nomes de função, com as restrições descritas aqui e na [tabela de importações](pe-carga.md). O perfil separado [Windows Native](drivers.md) permite outras quatro chamadas para dois diagnósticos próprios. O Genesis não implementa os números de chamadas de sistema do Windows NT. Binários que ignoram a tabela de importação e tentam usar serviços NT diretamente não têm esse suporte.
+O perfil de aplicativo oferece 39 nomes de função, com as restrições descritas aqui e na [tabela de importações](pe-carga.md). O perfil separado [Windows Native](drivers.md) permite outras quatro chamadas para dois diagnósticos próprios. O Genesis não implementa os números de chamadas de sistema do Windows NT. Binários que ignoram a tabela de importação e tentam usar serviços NT diretamente não têm esse suporte.
 
 ### Ambiente do processo
 
@@ -23,7 +23,15 @@ O [mapeador do ambiente](../src/win_env.rs) cria uma estrutura de thread (TEB), 
 | GS + 0x60 e 0x68 | Ponteiro para o PEB e último erro da thread |
 | PEB + 0x10, 0x20 e 0x30 | Base do EXE, parâmetros e identificador de heap |
 
-O TEB e a linha de comando são graváveis. O kernel consulta o último erro no endereço fixo do TEB. O PEB e os descritores de parâmetros são somente leitura. As funções de módulo consultam apenas o executável principal, por nome ou caminho virtual. Por exemplo, `C:\AMBIENTE.EXE` identifica um EXE do catálogo sem conceder acesso a arquivos. Os nomes ignoram diferenças de caixa em ASCII. A variante W usa UTF-16 e a variante A cobre caracteres latinos de um byte. A lista de DLLs, a leitura do registro e as variáveis de ambiente do Windows continuam ausentes.
+O TEB e a linha de comando são graváveis. O kernel consulta o último erro no endereço fixo do TEB. O PEB e os descritores de parâmetros são somente leitura. As funções de módulo consultam apenas o executável principal, por nome ou caminho virtual. Por exemplo, `C:\AMBIENTE.EXE` identifica um EXE do catálogo sem conceder acesso a arquivos. Os nomes ignoram diferenças de caixa em ASCII. A variante W usa UTF-16 e a variante A cobre caracteres latinos de um byte. A lista de DLLs e a leitura do registro continuam ausentes.
+
+### Variáveis de ambiente
+
+Cada processo recebe uma página privada de 4 KiB, gravável e sem permissão de execução. O bloco UTF-16 apontado por `ProcessParameters.Environment` começa com `PROCESSOR_ARCHITECTURE=AMD64` e `SystemDrive=C:`. Nenhuma variável do hospedeiro é importada. A unidade é virtual.
+
+As variantes A e W de `GetEnvironmentVariable`, `SetEnvironmentVariable` e `ExpandEnvironmentStrings` consultam o mesmo bloco. Os nomes ignoram diferenças de caixa ASCII. As funções A usam o subconjunto latino de um byte e as W usam UTF-16 válido. Há espaço para até 64 entradas, incluindo as iniciais, dentro da página. A expansão preserva referências desconhecidas e não reinterpreta o valor inserido. Entradas e saídas ficam limitadas a 2.047 unidades. Ponteiros inválidos, registros duplicados e blocos sem terminador são recusados.
+
+A prova em C consulta o bloco pelo PEB, cria uma variável, confere o tamanho com destino curto, expande um valor com acentos, exclui a variável e confere o erro 203. Os testes do núcleo também verificam a troca de processo e recusam gravações na página protegida do PEB.
 
 O [teste por duplo clique](../tools/win_env_checks.py) lê GS diretamente, valida o cabeçalho do processo, compara os identificadores e testa uma saída curta com sentinela. A [prova pelo terminal](../tools/win_args_checks.py) compara as variantes A e W e confirma o reinício do último erro. Ambas executam código em C no nível de privilégio 3 da CPU virtual.
 

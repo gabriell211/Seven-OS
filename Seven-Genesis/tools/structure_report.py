@@ -26,7 +26,7 @@ def interaction(iso, template, installed):
         return data['testes']
 
     counts = {key: Counter() for key in ('dois-discos', 'reinicio', 'reinicio_duplo',
-                                          'clones', 'cliques-iniciais', 'energia', 'entrada', 'cadastro', 'sessao')}
+                                          'clones', 'cliques-iniciais', 'energia', 'entrada', 'cadastro', 'sessao', 'cadastro-bloqueado', 'contas', 'pastas-visuais')}
     targets = cases('dois-discos')
     require(Counter((r['firmware'], r['cenario']) for r in targets)
             == {(f, s): 1 for f in installed for s in ('vazio', 'divergente')},
@@ -73,6 +73,20 @@ def interaction(iso, template, installed):
         counts['entrada'][fw] += 1
         counts['cliques-iniciais'][fw] += 1
         counts['energia'][fw] += power['inicializacoes']
+    views = cases('pastas-visuais')
+    for size in ('800x600', '1280x720'):
+        pair = [row for row in views if row['resolucao'] == size]
+        require(len(pair) == 2 and {r['firmware'] for r in pair} == {'BIOS', 'UEFI'}
+                and all(r['resultado'] == 'OK' for r in pair)
+                and pair[0]['telas'] == pair[1]['telas'] and len(set(pair[0]['telas'].values())) == 4,
+                f'Capturas de Arquivos incompletas em {size}')
+    counts['pastas-visuais'].update(r['firmware'] for r in views)
+    for row in cases('contas'):
+        require(row['resultado'] == 'OK', 'Erro de gerenciamento do perfil')
+        counts['contas'][row['firmware']] += 1
+    for row in cases('cadastro-bloqueado'):
+        require(row['resultado'] == 'OK', 'Sessão sem cadastro liberada')
+        counts['cadastro-bloqueado'][row['firmware']] += 1
     for row in cases('sessoes'):
         first, session = row['cadastro'], row['sessao']
         fw = session['firmware']
@@ -83,7 +97,7 @@ def interaction(iso, template, installed):
         counts['cadastro'][fw] += 1
         counts['sessao'][fw] += 1
     for key, count in counts.items():
-        n = 2 if key in ('dois-discos', 'energia') else 1
+        n = 2 if key in ('dois-discos', 'energia', 'contas', 'pastas-visuais') else 1
         require(count == {'BIOS': n, 'UEFI': n}, f'Firmware ausente em {key}')
     return counts
 
@@ -179,6 +193,7 @@ def main():
         require(setup['resultado'] == 'OK' and setup['bytes_gravados'] > 0
                 and setup['firmware'] == first['firmware']
                 and setup['depois_sha256'] == installed[first['firmware']] == item['antes']['sha256']
+                and second['duplos_cliques'] == 3
                 and item['leitura']['disco'] == second['disco']
                 and item['recuperado']['disco'] == item['interrupcao']
                 and item['interrupcao']['setores_alterados'] == [1025, 1026, 1029]
@@ -218,7 +233,7 @@ def main():
     for key, count in interaction(iso, plan['sha256'], installed).items():
         boot.update(count)
         verified[key] = count
-    require(boot == {'BIOS':42, 'UEFI':42}, 'Contagem final divergente')
+    require(boot == {'BIOS':47, 'UEFI':47}, 'Contagem final divergente')
     marks = brand_checks.verify(OUT)
     (OUT/'marca.json').write_text(json.dumps(marks, ensure_ascii=False, indent=2)+'\n')
     summary = dict(marcas_verificadas=len(marks), arquivos=hashes, arquivos_na_iso=paths,

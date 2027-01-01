@@ -209,9 +209,9 @@ def main():
             return [
                 check_media(case, output),
                 check_media(case, output, disk),
-                restart(case, disk, write=True, dest=output),
+                restart(case, disk, write=True, dest=output, account=True),
                 check_media(case, output, disk, installed=True),
-                restart(case, disk, dest=output),
+                restart(case, disk, dest=output, account=True),
             ]
 
         with ThreadPoolExecutor(max_workers=2) as pool:

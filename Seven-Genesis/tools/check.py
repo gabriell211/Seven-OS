@@ -280,13 +280,15 @@ def run(iso, case, output, extra, profile, disk=None, *, resolution=(1024,768), 
                 inicio = 'INSTALADOR Menu' if profile == 'setup' else f'RELOGIO {rtc[11:16]}'
                 if clones:
                     inicio = 'INSTALADOR origem ambigua'
-                elif anonymous or dual_boot:
+                elif anonymous or dual_boot or profile in ('first-run', 'restored'):
                     inicio = 'PRIMEIRO etapa=boas-vindas' if profile == 'first-run' else 'PRIMEIRO restaurado '
+                if profile == 'blocked':
+                    inicio = 'PRIMEIRO preferencias invalidas, entrada bloqueada'
                 devices = sum((edu, driver == 'virtio-gpu', attached, dual and not clones, via_virtio,
                                has_audio, network is not None))
                 tests = [inicio, f'BOOT x86_64 {fw}', 'MEM pool=', f'VIDEO {driver} {mode}',
                          f'vinculadas={devices}\n']
-                if anonymous and profile == 'restored':
+                if profile in ('restored', 'blocked'):
                     require(inicio in log and 'PRIMEIRO etapa=desbloqueio' in log
                             and log.index(inicio) < log.index('PRIMEIRO etapa=desbloqueio')
                             and not any(s in log for s in ('RELOGIO ', 'PRIMEIRO desbloqueado',

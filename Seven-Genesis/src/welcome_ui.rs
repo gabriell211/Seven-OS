@@ -261,6 +261,34 @@ impl Desktop {
             glacier::panel(c, r);
         }
         c.glass(rect(form.divider(), r.y + 44, 1, r.h - 88), 0, edge, 128);
+        if self.user.blocked {
+            let area = form.orb();
+            drive_art::drive(c, area.cx(), area.y + area.h / 2, area.w * 4 / 5);
+            let field = form.field(Field::Name);
+            let line = |y| rect(field.x, r.y + y * r.h / 512, field.w, 48);
+            glacier::center(c, line(85), "Entrada indisponível", 36, WHITE, true);
+            let ink = if self.user.contrast { WHITE } else { 0xc5d7f3 };
+            for (i, text) in [
+                "Não foi possível abrir o perfil.",
+                "Confira se o disco está íntegro.",
+                "O primeiro acesso exige um disco",
+                "com permissão de gravação.",
+            ]
+            .iter()
+            .enumerate()
+            {
+                glacier::center(c, line(164 + i as i32 * 37), text, 18, ink, false);
+            }
+            glacier::center(
+                c,
+                line(358),
+                "A sessão continua bloqueada.",
+                18,
+                active,
+                true,
+            );
+            return;
+        }
         orb(c, form, wizard);
         let first = form.field(Field::Language);
         let title = match wizard.step {

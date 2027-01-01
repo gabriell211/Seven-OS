@@ -4,5 +4,5 @@ from check import OUT
 from win_checks import SOURCE, suite
 
 if __name__ == "__main__":
-    suite([("ambiente", 42, "Ambiente Win64 válido", 16)], OUT / "win64-ambiente",
+    suite([("ambiente", 42, "Ambiente Win64 válido", 26)], OUT / "win64-ambiente",
           "build.py", source=SOURCE / "env")

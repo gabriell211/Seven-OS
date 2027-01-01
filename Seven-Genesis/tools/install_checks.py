@@ -77,7 +77,33 @@ def install(case, disk, label, dest=DEST):
     return info
 
 
-def restart(case,disk,write=False,dest=DEST):
+def enter(send, record, write):
+    from first_run_checks import type_pin, require_locked, wait_pin
+    def submit(event):
+        offset = record.stat().st_size
+        send_key(send, 'ret')
+        wait_pin(record, offset, event)
+    if write:
+        submit('PRIMEIRO etapa=regiao')
+        for key in 'seven':
+            send_key(send, key)
+        submit('PRIMEIRO etapa=pin')
+        type_pin(send)
+        send_key(send, 'tab')
+        type_pin(send)
+        submit('PRIMEIRO etapa=acessibilidade')
+        submit('PRIMEIRO etapa=aparencia')
+        submit('PRIMEIRO etapa=resumo')
+        require_locked(record)
+        submit('PRIMEIRO salvo')
+    else:
+        require_locked(record)
+        type_pin(send)
+        submit('PRIMEIRO desbloqueado')
+    expect(record, 0, 'RELOGIO ')
+
+
+def restart(case,disk,write=False,dest=DEST,*,account=False):
     name=case[0].lower() + ('-sem-cd' if write else '-reabrir')
     folder=dest/name
     folder.mkdir(parents=True,exist_ok=True)
@@ -86,15 +112,18 @@ def restart(case,disk,write=False,dest=DEST):
     def test(send,tty,record,path,png,original):
         expect(record,0,'MIDIA instalador=false')
         start=record.stat().st_size
+        if account:
+            enter(send,record,write)
+            original = settle(send,path,folder/'mesa.png')
         if write:
             expect(record,0,'PERFIL lido bytes=0')
             send_key(send,'f4')
             for key in 'sete':
                 send_key(send,key)
             save_keys(send)
-            expect(record,start,'PERFIL salvo bytes=13')
+            expect(record,start,'PERFIL salvo bytes=141' if account else 'PERFIL salvo bytes=13')
         else:
-            expect(record,0,'PERFIL lido bytes=13')
+            expect(record,0,'PERFIL lido bytes=141' if account else 'PERFIL lido bytes=13')
             send_key(send,'f4')
         settle(send,path,folder/'notas.png')
         send_key(send,'esc')
@@ -105,11 +134,19 @@ def restart(case,disk,write=False,dest=DEST):
         require('INSTALADOR' not in log and 'PANIC' not in log and 'ERRO' not in log,log)
         (folder/'interacao.log').write_text(log,encoding='utf-8')
 
-    info=run(None,case,folder,[],'normal',personal=disk,attached=True,script=test)
+    profile = ('first-run' if write else 'restored') if account else 'normal'
+    info=run(None,case,folder,[],profile,personal=disk,attached=True,script=test)
     actual=disk.read_bytes()
     require(old[:PROFILE.start]==actual[:PROFILE.start] and old[PROFILE.stop:]==actual[PROFILE.stop:],
             'Abertura de Notas alterou o sistema')
-    if write:
+    if write and account:
+        import hashlib
+        from first_run_checks import PIN, ITERATIONS
+        body = actual[1029*512:1029*512+141]
+        require(body[:8] == b'S7PREF03' and body[136:] == b'\0sete'
+                and body[104:136] == hashlib.pbkdf2_hmac('sha256', PIN.encode(), body[88:104], ITERATIONS),
+                'Nota ou PIN ausente no perfil legado')
+    elif write:
         require(actual[1026*512:1026*512+13]==b'GNS-UI01\x04sete','Dados pessoais divergentes')
     else:
         require(actual==old,'Leitura gravou dados')

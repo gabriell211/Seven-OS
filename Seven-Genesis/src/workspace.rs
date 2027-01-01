@@ -76,7 +76,7 @@ impl App {
     fn initial(self, w: i32, h: i32) -> Rect {
         let (width, height, dx, dy) = match self {
             Busca => (480, 386, 0, -35),
-            Arquivos => (542, 344, -88, -33),
+            Arquivos => (722, 432, -58, 11),
             Terminal => (586, 410, -42, 16),
             Notas => (472, 365, -85, 20),
             Calculadora => (294, 384, 190, -5),
@@ -316,7 +316,7 @@ pub fn search_row(r: Rect, i: usize) -> Rect {
     rect(r.x + 18, r.y + 103 + i as i32 * h, r.w - 36, h - 3)
 }
 pub fn file_row(r: Rect, i: usize) -> Rect {
-    rect(r.x + 18, r.y + 85 + i as i32 * 60, r.w - 36, 55)
+    rect(r.x + 182, r.y + 95 + i as i32 * 60, r.w - 200, 55)
 }
 pub fn page_button(r: Rect) -> Rect {
     rect(r.right() - 155, r.bottom() - 54, 135, 35)

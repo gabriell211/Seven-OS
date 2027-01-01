@@ -135,6 +135,7 @@ impl Desktop {
                 );
             }
             self.active = index;
+            self.prepare_home();
             self.windows.top_dock(self.look().raised);
             self.reset_config();
             if index == 1 && !self.developed {

@@ -329,7 +329,9 @@ impl Desktop {
         if cfg.entries().next().is_none() {
             c.text(first.x + 9, first.y + 7, Small, p.sub, "Nenhum ajuste");
         }
-        let title = if cfg.page == 10 {
+        let title = if cfg.page == 11 {
+            "Pastas da sessão"
+        } else if cfg.page == 10 {
             "Perfil local"
         } else if cfg.gallery {
             "Papéis de parede"
@@ -451,8 +453,9 @@ impl Desktop {
         let y = r.y + r.h / 3;
         c.text(r.x + 58, y - 9, Bold, p.ink, "Armazenamento");
         let value = Line::format(format_args!(
-            "Notas   {} de 960 bytes",
-            self.user.note.string().len()
+            "Notas   {} de {} bytes",
+            self.user.note.string().len(),
+            self.user.note_limit()
         ));
         let text = value.text();
         c.text(
@@ -468,7 +471,12 @@ impl Desktop {
         let used = self.user.note.string().len() as i32;
         if used != 0 {
             c.flat(
-                rect(base.x, base.y, (used * base.w / 960).max(4), 8),
+                rect(
+                    base.x,
+                    base.y,
+                    (used * base.w / self.user.note_limit() as i32).max(4),
+                    8,
+                ),
                 4,
                 BLUE,
             );

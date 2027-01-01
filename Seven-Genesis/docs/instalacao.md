@@ -64,9 +64,11 @@ O [assistente](../src/welcome.rs) aparece quando a inicialização vem da instal
 5. Em **Aparência**, selecione Escuro, Claro ou Automático. A seleção inicial vale para todos os espaços.
 6. Confira o resumo e clique em **Concluir**. A gravação das escolhas só começa nessa confirmação. Se falhar, o assistente mantém o resumo e oferece nova tentativa. Após o sucesso, a área de trabalho abre e o próximo início restaura os ajustes.
 
-**O apelido fica salvo em texto simples no disco.** Use um apelido que possa ser lido por outra pessoa com acesso à mídia. O sistema usa o nome em Configurações e no Seven Orbit. O PIN é obrigatório para entrar após o cadastro no disco GPT. Super + L bloqueia a tela imediatamente. Ctrl + Alt + Delete permite encerrar a sessão depois de um aviso sobre alterações não salvas. Esc cancela a saída. Depois de cinco erros, a tela aguarda 30 segundos. O contador vale até o reinício.
+**O apelido fica salvo em texto simples no disco.** Use um apelido que possa ser lido por outra pessoa com acesso à mídia. O sistema usa o nome em Configurações e no Seven Orbit. O PIN é obrigatório para entrar após o cadastro em ambos os modelos. Super + L bloqueia a tela imediatamente. Ctrl + Alt + Delete permite encerrar a sessão depois de um aviso sobre alterações não salvas. Esc cancela a saída. Depois de cinco erros, a tela aguarda 30 segundos. O contador vale até o reinício.
 
-O PIN protege apenas a interface local. Quatro dígitos têm 10 mil combinações. Quem tem acesso ao disco pode copiar ou modificar os registros. O nome e os ajustes permanecem legíveis. A imagem de referência sem diário e o ensaio FAT16 de 8 MiB não implementam a conta com PIN.
+Se o disco instalado estiver em modo somente leitura e ainda faltar o cadastro do PIN, a sessão fica bloqueada. Reinicie a VM com o disco gravável para concluir o primeiro acesso. O mesmo vale para perfis antigos que precisam cadastrar um PIN. Um perfil já cadastrado continua aceitando o PIN em modo somente leitura.
+
+O PIN protege apenas a interface local. Quatro dígitos têm 10 mil combinações. Quem tem acesso ao disco pode copiar ou modificar os registros. O nome e os ajustes permanecem legíveis. O cadastro é obrigatório também no ensaio FAT16. Uma GPT sem marcador válido não libera a sessão.
 
 ## Como a instalação protege o destino de teste
 
@@ -89,7 +91,7 @@ Cada alteração efetiva alterna a posição do registro. A rotina confere a GPT
 | Condição ao iniciar pela GPT reconhecida | Comportamento |
 | --- | --- |
 | Uma primeira geração íntegra e a outra posição vazia, ou duas gerações consecutivas íntegras | Restaura a geração mais recente. Pode salvar alterações se o disco for gravável e suportar FLUSH. |
-| Disco somente leitura ou sem FLUSH | Restaura um registro válido em **Só leitura**. Se o diário estiver vazio, abre a sessão sem o assistente e sem gravar. |
+| Disco somente leitura ou sem FLUSH | Restaura um registro válido em **Só leitura**. Sem PIN cadastrado, mantém a sessão bloqueada. |
 | Uma posição válida e outra com gravação incompleta ou CRC incorreto | Recupera a cópia válida em **Só leitura**, sem consertar nem sobrescrever a outra. Mudanças posteriores valem apenas para a sessão. |
 | Nenhuma cópia válida em diário não vazio, gerações incompatíveis, campos inválidos ou erro de leitura | Bloqueia a entrada e registra a falha. Não interpreta os bytes como preferências confiáveis. |
 
@@ -111,7 +113,7 @@ Para testar o caminho FAT16, repita o preparo em outra pasta nova trocando apena
 python3 -B tools/personal_disk.py --instalacao "$pasta/destino.raw"
 ```
 
-Use os mesmos comandos QEMU e selecione **Instalar o Seven OS**. Na tela **Onde instalar o Seven OS?**, escolha o disco de 8 MiB e clique em **Revisar instalação**. Marque a autorização, clique em **Formatar e instalar**, aguarde a conclusão e desligue. Inicie de novo sem CD. O modelo legado abre a mesa sem o assistente GPT e conserva um [perfil próprio](persistencia.md) em texto simples. A nota admite até 960 bytes em UTF-8 e divide espaço com as demais preferências e sites. Arquivos do terminal permanecem temporários.
+Use os mesmos comandos QEMU e selecione **Instalar o Seven OS**. Na tela **Onde instalar o Seven OS?**, escolha o disco de 8 MiB e clique em **Revisar instalação**. Marque a autorização, clique em **Formatar e instalar**, aguarde a conclusão e desligue. Inicie de novo sem CD. O modelo legado exige o mesmo assistente com PIN. Guarda o sal e o verificador do PIN em um [perfil próprio](persistencia.md). A nota em texto simples admite até 887 bytes em UTF-8 e divide espaço com as demais preferências e sites. Arquivos do terminal permanecem temporários.
 
 O [módulo V2](../tools/load_image.py) embutido na V4 guarda um cabeçalho de 512 bytes com identificador `GENESIS-IMAGE-V2`, tamanho, CRC-32 da imagem completa e posição e comprimento do ELF. Um mapa de 2.048 bytes identifica os setores armazenados em ordem de endereço. A reconstrução combina esses setores, os setores inteiros do ELF e zeros. O instalador exclui a região do perfil da gravação e publica o MBR por último.
 
@@ -136,7 +138,7 @@ python3 -B tools/first_clicks.py --energia
 python3 -B tools/session_checks.py
 ```
 
-- O [teste GPT](../tools/setup_gpt_checks.py) usa SeaBIOS com i440FX e 64 MiB e OVMF com Q35 e 128 MiB. Verifica seleção, retorno, cancelamento, autorização, progresso, cópia integral e retomada. Confere a recusa de um byte ocupado no fim do disco e de uma divergência em FAT32. Após instalar, inicia sem ISO com o disco em leitura e confere o duplo clique nas três amostras. Resultados em `instalacao-gpt/resultados.json`.
+- O [teste GPT](../tools/setup_gpt_checks.py) usa SeaBIOS com i440FX e 64 MiB e OVMF com Q35 e 128 MiB. Verifica seleção, retorno, cancelamento, autorização, progresso, cópia integral e retomada. Confere a recusa de um byte ocupado no fim do disco e de uma divergência em FAT32. Após instalar, inicia sem ISO com o disco em leitura e verifica o bloqueio do cadastro. O teste de primeiro acesso confere os três duplos cliques após autenticar no reinício. Resultados em `instalacao-gpt/resultados.json`.
 - O [teste de primeiro início](../tools/first_run_checks.py) executa outra instalação em cada firmware e mantém aberto o mesmo arquivo temporário. Retira a ISO e verifica o assistente, o resumo, a gravação de três setores após confirmar e a restauração da aparência da mesa e de Notas no reinício. Repete a leitura com a mídia protegida e simula a interrupção da segunda geração do diário antes da publicação do cabeçalho. Resultados em `primeiro-acesso/resultados.json`.
 - O [teste com dois discos](../tools/dual_disks.py) troca o destino por teclado e mouse, compara ambos os arquivos antes da autorização e verifica os contadores de escrita desde o menu. Confere o Disco 0 intacto, o conteúdo final do Disco 1 e a recusa de uma cópia divergente. Testa também o reinício sem ISO, com duas unidades e com dois clones da instalação.
 - A [prova de interação](../tools/first_clicks.py) usa uma cópia anônima da GPT com o marcador de teste. Verifica os controles do primeiro acesso por mouse, a edição do apelido com teclado ABNT2, o avatar, o resumo e a gravação. A opção `--energia` inclui reinício e desligamento.

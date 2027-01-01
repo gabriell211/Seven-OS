@@ -1,4 +1,4 @@
-//! Árvore efêmera, privada do terminal. A raiz ocupa o índice zero.
+//! Árvore efêmera de Arquivos e Terminal, privada de cada espaço. A raiz ocupa o índice zero.
 //! Cada nó ativo tem um único pai, sem referências para fora da tabela.
 #![forbid(unsafe_code)]
 
@@ -55,6 +55,7 @@ struct Removed {
 }
 
 pub struct RamFs {
+    pub(crate) prepared: bool,
     nodes: [Node; NODES],
     cwd: usize,
     removed: [Removed; TRASH_CAP],
@@ -88,6 +89,7 @@ impl RamFs {
         nodes[0].parent = 0;
         nodes[0].len = DIR;
         Self {
+            prepared: false,
             nodes,
             cwd: 0,
             removed: [Removed::default(); TRASH_CAP],
@@ -149,6 +151,35 @@ impl RamFs {
         Ok((parent, name))
     }
 
+    pub fn folder_exists(&self, path: &str) -> bool {
+        path.starts_with('/') && self.lookup(path).and_then(|i| self.dir(i)).is_ok()
+    }
+    pub fn entries(&self, path: &str) -> impl Iterator<Item = (&str, bool)> {
+        let parent = self.lookup(path).ok();
+        self.nodes[1..]
+            .iter()
+            .filter(move |n| Some(n.parent as usize) == parent)
+            .map(|n| (n.name(), n.is_dir()))
+    }
+    pub fn mkdir_in(&mut self, parent: &str, name: &str) -> Result<()> {
+        if !self.folder_exists(parent) {
+            return Err(NO_DIR);
+        }
+        if name.is_empty() || name.contains('/') || name.len() > NAME {
+            return Err(BAD_NAME);
+        }
+        let path = alloc::format!("{}/{}", parent.trim_end_matches('/'), name);
+        self.create(&path, true).map(|_| ())
+    }
+    pub fn root_folders(&self) -> impl Iterator<Item = &str> {
+        self.nodes[1..]
+            .iter()
+            .filter(|n| n.parent == 0 && n.is_dir())
+            .map(Node::name)
+    }
+    pub fn add_folder(&mut self, name: &str) -> Result<()> {
+        self.mkdir_in("/", name)
+    }
     fn free(&self) -> Result<usize> {
         self.nodes
             .iter()

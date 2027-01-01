@@ -103,7 +103,7 @@ pub struct Shell {
     input: Line,
     scroll: Rows,
     history: Rows,
-    fs: RamFs,
+    pub(crate) fs: RamFs,
     vars: Values,
 }
 

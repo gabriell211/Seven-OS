@@ -200,11 +200,7 @@ impl Desktop {
             option: 0,
             pin_field: 0,
             pin_lengths: [0; 2],
-            pin_notice: if self.user.blocked {
-                "Perfil indisponível. Verifique o disco."
-            } else {
-                ""
-            },
+            pin_notice: "",
             checking: false,
         });
         crate::log!(
@@ -418,6 +414,7 @@ impl Desktop {
                     self.look().theme
                 );
                 self.welcome = None;
+                self.prepare_home();
                 self.reset_config();
                 self.paint_background();
             }
@@ -446,6 +443,7 @@ impl Desktop {
         self.entry.clear();
         if ok {
             self.welcome = None;
+            self.prepare_home();
             self.limit = Default::default();
             self.last_time = None;
             self.paint_background();

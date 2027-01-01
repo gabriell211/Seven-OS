@@ -70,6 +70,8 @@ use crate::{
         Calculator, Control, Windows, DOCK,
     },
 };
+#[path = "folders.rs"]
+mod folders;
 #[path = "settings.rs"]
 mod settings;
 #[path = "site.rs"]
@@ -89,6 +91,7 @@ struct TrashView {
 }
 #[derive(Default)]
 struct Utilities {
+    files: folders::View,
     sites: [Option<alloc::boxed::Box<site::Site>>; 4],
     web: crate::browser::Browser,
     orbit: crate::orbit::State,
@@ -539,6 +542,9 @@ impl Desktop {
         self.motion.advance(ticks(), self.interval)
     }
     fn close(&mut self, a: App, sys: &System) {
+        if a == Arquivos {
+            self.tools.files = Default::default();
+        }
         if a == Terminal && self.shell.visible() {
             self.shell.key(27, sys);
         }
@@ -787,6 +793,9 @@ impl Desktop {
             if a == Ajustes && self.config_key(key) {
                 return true;
             }
+            if a == Arquivos && self.folder_key(key, sys) {
+                return true;
+            }
             if key == 27 {
                 self.close(a, sys);
                 return true;
@@ -817,11 +826,7 @@ impl Desktop {
                 }
                 Calculadora => self.calc.key(key),
                 Ajustes | Navegador | Lixeira | Site1 | Site2 | Site3 | Site4 => return false,
-                Arquivos => match key {
-                    b' ' => return sys.board.next(),
-                    b'1'..=b'3' => self.file((key - b'1') as usize, sys),
-                    _ => return false,
-                },
+                Arquivos => return false,
             }
         } else {
             match key {
@@ -908,6 +913,8 @@ impl Desktop {
                     self.windows.command(a, op);
                     crate::log!("JANELA {} {:?}", a.name(), op);
                 }
+            } else if a == Arquivos && folders::toolbar(r, p) {
+                return self.folder_press(r, p, sys);
             } else if y < r.y + 45 && (a != Navegador || self.orbit_drag(r, p)) {
                 self.windows.start(a, x, y);
             } else {
@@ -923,17 +930,7 @@ impl Desktop {
                             }
                         }
                     }
-                    Arquivos => {
-                        if ws::page_button(r).hit(p) {
-                            sys.board.next();
-                        }
-                        for i in 0..3 {
-                            if ws::file_row(r, i).hit(p) {
-                                self.pick(i, 3, sys);
-                                return;
-                            }
-                        }
-                    }
+                    Arquivos => return self.folder_press(r, p, sys),
                     Navegador | Lixeira => self.utility_press(a, r, p),
                     Ajustes => self.config_press(p, sys),
                     Notas => {
@@ -1098,6 +1095,27 @@ mod tests {
             pool: 65536,
             virtio: true,
             edu: false,
+        }
+    }
+
+    #[test]
+    fn dois_cliques_abrem_apenas_a_pasta_escolhida() {
+        let board = crate::apps::Board::default();
+        let sys = environment(&board);
+        let mut d = Desktop::new(1024, 768, u64::MAX, Personal::default());
+        d.shell.fs.add_folder("Documentos").unwrap();
+        d.open(Arquivos, &sys);
+        d.key(b'h', &sys);
+        let r = d.windows.area(Arquivos);
+        for grid in [false, true] {
+            let b = folders::cell(r, 0, grid);
+            d.position = (b.cx(), b.y + 20);
+            d.press(&sys);
+            assert_eq!(d.tools.files.path, "/");
+            d.press(&sys);
+            assert_eq!(d.tools.files.path, "/Documentos");
+            d.key(8, &sys);
+            d.key(b'v', &sys);
         }
     }
 

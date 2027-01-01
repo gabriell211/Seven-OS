@@ -251,6 +251,20 @@ impl Personal {
         self.note.len = 0;
         self.sites.clear();
         self.dirty = false;
+        if let Some(disk) = self.disk.as_mut().filter(|d| d.installed()) {
+            let mut buf = [0; PROFILE_SIZE];
+            let saved = disk
+                .load(&mut buf)
+                .ok()
+                .and_then(|n| Self::read_account(&buf[..n]));
+            if let Some(saved) = saved.filter(|s| Some(s.machine_data()) == self.confirmed) {
+                self.note = saved.note;
+                self.sites = saved.sites;
+            } else {
+                self.block_session();
+            }
+            buf.zeroize();
+        }
     }
     pub fn profile_name(&self) -> &str {
         if !self.name.text().is_empty() {
@@ -304,12 +318,111 @@ impl Personal {
         Ok(())
     }
 
-    fn note_limit(&self) -> usize {
+    pub fn note_limit(&self) -> usize {
+        if self.pin.is_some() && self.disk.is_some() {
+            return self.account_limit();
+        }
         if self.sites.is_empty() {
             return self.note.data.len();
         }
         let occupied = SITES_HEADER + self.sites.iter().map(|s| 1 + s.len()).sum::<usize>();
         self.note.data.len().min(PROFILE_SIZE - occupied)
+    }
+
+    fn account_limit(&self) -> usize {
+        PROFILE_SIZE
+            .saturating_sub(PREFS_SIZE + 1 + self.sites.iter().map(|s| 1 + s.len()).sum::<usize>())
+    }
+
+    // No disco de 8 MiB, um único registro associa PIN, preferências,
+    // endereços e nota. A atualização nunca publica uma versão sem PIN.
+    fn account_data(&self, buf: &mut [u8; PROFILE_SIZE]) -> Option<usize> {
+        self.pin.as_ref()?;
+        if !self.name.complete()
+            || self.sites.len() > MAX_SITES
+            || self.note.len > self.account_limit()
+        {
+            return None;
+        }
+        buf[..PREFS_SIZE].copy_from_slice(&self.machine_data());
+        buf[PREFS_SIZE] = self.sites.len() as u8;
+        let mut at = PREFS_SIZE + 1;
+        for site in &self.sites {
+            if !Self::valid_site(site) {
+                return None;
+            }
+            buf[at] = site.len() as u8;
+            at += 1;
+            buf[at..at + site.len()].copy_from_slice(site.as_bytes());
+            at += site.len();
+        }
+        buf[at..at + self.note.len].copy_from_slice(self.note.string().as_bytes());
+        Some(at + self.note.len)
+    }
+
+    fn read_account(data: &[u8]) -> Option<Self> {
+        let (prefs, tail) = data.split_first_chunk::<PREFS_SIZE>()?;
+        let mut model = Self::default();
+        if !model.restore_machine(prefs) || model.pin.is_none() {
+            return None;
+        }
+        let (&count, mut body) = tail.split_first()?;
+        if usize::from(count) > MAX_SITES {
+            return None;
+        }
+        for _ in 0..count {
+            let (&n, rest) = body.split_first()?;
+            let (url, rest) = rest.split_at_checked(n as usize)?;
+            model.add_site(core::str::from_utf8(url).ok()?).ok()?;
+            body = rest;
+        }
+        model.read_note(body)?;
+        Some(model)
+    }
+
+    fn read_note(&mut self, body: &[u8]) -> Option<()> {
+        if core::str::from_utf8(body)
+            .ok()?
+            .chars()
+            .any(|c| !matches!(c,'\n'|' '..='~'|' '..='ÿ'))
+        {
+            return None;
+        }
+        self.note.data.get_mut(..body.len())?.copy_from_slice(body);
+        self.note.len = body.len();
+        Some(())
+    }
+
+    pub fn legacy_start(&mut self) -> bool {
+        if !self.disk.as_ref().is_some_and(Store::installed)
+            || self.error
+            || self.note.len > self.account_limit()
+        {
+            self.block_session();
+            return false;
+        }
+        if self.pin.is_none() {
+            return true;
+        }
+        self.restored(false);
+        false
+    }
+
+    fn save_account(&mut self) -> Result<(), &'static str> {
+        let mut buf = [0; PROFILE_SIZE];
+        let size = self
+            .account_data(&mut buf)
+            .ok_or("Perfil incompleto ou sem espaço")?;
+        let dev = self
+            .disk
+            .as_mut()
+            .filter(|d| d.installed())
+            .ok_or("Disco indisponível")?;
+        dev.save(&buf[..size])?;
+        self.dirty = false;
+        self.confirmed = Some(self.machine_data());
+        crate::log!("PERFIL salvo bytes={size}");
+        Ok(())
     }
 
     pub fn push_note(&mut self, key: u8) -> bool {
@@ -402,6 +515,9 @@ impl Personal {
         if data.is_empty() {
             return Some(model);
         }
+        if data.starts_with(b"S7PREF03") {
+            return Self::read_account(data);
+        }
         let (signature, data) = data.split_first_chunk::<8>()?;
         let (&flags, mut body) = data.split_first()?;
         if signature == STYLE || signature == AUDIO || signature == SITES {
@@ -436,20 +552,14 @@ impl Personal {
         } else if signature != HEADER {
             return None;
         }
-        if flags > 15
-            || core::str::from_utf8(body)
-                .ok()?
-                .chars()
-                .any(|c| !matches!(c,'\n'|' '..='~'|' '..='ÿ'))
-        {
+        if flags > 15 {
             return None;
         }
+        model.read_note(body)?;
         model.br = flags & 4 != 0;
         model.hide_clock = flags & 8 != 0;
         model.light = flags & 1 != 0;
         model.contrast = flags & 2 != 0;
-        model.note.data.get_mut(..body.len())?.copy_from_slice(body);
-        model.note.len = body.len();
         Some(model)
     }
     fn encode(&self, buf: &mut [u8; PROFILE_SIZE]) -> Option<usize> {
@@ -618,16 +728,28 @@ impl Personal {
 
     pub fn read_only_session(&mut self, result: Result<Option<usize>, &'static str>, buf: &[u8]) {
         match result {
-            // A referência de ensaio não possui diário. Uma GPT recém-instalada
-            // protegida contra escrita ainda não permite cadastrar o primeiro PIN.
-            Ok(None | Some(0)) => (),
-            Ok(Some(n)) if n <= buf.len() && self.restore_machine(&buf[..n]) => self.restored(true),
+            // Nunca liberar uma sessão se o marcador de instalação estiver ausente.
+            // Uma instalação marcada sem PIN não pode pular o cadastro
+            // simplesmente porque o dispositivo passou a ser somente leitura.
+            Ok(Some(n))
+                if n == PREFS_SIZE
+                    && n <= buf.len()
+                    && self.restore_machine(&buf[..n])
+                    && self.pin.is_some() =>
+            {
+                self.restored(true)
+            }
             _ => self.block_session(),
         }
     }
     pub fn confirm_settings(&mut self) -> Result<(), &'static str> {
         if self.blocked || self.pin.is_none() || !self.name.complete() {
             return Err("Perfil incompleto");
+        }
+        if self.disk.is_some() {
+            let result = self.save_account();
+            self.error = result.is_err();
+            return result;
         }
         let dev = self.machine.as_ref().ok_or("Ajustes indisponíveis")?;
         let data = self.machine_data();
@@ -644,7 +766,7 @@ impl Personal {
     pub fn settings_status(&self) -> &'static str {
         if self.settings_error || self.error {
             "Falha ao salvar"
-        } else if self.confirmed.is_some() && self.machine.is_none() {
+        } else if self.confirmed.is_some() && self.machine.is_none() && self.disk.is_none() {
             "Só leitura"
         } else if self.machine.is_some() || self.writable() {
             if self.dirty {
@@ -663,7 +785,7 @@ impl Personal {
         if !self.dirty {
             return Ok(());
         }
-        if self.machine.is_some() {
+        if self.machine.is_some() || (self.pin.is_some() && self.disk.is_some()) {
             let result = self.confirm_settings();
             if result.is_ok() {
                 self.dirty = false;
@@ -821,6 +943,52 @@ mod tests {
         bad[40..].fill(b'A');
         assert!(!user.restore_machine(&bad));
         assert_eq!(user.machine_data(), data);
+    }
+
+    #[test]
+    fn somente_leitura_nao_dispensa_cadastro_em_instalacao_marcada() {
+        let mut p = Personal::default();
+        let mut data = p.machine_data();
+        p.read_only_session(Ok(None), &data);
+        assert!(p.blocked);
+        for (n, version) in [
+            (0, b'1'),
+            (LEGACY_PREFS, b'1'),
+            (NAME_END, b'2'),
+            (PREFS_SIZE, b'3'),
+        ] {
+            data[7] = version;
+            let mut user = Personal::default();
+            user.read_only_session(Ok(Some(n)), &data);
+            assert!(user.blocked);
+            assert!(user.confirmed.is_none());
+        }
+    }
+
+    #[test]
+    fn perfil_legado_exige_pin_e_preserva_nota_e_sites() {
+        let mut p = Personal::default();
+        let mut buf = [0; PROFILE_SIZE];
+        let mut pos = 0;
+        p.name.edit(&mut pos, b'G');
+        assert!(p.account_data(&mut buf).is_none());
+        p.pin = crate::auth::Verifier::read(&[33; crate::auth::SIZE]);
+        p.add_site("https://example.org/").unwrap();
+        for _ in 0..p.account_limit() {
+            assert!(p.note.push(b'a'));
+        }
+        assert_eq!(p.account_data(&mut buf), Some(PROFILE_SIZE));
+        let q = Personal::decode(&buf).unwrap();
+        assert_eq!(p.machine_data(), q.machine_data());
+        assert_eq!(p.sites(), q.sites());
+        assert_eq!(p.note.string(), q.note.string());
+        assert!(p.note.push(b'b'));
+        assert_eq!(p.account_data(&mut buf), None);
+        for i in 0..=PREFS_SIZE {
+            assert!(Personal::decode(&buf[..i]).is_none() || i == 0);
+        }
+        buf[PREFS_SIZE] = 255;
+        assert!(Personal::decode(&buf).is_none());
     }
 
     #[test]

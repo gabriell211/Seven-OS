@@ -31,7 +31,7 @@ A metade superior do espaço virtual só admite acesso de supervisor. Na metade 
 | Formato | Serviços implementados |
 | --- | --- |
 | ELF64 estático, incluindo PIE | [Subconjunto da ABI Linux x86-64](elf.md) com argumentos, ambiente, saída de texto, identidade, relógios, memória, base de FS, máscara de sinais e encerramento |
-| PE32+ x64 | [33 funções Win64](pe-carga.md) para diálogo, console, escrita, último erro, memória dinâmica, identificadores, relógios, argumentos e caminho do EXE |
+| PE32+ x64 | [39 funções Win64](pe-carga.md) para diálogo, console, escrita, último erro, memória dinâmica, identificadores, relógios, argumentos e caminho do EXE |
 | Native x64 | [Quatro funções](drivers.md) para as duas sondagens PCI incorporadas, em perfil separado |
 
 As [pontes de serviços](../src/services.rs) separam as chamadas por perfil. Em ELF, `write` e `writev` aceitam até 4.096 bytes por chamada. O painel mostra uma linha com até 48 caracteres. O diálogo Win64 suspende o programa até a confirmação pelo usuário. No comando de console a confirmação é automática. A resposta volta a EAX e o programa calcula seu próprio código de saída.
