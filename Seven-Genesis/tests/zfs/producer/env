@@ -1,0 +1,10 @@
+export B="$PWD/base"
+export Z="$PWD/zroot"
+export LD_LIBRARY_PATH="$B/usr/lib/x86_64-linux-gnu:$Z/usr/lib/x86_64-linux-gnu"
+export PATH="$B/usr/bin:$B/usr/sbin:$Z/usr/bin:$Z/usr/sbin:/usr/local/bin:/usr/bin:/bin"
+export K=6.12.117+deb13
+export OB="$B/usr/src/linux-headers-$K-amd64"
+export SR="$B/usr/src/linux-headers-$K-common"
+export S="$Z/usr/src/zfs-2.4.5"
+export TMPDIR="$PWD"
+export LANG=C LC_ALL=C

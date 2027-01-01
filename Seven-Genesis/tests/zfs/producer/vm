@@ -1,0 +1,8 @@
+#!/usr/bin/env bash
+set -eu
+file="$1"
+[[ ! -e "$file.raw" && ! -L "$file.raw" && "$file" =~ ^[[:alnum:]]+$ ]] || exit 2
+truncate -s 128M "$file.raw"
+timeout 120 qemu-system-x86_64 -accel tcg -machine pc -cpu max -smp 2 -m 1024 -display none -nic none -nodefaults -no-reboot -vga none -serial "file:$file.log" -kernel base/boot/vmlinuz-6.12.117+deb13-amd64 -initrd guest.cpio.gz -append 'console=ttyS0 quiet loglevel=4 rdinit=/init panic=1 GENESIS_PRODUCER=1' -drive "if=none,id=out,file=$file.raw,format=raw" -device virtio-blk-pci,drive=out
+tail -20 "$file.log"
+grep -q '^ZFS_FIXTURE_OK' "$file.log"

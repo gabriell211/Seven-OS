@@ -1,0 +1,10 @@
+#!/usr/bin/env bash
+set -eu
+. ./env
+sed -i "s@^include /usr/src/linux-headers-@include $B/usr/src/linux-headers-@" "$OB"/Makefile
+cd "$S"
+if ! [ -s config.status ]; then
+ ./configure --with-config=kernel --with-linux="$SR" --with-linux-obj="$OB" --disable-dependency-tracking >"$TMPDIR/config.out" 2>&1 || { tail -22 "$TMPDIR/config.out";exit 1; }
+fi
+make -j4 -C module KERNELRELEASE="$K-amd64" >"$TMPDIR/module.out" 2>&1 || { tail -30 "$TMPDIR/module.out";exit 1; }
+tail "$TMPDIR/module.out"

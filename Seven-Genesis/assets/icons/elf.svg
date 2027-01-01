@@ -1,0 +1,81 @@
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" width="96px" height="112px" viewBox="0 0 96 112">
+  <defs>
+    <path id="elf-sheet" d="M19 4H57.5Q61.6 4 64.5 6.9L86.1 28.5Q89 31.4 89 35.5V92Q89 104 77 104H19Q7 104 7 92V16Q7 4 19 4Z"/>
+    <linearGradient id="elf-paper" x1=".21" y1="0" x2=".65" y2="1">
+      <stop stop-color="#ffffff"/>
+      <stop offset=".38" stop-color="#f9fcff"/>
+      <stop offset=".75" stop-color="#ecf3ff"/>
+      <stop offset="1" stop-color="#d9e4f7"/>
+    </linearGradient>
+    <linearGradient id="elf-rim" x1="0" y1="0" x2=".12" y2="1">
+      <stop stop-color="#ffffff"/>
+      <stop offset=".68" stop-color="#fdfefe"/>
+      <stop offset="1" stop-color="#b3c5e4"/>
+    </linearGradient>
+    <linearGradient id="elf-edge" x1="0" y1="0" x2="1" y2=".55">
+      <stop stop-color="#b7c9e5"/>
+      <stop offset=".52" stop-color="#f6fbff"/>
+      <stop offset="1" stop-color="#8298b9"/>
+    </linearGradient>
+    <radialGradient id="elf-crease" gradientUnits="userSpaceOnUse" cx="71" cy="29" r="24">
+      <stop stop-color="#3d517c" stop-opacity=".46"/>
+      <stop offset=".5" stop-color="#5878a3" stop-opacity=".17"/>
+      <stop offset="1" stop-color="#8ca9d2" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="elf-fold" x1=".22" y1=".75" x2=".66" y2=".25">
+      <stop stop-color="#f8fbff"/>
+      <stop offset=".45" stop-color="#d5e1f3"/>
+      <stop offset=".82" stop-color="#a7bdd9"/>
+      <stop offset="1" stop-color="#e6f0fe"/>
+    </linearGradient>
+    <path id="elf-chevron" d="M22.2 36.7L25.5 33.4Q28 30.9 30.5 33.4L48.8 51.7Q51.8 54.7 48.8 57.7L30.5 76Q28 78.5 25.5 76L22.2 72.7Q19.8 70.3 22.2 67.9L35.4 54.7L22.2 41.5Q19.8 39.1 22.2 36.7Z"/>
+    <linearGradient id="elf-blue" x1=".2" y1="0" x2=".78" y2=".95">
+      <stop stop-color="#13dcff"/>
+      <stop offset=".44" stop-color="#0994f4"/>
+      <stop offset="1" stop-color="#2951d6"/>
+    </linearGradient>
+    <linearGradient id="elf-lower" x1=".15" y1=".95" x2=".8" y2=".1">
+      <stop stop-color="#098afb"/>
+      <stop offset="1" stop-color="#154dc6"/>
+    </linearGradient>
+    <linearGradient id="elf-line" x1="0" y1=".95" x2=".92" y2=".1">
+      <stop stop-color="#1176de"/>
+      <stop offset="1" stop-color="#0fc6fb"/>
+    </linearGradient>
+    <rect id="elf-prompt" x="44" y="66.5" width="29" height="10.5" rx="3.2"/>
+  </defs>
+  <g fill="#061734">
+    <use xlink:href="#elf-sheet" transform="translate(-2.9 1.4) scale(1.06)" opacity=".06"/>
+    <use xlink:href="#elf-sheet" transform="translate(-1.9 1.7) scale(1.04)" opacity=".09"/>
+    <use xlink:href="#elf-sheet" transform="translate(-.96 2.2) scale(1.02)" opacity=".16"/>
+    <use xlink:href="#elf-sheet" transform="translate(0 3)" opacity=".2"/>
+  </g>
+  <use xlink:href="#elf-sheet" transform="translate(0 1.8)" fill="url(#elf-edge)" stroke="#536589" stroke-opacity=".44" stroke-width=".85"/>
+  <use xlink:href="#elf-sheet" fill="url(#elf-paper)" stroke="url(#elf-rim)" stroke-width="1.4"/>
+  <path d="M9 80V92Q9 102 19 102H77Q87 102 87 92V80" fill="none" stroke="#fff" stroke-opacity=".72" stroke-width="1.4"/>
+  <use xlink:href="#elf-sheet" fill="url(#elf-crease)"/>
+  <path d="M57.8 5L56 24Q55.3 36 69 36.5L88 37V34Z" fill="#537099" opacity=".08"/>
+  <path d="M59 5L57.6 23Q57 34.6 68.5 35H88V33Z" fill="#344e78" opacity=".16"/>
+  <path d="M58.3 4.3Q60 5.8 60 9.7V22.2Q60 32.1 70 32.1H82.7Q87.2 32.1 88.8 34.5Q88.8 30.9 85.6 27.9L64.5 6.9Q61.9 4.3 58.3 4.3Z" fill="url(#elf-fold)" stroke="#ffffff" stroke-opacity=".8" stroke-width=".9"/>
+  <path d="M63 6.5L86.1 29.7" stroke="#f9fdff" stroke-width="1.2" stroke-linecap="round"/>
+  <g transform="translate(1 -3)">
+    <g transform="translate(0 2.4)" fill="#254695" opacity=".24">
+      <use xlink:href="#elf-chevron"/>
+      <use xlink:href="#elf-prompt"/>
+    </g>
+    <g transform="translate(0 1.2)" fill="#1944a5">
+      <use xlink:href="#elf-chevron"/>
+      <use xlink:href="#elf-prompt"/>
+    </g>
+    <use xlink:href="#elf-chevron" fill="url(#elf-blue)"/>
+    <path d="M35.4 54.7H50.3Q50.3 56.2 48.8 57.7L30.5 76Q28 78.5 25.5 76L22.2 72.7Q19.8 70.3 22.2 67.9Z" fill="url(#elf-lower)"/>
+    <path d="M22 38L26 34Q28 32 30 34L48.5 52.5" fill="none" stroke="#d4ffff" stroke-width="1.3" stroke-opacity=".55"/>
+    <use xlink:href="#elf-prompt" fill="url(#elf-line)"/>
+    <path d="M47 67.4H70" stroke="#c6fbff" stroke-width="1.4" stroke-opacity=".55"/>
+  </g>
+  <g fill="#1453aa" fill-rule="evenodd">
+    <path transform="translate(33 85)" d="M0 0H8V2.4H2.8V4.35H7.45V6.65H2.8V8.7H8V11H0Z"/>
+    <path transform="translate(44 85)" d="M0 0H2.8V8.55H8V11H0Z"/>
+    <path transform="translate(55 85)" d="M0 0H8V2.45H2.8V4.7H7.35V7.1H2.8V11H0Z"/>
+  </g>
+</svg>

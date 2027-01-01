@@ -1,0 +1,72 @@
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" width="96px" height="112px" viewBox="0 0 96 112">
+  <defs>
+    <path id="apk-sheet" d="M19 4H57.5Q61.6 4 64.5 6.9L86.1 28.5Q89 31.4 89 35.5V92Q89 104 77 104H19Q7 104 7 92V16Q7 4 19 4Z"/>
+    <linearGradient id="apk-paper" x1=".21" y1="0" x2=".65" y2="1">
+      <stop stop-color="#ffffff"/>
+      <stop offset=".38" stop-color="#f9fcff"/>
+      <stop offset=".75" stop-color="#ecf3ff"/>
+      <stop offset="1" stop-color="#d9e4f7"/>
+    </linearGradient>
+    <linearGradient id="apk-rim" x1="0" y1="0" x2=".12" y2="1">
+      <stop stop-color="#ffffff"/>
+      <stop offset=".68" stop-color="#fdfefe"/>
+      <stop offset="1" stop-color="#b3c5e4"/>
+    </linearGradient>
+    <linearGradient id="apk-edge" x1="0" y1="0" x2="1" y2=".55">
+      <stop stop-color="#b7c9e5"/>
+      <stop offset=".52" stop-color="#f6fbff"/>
+      <stop offset="1" stop-color="#8298b9"/>
+    </linearGradient>
+    <radialGradient id="apk-crease" gradientUnits="userSpaceOnUse" cx="71" cy="29" r="24">
+      <stop stop-color="#3d517c" stop-opacity=".46"/>
+      <stop offset=".5" stop-color="#5878a3" stop-opacity=".17"/>
+      <stop offset="1" stop-color="#8ca9d2" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="apk-fold" x1=".22" y1=".75" x2=".66" y2=".25">
+      <stop stop-color="#f8fbff"/>
+      <stop offset=".45" stop-color="#d5e1f3"/>
+      <stop offset=".82" stop-color="#a7bdd9"/>
+      <stop offset="1" stop-color="#e6f0fe"/>
+    </linearGradient>
+    <linearGradient id="apk-top" x1=".15" y1=".5" x2=".93" y2=".7">
+      <stop stop-color="#23e0bd"/>
+      <stop offset="1" stop-color="#27c89e"/>
+    </linearGradient>
+    <linearGradient id="apk-left" x1=".28" y1=".07" x2=".85" y2=".91">
+      <stop stop-color="#0ad9ac"/>
+      <stop offset="1" stop-color="#00a69a"/>
+    </linearGradient>
+    <linearGradient id="apk-right" x1=".15" y1=".08" x2=".7" y2=".89">
+      <stop stop-color="#00ae8c"/>
+      <stop offset="1" stop-color="#007680"/>
+    </linearGradient>
+    <path id="apk-box" d="M45 27.5Q48 26 51 27.5L69.5 37.9Q72 39.3 72 42V62.5Q72 65.2 69.5 66.6L51 77Q48 78.6 45 77L26.5 66.6Q24 65.2 24 62.5V42Q24 39.3 26.5 37.9Z"/>
+  </defs>
+  <g fill="#061734">
+    <use xlink:href="#apk-sheet" transform="translate(-2.9 1.4) scale(1.06)" opacity=".06"/>
+    <use xlink:href="#apk-sheet" transform="translate(-1.9 1.7) scale(1.04)" opacity=".09"/>
+    <use xlink:href="#apk-sheet" transform="translate(-.96 2.2) scale(1.02)" opacity=".16"/>
+    <use xlink:href="#apk-sheet" transform="translate(0 3)" opacity=".2"/>
+  </g>
+  <use xlink:href="#apk-sheet" transform="translate(0 1.8)" fill="url(#apk-edge)" stroke="#536589" stroke-opacity=".44" stroke-width=".85"/>
+  <use xlink:href="#apk-sheet" fill="url(#apk-paper)" stroke="url(#apk-rim)" stroke-width="1.4"/>
+  <path d="M9 80V92Q9 102 19 102H77Q87 102 87 92V80" fill="none" stroke="#fff" stroke-opacity=".72" stroke-width="1.4"/>
+  <use xlink:href="#apk-sheet" fill="url(#apk-crease)"/>
+  <path d="M57.8 5L56 24Q55.3 36 69 36.5L88 37V34Z" fill="#537099" opacity=".08"/>
+  <path d="M59 5L57.6 23Q57 34.6 68.5 35H88V33Z" fill="#344e78" opacity=".16"/>
+  <path d="M58.3 4.3Q60 5.8 60 9.7V22.2Q60 32.1 70 32.1H82.7Q87.2 32.1 88.8 34.5Q88.8 30.9 85.6 27.9L64.5 6.9Q61.9 4.3 58.3 4.3Z" fill="url(#apk-fold)" stroke="#ffffff" stroke-opacity=".8" stroke-width=".9"/>
+  <path d="M63 6.5L86.1 29.7" stroke="#f9fdff" stroke-width="1.2" stroke-linecap="round"/>
+  <use xlink:href="#apk-box" fill="#0b556a" opacity=".2" transform="translate(0 2.1)"/>
+  <use xlink:href="#apk-box" fill="#056576" transform="translate(0 1.1)"/>
+  <use xlink:href="#apk-box" fill="url(#apk-top)"/>
+  <path d="M24.5 40L48 52.7V77.8Q46.5 77.8 45 77L26.5 66.6Q24 65.2 24 62.5V42Q24 40.9 24.5 40Z" fill="url(#apk-left)"/>
+  <path d="M71.5 40L48 52.7V77.8Q49.5 77.8 51 77L69.5 66.6Q72 65.2 72 62.5V42Q72 40.9 71.5 40Z" fill="url(#apk-right)"/>
+  <path d="M71 40L48 52.7L25 40M48 52.7V77" fill="none" stroke="#acffea" stroke-width="1.5" stroke-opacity=".85"/>
+  <path d="M26 39L45.5 28Q48 26.6 50.5 28L70 39" fill="none" stroke="#b7ffef" stroke-width="1.3" opacity=".8"/>
+  <path d="M36 33L59.5 46.3V55.8" fill="none" stroke="#e4fffc" stroke-width="3.1" opacity=".45"/>
+  <g fill="#006d6c" fill-rule="evenodd">
+    <path transform="translate(31.5 85)" d="M-.85 11L2.95 0H6.5L10.32 11H7.34L6.73 8.9H2.65L2.03 11ZM3.35 6.65H6L4.7 2.35Z"/>
+    <path transform="translate(44 85)" d="M0 0H4.8C10 0 10 7.7 4.8 7.7H2.8V11H0ZM2.8 2.37V5.34H4.23C6.48 5.34 6.48 2.37 4.23 2.37Z"/>
+    <path transform="translate(55 85)" d="M0 0H2.82V4.3L6.12 0H9.4L5.32 4.93L9.53 11H6.11L3.48 6.94L2.82 7.75V11H0Z"/>
+  </g>
+</svg>

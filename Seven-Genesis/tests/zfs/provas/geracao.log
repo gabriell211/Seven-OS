@@ -1,0 +1,84 @@
++ insmod /virtio_blk.ko
++ ls -l /dev/vda
+brw-------    1 root     root      254,   0 Dec 31 05:51 /dev/vda
++ mount -t tmpfs -o 'size=180m' tmpfs /vdev
++ truncate -s 128M /vdev/genesis.raw
++ '[' '!' -f /zfs.ko ]
++ insmod /spl.ko
++ insmod /zfs.ko
++ zfs version
+zfs-2.4.5-1~bpo13+1
+zfs-kmod-2.4.5-1~bpo13+1
++ zpool create -o 'version=28' -o 'ashift=9' -o 'cachefile=none' -O 'mountpoint=legacy' -O 'compression=off' -O 'checksum=fletcher4' -O 'atime=off' -O 'xattr=off' genesis /vdev/genesis.raw
++ mount.zfs -n genesis /mnt
++ grep '^genesis /mnt zfs ' /proc/mounts
+genesis /mnt zfs rw,noatime,noxattr,noacl,casesensitive 0 0
++ cp -R /arquivos/Pessoas /arquivos/Seven /mnt/
++ find /mnt -print
+/mnt
+/mnt/Seven
+/mnt/Seven/Nucleo
+/mnt/Seven/Servicos
+/mnt/Seven/Drivers
+/mnt/Seven/Recursos
+/mnt/Seven/Ajustes
+/mnt/Seven/Aplicativos
+/mnt/Seven/Aplicativos/teste.exe
+/mnt/Seven/Aplicativos/teste.elf
+/mnt/Seven/Aplicativos/teste.apk
+/mnt/Pessoas
+/mnt/Pessoas/Gabriel
+/mnt/Pessoas/Gabriel/Documentos
+/mnt/Pessoas/Gabriel/Documentos/nota.txt
++ cd /mnt
++ sha256sum -c /files.sha256
+Pessoas/Gabriel/Documentos/nota.txt: OK
+Seven/Aplicativos/teste.exe: OK
+Seven/Aplicativos/teste.elf: OK
+Seven/Aplicativos/teste.apk: OK
++ sync
++ zpool sync genesis
++ zpool status -P genesis
+  pool: genesis
+ state: ONLINE
+status: The pool is formatted using a legacy on-disk format.  The pool can
+	still be used, but some features are unavailable.
+action: Upgrade the pool using 'zpool upgrade'.  Once this is done, the
+	pool will no longer be accessible on software that does not support
+	feature flags.
+config:
+
+	NAME                 STATE     READ WRITE CKSUM
+	genesis              ONLINE       0     0     0
+	  /vdev/genesis.raw  ONLINE       0     0     0
+
+errors: No known data errors
++ zfs get compression,xattr,atime,checksum,mounted genesis
+NAME     PROPERTY     VALUE           SOURCE
+genesis  compression  off             local
+genesis  xattr        off             local
+genesis  atime        off             local
+genesis  checksum     fletcher4       local
+genesis  mounted      yes             -
++ zpool get ashift,version,cachefile genesis
+NAME     PROPERTY   VALUE      SOURCE
+genesis  ashift     9          local
+genesis  version    28         local
+genesis  cachefile  none       local
++ umount /mnt
++ zpool export genesis
++ dd 'if=/vdev/genesis.raw' 'of=/dev/vda' 'bs=1M'
+128+0 records in
+128+0 records out
++ sync
++ sha256sum /vdev/genesis.raw /dev/vda
+d75aae3df654ee9de4f7b1982fbc4538739ba89aa165b71123b3c96fe3192550  /vdev/genesis.raw
+d75aae3df654ee9de4f7b1982fbc4538739ba89aa165b71123b3c96fe3192550  /dev/vda
++ echo ZFS_FIXTURE_OK
+ZFS_FIXTURE_OK
++ finish
++ echo 'GUEST_EXIT 0'
+GUEST_EXIT 0
++ sync
++ poweroff -f
+[   16.515321] reboot: Power down

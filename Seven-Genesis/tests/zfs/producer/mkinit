@@ -1,0 +1,29 @@
+#!/usr/bin/env bash
+set -euo pipefail
+. ./env
+mkdir -p guest/{bin,sbin,usr/{bin,sbin},lib,lib64,dev,proc,sys,run,run/udev,run/lock,vdev,etc/zfs,tmp,mnt}
+cp -p "$B/usr/bin/busybox" guest/bin/
+ln -sfn busybox guest/bin/sh
+ln -sfn /proc/self/mounts guest/etc/mtab
+cp -L /lib64/ld-linux-x86-64.so.2 guest/lib64/
+cp -L "$(gcc -print-file-name=libgcc_s.so.1)" guest/lib/
+for bin in zpool zfs mount.zfs;do
+ file="$Z/usr/sbin/$bin"
+ cp -L "$file" guest/sbin/
+ for lib in $(ldd "$file" |awk '$2 == "=>" {print $3}');do cp -L "$lib" guest/lib/; done
+done
+mkdir -p guest/arquivos/Seven/{Aplicativos,Nucleo,Ajustes,Recursos,Servicos,Drivers} guest/arquivos/Pessoas/Gabriel/Documentos
+for dir_ext in linux/elf windows/exe android/apk;do
+ dir=${dir_ext%/*};ext=${dir_ext#*/}
+ cp "$ROOT/tests/$dir/saida.$ext" "guest/arquivos/Seven/Aplicativos/teste.$ext"
+done
+printf 'Olá, Seven Genesis!\n' >guest/arquivos/Pessoas/Gabriel/Documentos/nota.txt
+(cd guest/arquivos;sha256sum Pessoas/Gabriel/Documentos/nota.txt Seven/Aplicativos/teste.{exe,elf,apk}) >guest/files.sha256
+xzcat "$B/usr/lib/modules/$K-amd64/kernel/drivers/block/virtio_blk.ko.xz" >guest/virtio_blk.ko
+for m in "$S"/module/{spl,zfs}.ko;do
+   cp "$m" guest/
+   strip --strip-debug "guest/$(basename "$m")"
+   modinfo -F depends "guest/$(basename "$m")"
+done
+install -m 0755 init guest/init
+(cd guest;find . -print0|sort -z|cpio --null -o --format=newc --owner=0:0 --quiet|gzip -1)>guest.cpio.gz

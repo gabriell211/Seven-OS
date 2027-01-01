@@ -1,0 +1,41 @@
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" width="128" height="128" viewBox="0 0 128 128">
+<title>Terminal Genesis</title>
+<defs>
+<linearGradient id="body" x1="0" y1="0" x2="1" y2="1"><stop offset="0.00" stop-color="#506889"/><stop offset="0.33" stop-color="#141f3c"/><stop offset="0.67" stop-color="#090f28"/><stop offset="1.00" stop-color="#070d22"/></linearGradient><linearGradient id="glaze" x2="0" y2="1"><stop stop-color="#fff" stop-opacity=".5"/><stop offset=".23" stop-color="#fff" stop-opacity=".04"/><stop offset=".7" stop-color="#fff" stop-opacity="0"/><stop offset="1" stop-color="#111331" stop-opacity=".3"/></linearGradient><path id="tile" d="M64 2 C85 2 100 2 110 9 C121 17 126 28 126 51 L126 77 C126 100 121 111 110 119 C100 126 85 126 64 126 C43 126 28 126 18 119 C7 111 2 100 2 77 L2 51 C2 28 7 17 18 9 C28 2 43 2 64 2Z"/><clipPath id="clip"><path d="M64 2 C85 2 100 2 110 9 C121 17 126 28 126 51 L126 77 C126 100 121 111 110 119 C100 126 85 126 64 126 C43 126 28 126 18 119 C7 111 2 100 2 77 L2 51 C2 28 7 17 18 9 C28 2 43 2 64 2Z"/></clipPath>
+<linearGradient id="sky" x1=".19" x2=".8" y1="0" y2="1">
+ <stop stop-color="#18324d"/><stop offset=".52" stop-color="#09172d"/><stop offset="1" stop-color="#100d32"/>
+</linearGradient>
+<linearGradient id="stroke" x2=".9" y2="1">
+ <stop stop-color="#ebfeff"/><stop offset=".26" stop-color="#6ee3f2"/><stop offset=".65" stop-color="#394377"/><stop offset="1" stop-color="#8e79ff"/>
+</linearGradient>
+<radialGradient id="glow" cx=".3" cy=".5" r=".7">
+ <stop stop-color="#0bfae0" stop-opacity=".29"/><stop offset="1" stop-color="#06ebff" stop-opacity="0"/>
+</radialGradient>
+<radialGradient id="bloom" cx=".85" cy=".93" r=".65">
+ <stop stop-color="#7052ff" stop-opacity=".51"/><stop offset="1" stop-color="#4230ae" stop-opacity="0"/>
+</radialGradient>
+<linearGradient id="fold" x1="0" x2="1" y1=".85" y2=".18">
+ <stop stop-color="#0ce5b8"/><stop offset=".5" stop-color="#00cbdc"/><stop offset="1" stop-color="#1062ac"/>
+</linearGradient>
+<linearGradient id="cap" x2=".45" y2="1"><stop stop-color="#efffff"/><stop offset=".57" stop-color="#85fff1"/><stop offset="1" stop-color="#08f9ca"/></linearGradient>
+<linearGradient id="seven" x1=".15" x2=".9" y2=".8"><stop stop-color="#96fbff"/><stop offset=".67" stop-color="#519efc"/><stop offset="1" stop-color="#9192ff"/></linearGradient>
+<rect id="face" x="8" y="8" width="112" height="112" rx="32"/>
+</defs>
+<use xlink:href="#tile" fill="url(#body)"/>
+<g clip-path="url(#clip)">
+<use xlink:href="#face" fill="url(#sky)" stroke="url(#stroke)" stroke-width="2"/>
+<use xlink:href="#face" fill="url(#glow)"/><use xlink:href="#face" fill="url(#bloom)"/>
+<path d="M9 42Q9 9 42 9H87Q116 9 119 37Q54 35 9 85Z" fill="#b7e6ff" opacity=".08"/>
+<g fill="#addeee"><circle cx="35" cy="25" r="3"/><circle cx="46" cy="25" r="3" opacity=".72"/><circle cx="57" cy="25" r="3" opacity=".45"/></g>
+<path d="M22 87L49 61L58 68L34 94Q29 100 23 95Q19 92 22 87Z" fill="#054d7c"/>
+<path d="M22 84L50 57L59 65L33 92Q28 98 23 93Q19 89 22 84Z" fill="url(#fold)"/>
+<path d="M23 43Q28 38 33 42L57 62Q61 66 57 70L46 81Q50 75 42 69L23 53Q18 48 23 43Z" fill="url(#cap)"/>
+<path d="M62 42H105Q109 42 107 47L102 55H57Q54 55 55 52L60 44Z" fill="#a3f7ff"/>
+<path d="M91 42H105Q109 42 107 47L88 79H71Z" fill="url(#seven)"/>
+<path d="M84 55L91 42H105Z" fill="#2d70e4" opacity=".78"/>
+<rect x="64" y="89" width="41" height="10" rx="4" fill="#6447ff"/>
+<rect x="64" y="86" width="41" height="10" rx="4" fill="#e3dbff"/>
+<rect x="66" y="86" width="37" height="3" rx="1.5" fill="white"/>
+<use xlink:href="#tile" fill="none" stroke="url(#glaze)" stroke-width="6"/></g>
+<use xlink:href="#tile" fill="none" stroke="#fff" stroke-width="1.4" opacity=".52"/>
+</svg>

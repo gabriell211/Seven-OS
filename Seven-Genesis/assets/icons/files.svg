@@ -1,0 +1,32 @@
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" width="128" height="128" viewBox="0 0 128 128">
+<title>Arquivos</title>
+<defs>
+<linearGradient id="body" x1="0" y1="0" x2="1" y2="1"><stop offset="0.00" stop-color="#a3f5ff"/><stop offset="0.33" stop-color="#45c9ff"/><stop offset="0.67" stop-color="#2580ed"/><stop offset="1.00" stop-color="#0743af"/></linearGradient><linearGradient id="glaze" x2="0" y2="1"><stop stop-color="#fff" stop-opacity=".5"/><stop offset=".23" stop-color="#fff" stop-opacity=".04"/><stop offset=".7" stop-color="#fff" stop-opacity="0"/><stop offset="1" stop-color="#111331" stop-opacity=".3"/></linearGradient><path id="tile" d="M64 2 C85 2 100 2 110 9 C121 17 126 28 126 51 L126 77 C126 100 121 111 110 119 C100 126 85 126 64 126 C43 126 28 126 18 119 C7 111 2 100 2 77 L2 51 C2 28 7 17 18 9 C28 2 43 2 64 2Z"/><clipPath id="clip"><path d="M64 2 C85 2 100 2 110 9 C121 17 126 28 126 51 L126 77 C126 100 121 111 110 119 C100 126 85 126 64 126 C43 126 28 126 18 119 C7 111 2 100 2 77 L2 51 C2 28 7 17 18 9 C28 2 43 2 64 2Z"/></clipPath>
+<linearGradient id="back" x2=".1" y2="1">
+ <stop stop-color="#2287e8"/><stop offset="1" stop-color="#073799"/>
+</linearGradient>
+<linearGradient id="paper" x2="0" y2="1">
+ <stop stop-color="#fff"/><stop offset="1" stop-color="#c5e3ff"/>
+</linearGradient>
+<linearGradient id="blue" x2=".15" y2="1">
+ <stop stop-color="#dbfcff"/><stop offset=".24" stop-color="#acfbff"/><stop offset=".67" stop-color="#54cbff"/><stop offset="1" stop-color="#33aafa"/>
+</linearGradient>
+<path id="folder" d="M13 65 Q12 55 23 55 H58 Q62 55 66 51 L71 47 Q75 44 81 44 H106 Q117 44 116 55 L111 92 Q110 102 99 102 H30 Q19 102 18 92Z"/>
+</defs>
+<use xlink:href="#tile" fill="url(#body)"/>
+<g clip-path="url(#clip)">
+<path d="M0 0H128V25Q25 20 -5 98Z" fill="#eaffff" opacity=".15"/>
+<path d="M15 37 Q15 24 27 24 H43 Q51 24 56 30 L61 35 H99 Q112 35 112 48 V94 H15Z" fill="url(#back)" stroke="#c7f6ff" stroke-width="2"/>
+<rect x="23" y="33" width="71" height="42" rx="7" fill="#bbeaff"/>
+<rect x="26" y="39" width="77" height="44" rx="6" fill="url(#paper)"/>
+<rect x="26" y="45" width="70" height="10" rx="2" fill="#b2cbef"/>
+<use xlink:href="#folder" y="7" fill="#0e489d" opacity=".4"/>
+<use xlink:href="#folder" y="3" fill="#049afa"/>
+<use xlink:href="#folder" fill="url(#blue)" stroke="#e4fcff" stroke-width="2.3"/>
+<path d="M20 81 Q51 86 113 65 L110 94 Q109 100 101 100 H31 Q22 100 21 94Z" fill="#fff" opacity=".17"/>
+<rect x="48" y="69" width="33" height="9" rx="4.5" fill="#e7fcff"/>
+<rect x="48" y="68" width="33" height="7" rx="3.5" fill="#237dbc"/>
+<rect x="50" y="70" width="29" height="4" rx="2" fill="#185f9d"/>
+<use xlink:href="#tile" fill="none" stroke="url(#glaze)" stroke-width="6"/></g>
+<use xlink:href="#tile" fill="none" stroke="#fff" stroke-width="1.4" opacity=".52"/>
+</svg>

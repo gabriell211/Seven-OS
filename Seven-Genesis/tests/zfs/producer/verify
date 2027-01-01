@@ -1,0 +1,22 @@
+#!/usr/bin/env bash
+set -eu
+. ./env
+test -s genesis.raw && test -f genesis.log
+test "$(stat -c '%s' genesis.raw)" = 134217728
+grep -q '^ZFS_FIXTURE_OK' genesis.log
+H=$(sha256sum genesis.raw | awk '{print $1}')
+grep -q "^$H  /vdev/genesis.raw" genesis.log
+grep -q "^$H  /dev/vda" genesis.log
+mkdir -p oracle
+ln genesis.raw oracle/genesis.raw
+zdb -lu genesis.raw >labels.txt
+zdb -e -p "$PWD/oracle" -dddddd genesis >objects.txt
+zdb -e -p "$PWD/oracle" -bcc genesis >blocks.txt 2>&1
+mkdir -p recovered
+while read -r sum name;do
+  dst="recovered/$name"
+  mkdir -p "$(dirname "$dst")"
+  zdb -e -p "$PWD/oracle" -r genesis "$name" "$dst" || exit 1
+done <guest/files.sha256
+(cd recovered;sha256sum -c ../guest/files.sha256)
+sha256sum genesis.raw guest/files.sha256 labels.txt objects.txt blocks.txt >proof.sha256

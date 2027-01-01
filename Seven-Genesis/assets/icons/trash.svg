@@ -1,0 +1,89 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" width="256" height="256">
+<title>Lixeira</title>
+<defs>
+  <linearGradient id="base">
+    <stop stop-color="#6284a8"/>
+    <stop offset=".08" stop-color="#ddeaf6"/>
+    <stop offset=".17" stop-color="#fff"/>
+    <stop offset=".33" stop-color="#c1d5e5"/>
+    <stop offset=".53" stop-color="#a2b7cd"/>
+    <stop offset=".73" stop-color="#e9f6ff"/>
+    <stop offset=".87" stop-color="#8ca9cb"/>
+    <stop offset="1" stop-color="#536d94"/>
+  </linearGradient>
+  <linearGradient id="silver">
+    <stop stop-color="#d4e7f5"/>
+    <stop offset=".09" stop-color="#8ba5c1"/>
+    <stop offset=".24" stop-color="#b6cfe1"/>
+    <stop offset=".50" stop-color="#eff9ff"/>
+    <stop offset=".71" stop-color="#d0e1f0"/>
+    <stop offset=".91" stop-color="#7391b3"/>
+    <stop offset="1" stop-color="#9fbcd3"/>
+  </linearGradient>
+  <linearGradient id="well" x2="0" y2="1">
+    <stop stop-color="#233967" stop-opacity=".54"/>
+    <stop offset=".55" stop-color="#496f9d" stop-opacity=".16"/>
+    <stop offset="1" stop-color="#f9feff" stop-opacity=".8"/>
+  </linearGradient>
+  <linearGradient id="frost">
+    <stop stop-color="#94b7d9" stop-opacity=".96"/>
+    <stop offset=".035" stop-color="#eefaff"/>
+    <stop offset=".085" stop-color="#c3d8ee" stop-opacity=".87"/>
+    <stop offset=".20" stop-color="#fff" stop-opacity=".99"/>
+    <stop offset=".32" stop-color="#ecf8ff" stop-opacity=".89"/>
+    <stop offset=".52" stop-color="#ccdfef" stop-opacity=".68"/>
+    <stop offset=".72" stop-color="#eff9ff" stop-opacity=".77"/>
+    <stop offset=".83" stop-color="#a8bfd7" stop-opacity=".88"/>
+    <stop offset=".92" stop-color="#8faac9" stop-opacity=".94"/>
+    <stop offset=".972" stop-color="#e4f3ff"/>
+    <stop offset="1" stop-color="#829db7"/>
+  </linearGradient>
+  <linearGradient id="body" x1=".46" y1=".03" x2=".52" y2="1">
+    <stop stop-color="#486d98" stop-opacity=".7"/>
+    <stop offset=".18" stop-color="#a2c4e6" stop-opacity=".2"/>
+    <stop offset=".41" stop-color="#fff" stop-opacity=".14"/>
+    <stop offset=".81" stop-color="#e3eeff" stop-opacity=".09"/>
+    <stop offset="1" stop-color="#4d749b" stop-opacity=".5"/>
+  </linearGradient>
+  <linearGradient id="sheen" x1=".4" y1=".2" x2=".7" y2=".83">
+    <stop stop-color="#fff" stop-opacity=".04"/>
+    <stop offset="1" stop-color="#fff" stop-opacity=".54"/>
+  </linearGradient>
+  <linearGradient id="rim" x1="0" y1=".3" x2="1" y2=".6">
+    <stop stop-color="#f2ffff"/>
+    <stop offset=".26" stop-color="#fff"/>
+    <stop offset=".63" stop-color="#d4e4f5"/>
+    <stop offset=".83" stop-color="#fffeff"/>
+    <stop offset="1" stop-color="#d6e7fb"/>
+  </linearGradient>
+  <radialGradient id="shade">
+    <stop stop-color="#102442" stop-opacity=".62"/>
+    <stop offset=".68" stop-color="#0d213a" stop-opacity=".3"/>
+    <stop offset="1" stop-color="#0d213a" stop-opacity="0"/>
+  </radialGradient>
+</defs>
+<ellipse cx="128" cy="225" rx="90" ry="27" fill="url(#shade)"/>
+<path d="M50 209L52 222C57 251 199 251 204 222L206 209Z" fill="url(#base)" stroke="#587492" stroke-width="2"/>
+<ellipse cx="128" cy="213" rx="77" ry="24" fill="url(#silver)"/>
+<ellipse cx="128" cy="214" rx="68" ry="17" fill="url(#well)"/>
+<path d="M51 214L28 50C28 8 228 8 228 50L205 214C205 184 51 184 51 214Z" fill="url(#silver)" opacity=".42"/>
+<ellipse cx="128" cy="49" rx="102" ry="33" fill="url(#rim)" stroke="#89a5be" stroke-width="2"/>
+<ellipse cx="128" cy="49" rx="98" ry="30" fill="white"/>
+<ellipse cx="128" cy="50" rx="93" ry="25" fill="url(#silver)"/>
+<ellipse cx="128" cy="50" rx="93" ry="25" fill="url(#well)"/>
+<path d="M36 52C33 19 221 20 220 52C209 24 45 24 36 52Z" fill="#2f4c6a" opacity=".5"/>
+<!-- Parede externa e reflexo na borda dianteira. -->
+<path d="M28 50C28 89 228 89 228 50L205 214C202 243 54 243 51 214Z" fill="url(#frost)" stroke="#a4bfd6" stroke-width="2"/>
+<path d="M28 50C28 89 228 89 228 50L205 214C202 243 54 243 51 214Z" fill="url(#body)"/>
+<path d="M34 64C63 92 199 91 223 62L219 96C164 104 84 139 49 183Z" fill="url(#sheen)"/>
+<path d="M58 78L74 224Q81 227 90 228L79 83Z" fill="#fff" opacity=".48"/>
+<path d="M33 67L54 211Q56 219 61 220L41 73Z" fill="#fff" opacity=".67"/>
+<path d="M218 69L198 220Q202 217 203 211L224 64Z" fill="#fff" opacity=".8"/>
+<path d="M181 80L171 227L181 225L195 77Z" fill="#f8ffff" opacity=".36"/>
+<path d="M51 210C61 238 193 238 205 210L204 215C196 243 56 243 51 214Z" fill="url(#rim)"/>
+<path d="M53 219C72 247 185 247 202 220" stroke="#fff" opacity=".75" stroke-width="2.3" fill="none"/>
+<path d="M26 49C27 88 229 88 230 49L229 59C220 101 34 101 27 59Z" fill="#5a799f" opacity=".43"/>
+<path d="M26 49C27 88 229 88 230 49L229 56C224 94 32 94 27 56Z" fill="url(#base)"/>
+<path d="M26 49C29 94 226 94 230 49L221 49C221 80 35 80 35 49Z" fill="url(#rim)"/>
+<path d="M28 53C37 90 217 90 228 53" fill="none" stroke="white" stroke-width="3"/>
+</svg>

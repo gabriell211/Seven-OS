@@ -1,0 +1,21 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="28" height="28" viewBox="0 0 28 28">
+  <title>Atualizações</title>
+  <defs>
+    <linearGradient id="base" x1=".4" y1="0" x2=".6" y2="1">
+      <stop stop-color="#89E98A"/>
+      <stop offset=".48" stop-color="#40CE65"/>
+      <stop offset="1" stop-color="#16AC4D"/>
+    </linearGradient>
+    <linearGradient id="rim" x2="0" y2="1">
+      <stop stop-color="#fff" stop-opacity=".48"/>
+      <stop offset=".45" stop-color="#fff" stop-opacity=".05"/>
+      <stop offset="1" stop-color="#140F3F" stop-opacity=".19"/>
+    </linearGradient>
+  </defs>
+  <rect y="1" width="28" height="26" rx="6.25" fill="url(#base)"/>
+  <rect x=".5" y="1.5" width="27" height="25" rx="5.75" fill="none" stroke="url(#rim)"/>
+  <g fill="none" stroke="#fff" stroke-width="2.15" stroke-linecap="round" stroke-linejoin="round">
+    <path d="M6 12a8.2 8.2 0 0 1 15-2M22 16a8.2 8.2 0 0 1-15 2"/>
+    <path d="M21.5 5.7v5h-5m-10 11.6v-5h5"/>
+  </g>
+</svg>

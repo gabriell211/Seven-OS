@@ -1,0 +1,120 @@
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" width="384" height="192" viewBox="0 0 384 192">
+  <title>Unidade de armazenamento VirtIO</title>
+  <defs>
+    <linearGradient id="metal" x1="0" y1=".13" x2="1" y2=".7">
+      <stop stop-color="#7d99bb"/><stop offset=".18" stop-color="#f9ffff"/><stop offset=".35" stop-color="#738297"/>
+      <stop offset=".52" stop-color="#424f67"/><stop offset=".8" stop-color="#dfedff"/><stop offset="1" stop-color="#889bb9"/>
+    </linearGradient>
+    <linearGradient id="body" x1=".25" y1="0" x2=".75" y2="1">
+      <stop stop-color="#4f617c"/><stop offset=".4" stop-color="#232c40"/><stop offset=".9" stop-color="#101725"/><stop offset="1" stop-color="#3e4e64"/>
+    </linearGradient>
+    <linearGradient id="rim" x1="0" y1="0" x2=".98" y2=".05">
+      <stop stop-color="#6e7792"/><stop offset=".14" stop-color="#33435e"/><stop offset=".167" stop-color="#98a9bc"/>
+      <stop offset=".215" stop-color="#223043"/><stop offset=".5" stop-color="#0d1424"/><stop offset=".78" stop-color="#192332"/>
+      <stop offset=".97" stop-color="#526686"/><stop offset="1" stop-color="#091527"/>
+    </linearGradient>
+    <linearGradient id="silicon" x1="0" y1="0" x2="1" y2=".95">
+      <stop stop-color="#42516e"/><stop offset=".6" stop-color="#121a2e"/><stop offset="1" stop-color="#253953"/>
+    </linearGradient>
+    <linearGradient id="die" x1=".2" y1="0" x2=".8" y2="1">
+      <stop stop-color="#59728f"/><stop offset=".1" stop-color="#42526a"/><stop offset=".48" stop-color="#293449"/>
+      <stop offset=".51" stop-color="#222e43"/><stop offset=".8" stop-color="#0c1828"/><stop offset="1" stop-color="#193e55"/>
+    </linearGradient>
+    <linearGradient id="gold">
+      <stop stop-color="#fffad4"/><stop offset=".26" stop-color="#ffd784"/><stop offset=".48" stop-color="#fff3a0"/>
+      <stop offset=".82" stop-color="#c87918"/><stop offset="1" stop-color="#9c520e"/>
+    </linearGradient>
+    <linearGradient id="logo" x1="0" y1="0" x2="0" y2="1">
+      <stop stop-color="#ffffff"/><stop offset=".55" stop-color="#f0faff"/><stop offset="1" stop-color="#82e8f8"/>
+    </linearGradient>
+    <linearGradient id="pins">
+      <stop stop-color="#efb94f"/><stop offset=".35" stop-color="#ffe6a3"/><stop offset=".78" stop-color="#b7772e"/><stop offset="1" stop-color="#e8bd69"/>
+    </linearGradient>
+    <linearGradient id="cyan">
+      <stop stop-color="#066495"/><stop offset=".2" stop-color="#01e4ff"/><stop offset=".5" stop-color="#e3ffff"/>
+      <stop offset=".8" stop-color="#00efff"/><stop offset="1" stop-color="#0490aa"/>
+    </linearGradient>
+    <radialGradient id="light">
+      <stop stop-color="#1fffff" stop-opacity=".95"/><stop offset=".37" stop-color="#00dcff" stop-opacity=".6"/><stop offset="1" stop-color="#00c3ff" stop-opacity="0"/>
+    </radialGradient>
+    <radialGradient id="bolt" cx=".25" cy=".08" r=".93">
+      <stop stop-color="#ffffff"/><stop offset=".52" stop-color="#9fabbd"/><stop offset=".84" stop-color="#48566f"/><stop offset="1" stop-color="#b9d2e7"/>
+    </radialGradient>
+    <g id="screw">
+      <circle r="7.1" fill="#071021" stroke="#506786" stroke-width="1.4"/>
+      <circle r="5.7" fill="url(#bolt)"/>
+      <path d="m-1-3 2.1 1 2-.2-.2 2L3 2l-2 0-1 1.5L-1.4 2l-2-.1.8-2-.4-2.1L-1-2Z" fill="#122136"/>
+    </g>
+    <g id="contacts">
+      <path d="M1 0H22l2 2-2 2H1Z" fill="url(#gold)" stroke="#e59f2f" stroke-width=".5"/>
+    </g>
+    <g id="group">
+      <use xlink:href="#contacts"/>
+      <use xlink:href="#contacts" y="5.8"/>
+      <use xlink:href="#contacts" y="11.6"/>
+      <use xlink:href="#contacts" y="17.4"/>
+    </g>
+    <g id="pads">
+      <path d="M0 0h6v8H0zM11 0h6v8h-6zM22 0h6v8h-6zM33 0h6v8h-6z" fill="url(#pins)"/>
+    </g>
+    <g id="pins-row">
+      <use xlink:href="#pads" x="97"/><use xlink:href="#pads" x="141"/><use xlink:href="#pads" x="185"/>
+    </g>
+    <g id="memory">
+      <path d="M0 1Q0-2 3-2H33Q36-2 36 1V42Q36 45 33 45H3Q0 45 0 42Z" fill="#010610"/>
+      <rect width="36" height="41" rx="3" fill="url(#silicon)" stroke="#7a8a9d" stroke-width="1.2"/>
+      <path d="M4 6h27M4 10h27" stroke="#c3d3de" stroke-opacity=".33" stroke-width="1.4"/>
+      <circle cx="6" cy="34" r="1.6" fill="#7287a3"/>
+    </g>
+    <g id="traces" fill="none" stroke="#96b8d9" stroke-width="1.3">
+      <path d="M39 34H50L66 18H84M39 40H52L68 24H93M39 46H54L70 30H93M39 52H56L72 36H93M39 58H58L74 42H93M39 64H60L76 48H93"/>
+      <circle cx="39" cy="34" r="2"/><circle cx="39" cy="52" r="2"/>
+    </g>
+    <path id="label" fill-rule="evenodd" d="M0 0H7L14 23 21 0H28L18 31H10ZM32 0H39V31H32ZM45 0H60Q71 0 71 10Q71 17 65 20L73 31H64L57 21H52V31H45ZM52 6V15H59Q64 15 64 10.5T59 6ZM74 0H100V6H90.5V31H83.5V6H74ZM104 0H111V31H104ZM131-.5C152-.5 152 31.5 131 31.5C110 31.5 110-.5 131-.5ZM131 5.8C120 5.8 120 25.2 131 25.2C142 25.2 142 5.8 131 5.8Z"/>
+  </defs>
+  <!-- Três profundidades da borda de liga metálica, sem sombra externa. -->
+  <g transform="matrix(1,-.23,.49,.76,8,76)">
+    <path d="M26 9V4L18 22 11 45V120Q11 134 26 134H287Q299 134 304 121L309 106 305 63Z" fill="#03091a" stroke="#536078" stroke-width="1.5"/>
+    <path d="M16 8 9 27V116Q9 130 22 130H286Q296 130 302 119L309 103 262 69Z" fill="url(#rim)" stroke="#15263c"/>
+    <path d="M20 123H284Q298 123 303 112" fill="none" stroke="#040811" stroke-width="2.8"/>
+    <path d="M30 116H288" stroke="#adbed1" stroke-opacity=".48"/>
+    <path d="M35 126H202" stroke="#7489a2" stroke-opacity=".48"/>
+    <path d="M57 119H128M156 119H186" stroke="#000817" stroke-width="4" stroke-linecap="round"/>
+    <path d="M235 119h29" stroke="#061322" stroke-width="8" stroke-linecap="round"/>
+    <ellipse cx="250" cy="119" rx="26" ry="8" fill="url(#light)" opacity=".65"/>
+    <path d="M238 119h24" stroke="#96ffff" stroke-width="3.5" stroke-linecap="round"/>
+    <rect x="15" width="295" height="112" rx="11" fill="url(#metal)" stroke="#c9defb" stroke-width="1.5"/>
+    <rect x="19" y="4" width="287" height="104" rx="8" fill="url(#body)" stroke="#030b19" stroke-width="1.6"/>
+    <path d="M26 5H296" stroke="#8e9eb9" stroke-width="1.5"/>
+    <path d="M48 105H290" stroke="#090f21" stroke-width="2"/>
+    <!-- Conector de borda com chave. -->
+    <path d="M0 15H33V99H0V82H10V77H0Z" fill="#2e2115" stroke="#0c1326" stroke-width="2"/>
+    <use xlink:href="#group" y="17"/><use xlink:href="#group" y="40.2"/>
+    <use xlink:href="#contacts" y="63.4"/><use xlink:href="#contacts" y="69.2"/>
+    <use xlink:href="#contacts" y="83.4"/><use xlink:href="#contacts" y="89.2"/>
+    <path d="M29 16V97" stroke="#02060e" stroke-width="6"/>
+    <path d="M34 16V97" stroke="#8999ae" stroke-width="2"/>
+    <use xlink:href="#traces" opacity=".8"/>
+    <use xlink:href="#traces" transform="translate(0,113) scale(1,-1)" opacity=".5"/>
+    <use xlink:href="#traces" transform="translate(330,1) scale(-1,1)" opacity=".85"/>
+    <use xlink:href="#traces" transform="translate(330,113) scale(-1,-1)" opacity=".7"/>
+    <path d="M42 12H58L67 21M229 12H262L285 35H297M225 101H251L264 88" fill="none" stroke="#8da6c6" stroke-width="1.2"/>
+    <use xlink:href="#memory" transform="translate(42 28) scale(.95 1.36)"/>
+    <use xlink:href="#memory" transform="translate(254 31) scale(1.1 1.28)"/>
+    <use xlink:href="#pins-row" y="11"/>
+    <use xlink:href="#pins-row" y="94"/>
+    <!-- Controlador de grafite com chanfros e gravação vetorial. -->
+    <rect x="80" y="16" width="170" height="82" rx="8" fill="#030917"/>
+    <rect x="81" y="13" width="168" height="79" rx="7" fill="url(#metal)"/>
+    <rect x="83" y="15" width="164" height="75" rx="6" fill="url(#die)" stroke="#182133"/>
+    <path d="M91 18H239" stroke="#effaff" stroke-width="1.4" stroke-opacity=".58"/>
+    <ellipse cx="164" cy="81" rx="79" ry="14" fill="url(#light)" opacity=".8"/>
+    <path d="M96 81H233" stroke="url(#cyan)" stroke-width="4" stroke-linecap="round"/>
+    <path d="M122 80H204" stroke="#ebffff" stroke-width="1.3"/>
+    <use xlink:href="#label" x="92" y="35" fill="#0a1123"/>
+    <use xlink:href="#label" x="92" y="33" fill="url(#logo)"/>
+    <circle cx="91" cy="23" r="1.7" fill="#b0feff"/>
+    <use xlink:href="#screw" x="34" y="15"/><use xlink:href="#screw" x="34" y="96"/>
+    <use xlink:href="#screw" x="295" y="15"/><use xlink:href="#screw" x="295" y="96"/>
+  </g>
+</svg>

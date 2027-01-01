@@ -1,0 +1,10 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="24" height="28" viewBox="0 0 24 28">
+<title>Ponteiro</title>
+<defs>
+ <linearGradient id="graphite" x1=".1" y1="0" x2=".8" y2="1">
+  <stop stop-color="#233a65"/><stop offset=".85" stop-color="#050923"/>
+ </linearGradient>
+</defs>
+<path d="M2 2L21 18H14L18 25L13 27L9 20L3 25Z" fill="#040921" stroke="#08122e" stroke-width="2" stroke-linejoin="round" opacity=".45"/>
+<path d="M1.5 1.5L21 16H13.5L17 23.5L12.8 25.5L9 17.9L3 23Z" fill="url(#graphite)" stroke="#fff" stroke-width="2.1" stroke-linejoin="round"/>
+</svg>

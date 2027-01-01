@@ -1,0 +1,75 @@
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" width="96px" height="112px" viewBox="0 0 96 112">
+  <defs>
+    <path id="exe-sheet" d="M19 4H57.5Q61.6 4 64.5 6.9L86.1 28.5Q89 31.4 89 35.5V92Q89 104 77 104H19Q7 104 7 92V16Q7 4 19 4Z"/>
+    <linearGradient id="exe-paper" x1=".21" y1="0" x2=".65" y2="1">
+      <stop stop-color="#ffffff"/>
+      <stop offset=".38" stop-color="#f9fcff"/>
+      <stop offset=".75" stop-color="#ecf3ff"/>
+      <stop offset="1" stop-color="#d9e4f7"/>
+    </linearGradient>
+    <linearGradient id="exe-rim" x1="0" y1="0" x2=".12" y2="1">
+      <stop stop-color="#ffffff"/>
+      <stop offset=".68" stop-color="#fdfefe"/>
+      <stop offset="1" stop-color="#b3c5e4"/>
+    </linearGradient>
+    <linearGradient id="exe-edge" x1="0" y1="0" x2="1" y2=".55">
+      <stop stop-color="#b7c9e5"/>
+      <stop offset=".52" stop-color="#f6fbff"/>
+      <stop offset="1" stop-color="#8298b9"/>
+    </linearGradient>
+    <radialGradient id="exe-crease" gradientUnits="userSpaceOnUse" cx="71" cy="29" r="24">
+      <stop stop-color="#3d517c" stop-opacity=".46"/>
+      <stop offset=".5" stop-color="#5878a3" stop-opacity=".17"/>
+      <stop offset="1" stop-color="#8ca9d2" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="exe-fold" x1=".22" y1=".75" x2=".66" y2=".25">
+      <stop stop-color="#f8fbff"/>
+      <stop offset=".45" stop-color="#d5e1f3"/>
+      <stop offset=".82" stop-color="#a7bdd9"/>
+      <stop offset="1" stop-color="#e6f0fe"/>
+    </linearGradient>
+    <linearGradient id="exe-violet" x1=".12" y1=".15" x2=".72" y2="1">
+      <stop stop-color="#c8a3ff"/>
+      <stop offset=".6" stop-color="#8c54f7"/>
+      <stop offset="1" stop-color="#5328cd"/>
+    </linearGradient>
+    <linearGradient id="exe-face" x1=".1" y1=".3" x2=".9" y2=".7">
+      <stop stop-color="#6830dc"/>
+      <stop offset="1" stop-color="#3637c9"/>
+    </linearGradient>
+    <path id="exe-diamond" d="M-1.6 -10.8Q0 -12.4 1.6 -10.8L10.8 -1.6Q12.4 0 10.8 1.6L1.6 10.8Q0 12.4 -1.6 10.8L-10.8 1.6Q-12.4 0 -10.8 -1.6Z"/>
+    <g id="exe-crystal">
+      <use xlink:href="#exe-diamond" fill="#283c8c" transform="translate(0 2)" opacity=".25"/>
+      <use xlink:href="#exe-diamond" fill="#402797" transform="translate(0 1.1)"/>
+      <use xlink:href="#exe-diamond" fill="url(#exe-violet)"/>
+      <path d="M-11.6 0L-1.5 -1.2L0 11.6Q-.8 11.6 -1.6 10.8L-10.8 1.6Q-11.6 .8 -11.6 0Z" fill="#653af7"/>
+      <path d="M-1.5 -1.2L11.6 0Q11.6 .8 10.8 1.6L1.6 10.8Q.8 11.6 0 11.6Z" fill="url(#exe-face)"/>
+      <path d="M-10.3 -1.4L-1.3 -10.4Q0 -11.6 1.3 -10.4L10.3 -1.4" fill="none" stroke="#ebd4ff" stroke-width="1" opacity=".7"/>
+    </g>
+  </defs>
+  <g fill="#061734">
+    <use xlink:href="#exe-sheet" transform="translate(-2.9 1.4) scale(1.06)" opacity=".06"/>
+    <use xlink:href="#exe-sheet" transform="translate(-1.9 1.7) scale(1.04)" opacity=".09"/>
+    <use xlink:href="#exe-sheet" transform="translate(-.96 2.2) scale(1.02)" opacity=".16"/>
+    <use xlink:href="#exe-sheet" transform="translate(0 3)" opacity=".2"/>
+  </g>
+  <use xlink:href="#exe-sheet" transform="translate(0 1.8)" fill="url(#exe-edge)" stroke="#536589" stroke-opacity=".44" stroke-width=".85"/>
+  <use xlink:href="#exe-sheet" fill="url(#exe-paper)" stroke="url(#exe-rim)" stroke-width="1.4"/>
+  <path d="M9 80V92Q9 102 19 102H77Q87 102 87 92V80" fill="none" stroke="#fff" stroke-opacity=".72" stroke-width="1.4"/>
+  <use xlink:href="#exe-sheet" fill="url(#exe-crease)"/>
+  <path d="M57.8 5L56 24Q55.3 36 69 36.5L88 37V34Z" fill="#537099" opacity=".08"/>
+  <path d="M59 5L57.6 23Q57 34.6 68.5 35H88V33Z" fill="#344e78" opacity=".16"/>
+  <path d="M58.3 4.3Q60 5.8 60 9.7V22.2Q60 32.1 70 32.1H82.7Q87.2 32.1 88.8 34.5Q88.8 30.9 85.6 27.9L64.5 6.9Q61.9 4.3 58.3 4.3Z" fill="url(#exe-fold)" stroke="#ffffff" stroke-opacity=".8" stroke-width=".9"/>
+  <path d="M63 6.5L86.1 29.7" stroke="#f9fdff" stroke-width="1.2" stroke-linecap="round"/>
+  <g transform="translate(48 51.5)">
+    <use xlink:href="#exe-crystal" y="-14"/>
+    <use xlink:href="#exe-crystal" x="-14"/>
+    <use xlink:href="#exe-crystal" x="14"/>
+    <use xlink:href="#exe-crystal" y="14"/>
+  </g>
+  <g fill="#5224ba" fill-rule="evenodd">
+    <path transform="translate(32 85)" d="M0 0H8V2.4H2.8V4.35H7.45V6.65H2.8V8.7H8V11H0Z"/>
+    <path transform="translate(43.5 85)" d="M-.7 0H2.6L4.3 3.28L6.2 0H9.3L5.98 5.35L9.5 11H6.26L4.2 7.42L2.18 11H-1L2.61 5.35Z"/>
+    <path transform="translate(55.5 85)" d="M0 0H8V2.4H2.8V4.35H7.45V6.65H2.8V8.7H8V11H0Z"/>
+  </g>
+</svg>

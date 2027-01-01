@@ -1,0 +1,92 @@
+[
+  {
+    "termo": "ajuda",
+    "autor": "Juliano P. Junho",
+    "licenca": "CC BY-SA 4.0",
+    "fonte": "https://commons.wikimedia.org/wiki/File:LL-Q5146_%28por%29-Juliano_P._Junho_%28Jjunho%29-ajuda.wav",
+    "url": "https://upload.wikimedia.org/wikipedia/commons/0/06/LL-Q5146_%28por%29-Juliano_P._Junho_%28Jjunho%29-ajuda.wav",
+    "sha256": "62a02ba150eb33bbd7aebcb2d6e17c8d1109998ba0fc218602a0077f2db4c29a",
+    "bytes": 109356
+  },
+  {
+    "termo": "dois",
+    "autor": "Juliano P. Junho",
+    "licenca": "CC BY-SA 4.0",
+    "fonte": "https://commons.wikimedia.org/wiki/File:LL-Q5146_%28por%29-Juliano_P._Junho_%28Jjunho%29-dois.wav",
+    "url": "https://upload.wikimedia.org/wikipedia/commons/7/73/LL-Q5146_%28por%29-Juliano_P._Junho_%28Jjunho%29-dois.wav",
+    "sha256": "0274b7f9c5eeddc3fcca6b5f6ba5f7bf515374471e19705bbfb8a6125d36d3ae",
+    "bytes": 109356
+  },
+  {
+    "termo": "ajuda",
+    "autor": "Nelson Ricardo 2500",
+    "licenca": "CC BY-SA 4.0",
+    "fonte": "https://commons.wikimedia.org/wiki/File:LL-Q5146_%28por%29-Nelson_Ricardo_2500-ajuda.wav",
+    "url": "https://upload.wikimedia.org/wikipedia/commons/7/7d/LL-Q5146_%28por%29-Nelson_Ricardo_2500-ajuda.wav",
+    "sha256": "48514578bb4b3f409aa2d88155ac46e3f6b8bfdfd0217b14c0c794daa21e7590",
+    "bytes": 125740
+  },
+  {
+    "termo": "notícias",
+    "autor": "Nelson Ricardo 2500",
+    "licenca": "CC BY-SA 4.0",
+    "fonte": "https://commons.wikimedia.org/wiki/File:LL-Q5146_%28por%29-Nelson_Ricardo_2500-not%C3%ADcias.wav",
+    "url": "https://upload.wikimedia.org/wikipedia/commons/d/d0/LL-Q5146_%28por%29-Nelson_Ricardo_2500-not%C3%ADcias.wav",
+    "sha256": "78988e5c170ec3a3d79d3cb131ea5851432bf2b09dd93926ba49f74fe5b87a8a",
+    "bytes": 117548
+  },
+  {
+    "termo": "ajuda",
+    "autor": "Santamarcanda",
+    "licenca": "CC BY-SA 4.0",
+    "fonte": "https://commons.wikimedia.org/wiki/File:LL-Q5146_%28por%29-Santamarcanda-ajuda.wav",
+    "url": "https://upload.wikimedia.org/wikipedia/commons/4/49/LL-Q5146_%28por%29-Santamarcanda-ajuda.wav",
+    "sha256": "2bb0e760c9aed1cef86e46fe11153d146c64c0b55e2e1db121ac1a0b17f39cc4",
+    "bytes": 107796
+  },
+  {
+    "termo": "dois",
+    "autor": "Santamarcanda",
+    "licenca": "CC BY-SA 4.0",
+    "fonte": "https://commons.wikimedia.org/wiki/File:LL-Q5146_%28por%29-Santamarcanda-dois.wav",
+    "url": "https://upload.wikimedia.org/wikipedia/commons/2/2e/LL-Q5146_%28por%29-Santamarcanda-dois.wav",
+    "sha256": "a2923895276b10d39b68caca4aedd0ec4321759b1a0a744160baa8f3f7f86ae8",
+    "bytes": 107796
+  },
+  {
+    "termo": "música",
+    "autor": "Santamarcanda",
+    "licenca": "CC BY-SA 4.0",
+    "fonte": "https://commons.wikimedia.org/wiki/File:LL-Q5146_%28por%29-Santamarcanda-m%C3%BAsica.wav",
+    "url": "https://upload.wikimedia.org/wikipedia/commons/d/d1/LL-Q5146_%28por%29-Santamarcanda-m%C3%BAsica.wav",
+    "sha256": "f4e2007a38a22b92be6808f6fd4b3a287441598804045479767c7916042a941c",
+    "bytes": 107796
+  },
+  {
+    "termo": "notícias",
+    "autor": "Santamarcanda",
+    "licenca": "CC BY-SA 4.0",
+    "fonte": "https://commons.wikimedia.org/wiki/File:LL-Q5146_%28por%29-Santamarcanda-not%C3%ADcias.wav",
+    "url": "https://upload.wikimedia.org/wikipedia/commons/d/df/LL-Q5146_%28por%29-Santamarcanda-not%C3%ADcias.wav",
+    "sha256": "8a604bbfc3e6de0d4753fb7411a5726b60a11bbaffad6209ba512afab89fb38d",
+    "bytes": 115988
+  },
+  {
+    "termo": "nove",
+    "autor": "Santamarcanda",
+    "licenca": "CC BY-SA 4.0",
+    "fonte": "https://commons.wikimedia.org/wiki/File:LL-Q5146_%28por%29-Santamarcanda-nove.wav",
+    "url": "https://upload.wikimedia.org/wikipedia/commons/9/99/LL-Q5146_%28por%29-Santamarcanda-nove.wav",
+    "sha256": "b4d9c7ca6d1416515eb86cd81b6d226dd3cf97f0ef360f071c21867b87df875f",
+    "bytes": 99604
+  },
+  {
+    "termo": "nove",
+    "autor": "Iohanen",
+    "licenca": "CC BY-SA 4.0",
+    "fonte": "https://commons.wikimedia.org/wiki/File:PTBR-Nove.ogg",
+    "url": "https://upload.wikimedia.org/wikipedia/commons/4/42/PTBR-Nove.ogg",
+    "sha256": "a4e3c3293fd4268e89419cc7b22c777c090b4e6a50b484a0b4b332ffe4ff97de",
+    "bytes": 15940
+  }
+]

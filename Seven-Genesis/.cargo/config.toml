@@ -1,0 +1,4 @@
+[env]
+CC_x86_64_genesis = "cc"
+AR_x86_64_genesis = "ar"
+CFLAGS_x86_64_genesis = "-ffreestanding -mno-red-zone -mcmodel=kernel -fno-pie -fno-pic -fno-stack-protector"
