@@ -24,6 +24,7 @@ enum Phase {
 
 pub struct Client {
     net: Net,
+    job: Option<crate::office::Job>,
     tls: Option<Stream>,
     request: Box<[u8]>,
     response: Box<[u8]>,
@@ -45,6 +46,7 @@ impl Client {
             return None;
         }
         Some(Self {
+            job: None,
             net: transport::new(card, u64::from_ne_bytes(seed)),
             tls: None,
             request: vec![0; 4096].into_boxed_slice(),
@@ -60,6 +62,18 @@ impl Client {
         })
     }
 
+    pub fn details(&self) -> [crate::console::Line; 3] {
+        self.net.details()
+    }
+    pub fn renew(&mut self) -> bool {
+        if self.busy() || !self.net.linked() {
+            return false;
+        }
+        self.net.renew();
+        self.online = false;
+        crate::log!("REDE renovar DHCP");
+        true
+    }
     pub fn status(&self) -> &'static str {
         if self.online {
             "Ethernet · IPv4"
@@ -70,11 +84,38 @@ impl Client {
         }
     }
 
+    pub fn device(
+        &mut self,
+        ip: core::net::Ipv4Addr,
+        note: Option<&str>,
+        letter: bool,
+    ) -> Result<()> {
+        if self.busy() {
+            return Err("Rede em uso");
+        }
+        self.job = Some(crate::office::Job::start(&mut self.net, ip, note, letter)?);
+        Ok(())
+    }
+    pub fn device_tick(&mut self, office: &mut crate::office::Office) -> Option<bool> {
+        let job = self.job.as_mut()?;
+        match job.step(&mut self.net, office) {
+            Ok(false) => return Some(false),
+            Err(reason) => {
+                office.notice = reason;
+                crate::log!("MULTIFUNCIONAL falha");
+            }
+            Ok(true) => {}
+        }
+        self.net.stop();
+        self.job = None;
+        office.finish(office.notice);
+        Some(true)
+    }
     pub fn busy(&self) -> bool {
-        self.phase != Phase::Idle
+        self.job.is_some() || self.phase != Phase::Idle
     }
     pub fn cancel(&mut self) -> bool {
-        if self.phase == Phase::Idle {
+        if self.job.take().is_none() && self.phase == Phase::Idle {
             return false;
         }
         self.net.stop();

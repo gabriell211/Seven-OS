@@ -53,7 +53,7 @@ def build(work, before):
     (src / "zfs").mkdir(parents=True)
     for name in ("Cargo.toml", "Cargo.lock"):
         shutil.copyfile(ROOT / name, work / name)
-    for name in ("tests", "boot"):
+    for name in ("tests", "boot", "assets"):
         (work / name).symlink_to(ROOT / name, target_is_directory=True)
     if before:
         baseline(src)

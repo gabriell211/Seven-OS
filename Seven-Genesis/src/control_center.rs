@@ -289,17 +289,22 @@ impl Desktop {
         }
         let first = l.line(0);
         c.glass(rect(search.x, first.y - 9, search.w, 1), 0, p.sub, 66);
+        let selected = if matches!(cfg.page, 13..=16) {
+            3
+        } else {
+            cfg.page
+        };
         for (i, id) in cfg.entries().enumerate() {
             let row = l.line(i);
             let cy = row.y + row.h / 2;
-            if id == cfg.page
+            if id == selected
                 || (self.pointer && row.hit(self.position) && self.windows.top() == Some(Ajustes))
             {
                 c.glass(
                     row.inset(1),
                     9,
                     if light { 0x448aff } else { 0x628cef },
-                    if id == cfg.page { 129 } else { 56 },
+                    if id == selected { 129 } else { 56 },
                 );
             }
             let mut x = row.x + 9;
@@ -317,7 +322,7 @@ impl Desktop {
             c.text(
                 x,
                 cy - 9,
-                if cfg.page == id && side >= 250 && id != 8 {
+                if selected == id && side >= 250 && id != 8 {
                     Bold
                 } else {
                     Small
@@ -329,7 +334,19 @@ impl Desktop {
         if cfg.entries().next().is_none() {
             c.text(first.x + 9, first.y + 7, Small, p.sub, "Nenhum ajuste");
         }
-        let title = if cfg.page == 10 {
+        let title = if cfg.page == 16 {
+            self.office.devices[self.office.selected].name()
+        } else if cfg.page == 14 {
+            "Impressoras e scanners"
+        } else if cfg.page == 15 {
+            "Scanner"
+        } else if cfg.page == 13 {
+            "Relatório do sistema"
+        } else if cfg.page == 12 {
+            "Usuários"
+        } else if cfg.page == 11 {
+            self.folder_title()
+        } else if cfg.page == 10 {
             "Perfil local"
         } else if cfg.gallery {
             "Papéis de parede"
@@ -451,8 +468,9 @@ impl Desktop {
         let y = r.y + r.h / 3;
         c.text(r.x + 58, y - 9, Bold, p.ink, "Armazenamento");
         let value = Line::format(format_args!(
-            "Notas   {} de 960 bytes",
-            self.user.note.string().len()
+            "Notas   {} de {} bytes",
+            self.user.note.string().len(),
+            self.user.note_limit()
         ));
         let text = value.text();
         c.text(
@@ -468,7 +486,12 @@ impl Desktop {
         let used = self.user.note.string().len() as i32;
         if used != 0 {
             c.flat(
-                rect(base.x, base.y, (used * base.w / 960).max(4), 8),
+                rect(
+                    base.x,
+                    base.y,
+                    (used * base.w / self.user.note_limit() as i32).max(4),
+                    8,
+                ),
                 4,
                 BLUE,
             );

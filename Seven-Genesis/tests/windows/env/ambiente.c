@@ -18,6 +18,13 @@ extern DWORD (*__imp_GetModuleFileNameA)(void *, char *, DWORD);
 extern void (*__imp_OutputDebugStringW)(const W *);
 extern void (*__imp_ExitProcess)(DWORD);
 
+extern DWORD (*__imp_GetEnvironmentVariableA)(const char *, char *, DWORD);
+extern DWORD (*__imp_GetEnvironmentVariableW)(const W *, W *, DWORD);
+extern int (*__imp_SetEnvironmentVariableA)(const char *, const char *);
+extern int (*__imp_SetEnvironmentVariableW)(const W *, const W *);
+extern DWORD (*__imp_ExpandEnvironmentStringsA)(const char *, char *, DWORD);
+extern DWORD (*__imp_ExpandEnvironmentStringsW)(const W *, W *, DWORD);
+
 const W mensagem[] = u"Ambiente Win64 válido";
 const char arquivo[] = "C:\\AMBIENTE.EXE";
 const W nome[] = u"ambiente.exe";
@@ -58,6 +65,22 @@ static DWORD conferir(void) {
     if (__imp_GetModuleFileNameA(0, short_name, 4) != 4 || __imp_GetLastError() != 122) return 16;
     if (short_name[0] != 'C' || short_name[1] != ':' || short_name[2] != '\\' ||
         short_name[3] != 0 || short_name[4] != 0x31) return 17;
+    W *env = *(W **)(params + 0x80);
+    if (!env || env[0] != 'P') return 18;
+    if (__imp_GetEnvironmentVariableW(u"systemdrive", full, 64) != 2 ||
+        full[0] != 'C' || full[1] != ':' || full[2]) return 19;
+    if (!__imp_SetEnvironmentVariableA("Cor", "Azul")) return 20;
+    if (__imp_GetEnvironmentVariableA("COR", 0, 0) != 5) return 21;
+    if (__imp_GetEnvironmentVariableA("cor", short_name, 4) != 5 ||
+        short_name[0] != 'C' || short_name[4] != 0x31) return 22;
+    if (__imp_ExpandEnvironmentStringsA("%cor%", short_name, 5) != 5 ||
+        short_name[0] != 'A' || short_name[3] != 'l' || short_name[4]) return 23;
+    if (!__imp_SetEnvironmentVariableW(u"COR", u"ação")) return 24;
+    if (__imp_ExpandEnvironmentStringsW(u"[%cor%]", full, 64) != 7 ||
+        full[2] != 0xe7 || full[3] != 0xe3 || full[5] != ']' || full[6]) return 25;
+    if (!__imp_SetEnvironmentVariableW(u"cor", 0)) return 26;
+    if (__imp_GetEnvironmentVariableA("cor", short_name, 5) ||
+        __imp_GetLastError() != 203) return 27;
     __imp_OutputDebugStringW(mensagem);
     return 42;
 }

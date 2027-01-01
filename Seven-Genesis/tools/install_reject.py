@@ -32,7 +32,7 @@ def extract(iso, source, path):
 def variants(tmp):
     conf = extract(ISO, CONFIG, tmp / "limine.conf")
     image = extract(ISO, MODULE, tmp / "instalar.bin")
-    require(image.startswith((b"GENESIS-IMAGE-V2", b"GENESIS-IMAGE-V3", b"GENESIS-IMAGE-V4")) and len(image) > 512 + 2048, "Módulo de instalação ausente")
+    require(image.startswith((b"GENESIS-IMAGE-V2", b"GENESIS-IMAGE-V3", b"GENESIS-IMAGE-V4", b"GENESIS-IMAGE-V5")) and len(image) > 512 + 2048, "Módulo de instalação ausente")
     modules = [s for s in conf.splitlines(keepends=True) if s.strip().startswith(b"module_path:")]
     require(len(modules) == 4 and modules[-1].strip() == f"module_path: boot():{MODULE}".encode(),
             "A imagem deve encerrar a sequência de quatro módulos da ISO")

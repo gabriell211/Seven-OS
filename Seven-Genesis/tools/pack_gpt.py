@@ -110,7 +110,7 @@ def sparse(stream, elf, limit, v2):
     return first, mask, index, refs, data
 
 
-def pack(v2, raw, kernel, target):
+def pack(v2, raw, kernel, target, *, compact=False):
     parent = target.parent.resolve(strict=True)
     if parent.is_relative_to("/dev") or target.name in ("", ".", ".."):
         raise ValueError("Escolha um arquivo novo fora de /dev.")
@@ -132,6 +132,16 @@ def pack(v2, raw, kernel, target):
     header = bytearray(SECTOR)
     struct.pack_into("<16sIIII", header, 0, b"GENESIS-IMAGE-V4", len(module), COUNT, first, len(elf))
     payload = (module, mask, index, refs, data)
+    if compact:
+        encoder = zlib.compressobj(9, zlib.DEFLATED, -15)
+        packed = encoder.compress(mask + index) + encoder.flush()
+        if len(packed) + 4 > len(mask) + len(index):
+            raise ValueError("Mapa de instalação grande demais.")
+        table = struct.pack('<I', len(packed)) + packed
+        table += bytes(-len(table) % SECTOR)
+        fixed += len(table) - len(mask) - len(index)
+        payload = (module, table, refs, data)
+        header[:16] = b"GENESIS-IMAGE-V5"
     digest = hashlib.sha256()
     for part in (header[:32], header[64:], *payload, elf):
         digest.update(part)
@@ -152,9 +162,9 @@ if __name__ == "__main__":
         parser.add_argument(name, type=Path)
     args = parser.parse_args()
     try:
-        size = pack(args.v2, args.gpt, args.nucleo, args.saida)
+        size = pack(args.v2, args.gpt, args.nucleo, args.saida, compact=True)
     except FileExistsError:
         parser.error("O destino já existe. Escolha um nome novo.")
     except (OSError, ValueError) as error:
         parser.error(str(error))
-    print(f"Mídia V4 de {size} bytes com instalação V2 e GPT de {LAB_MIB} MiB.")
+    print(f"Mídia V5 de {size} bytes com instalação V2 e GPT de {LAB_MIB} MiB.")

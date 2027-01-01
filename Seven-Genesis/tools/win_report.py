@@ -59,7 +59,7 @@ def main():
             for row in tests:
                 require(row["duplos_cliques"] == len(row["execucoes"]) == 1, group)
                 launch = row["execucoes"][0]
-                require(launch["chamadas"] == 16 and launch["retorno"] == 42
+                require(launch["chamadas"] == 26 and launch["retorno"] == 42
                         and launch["texto"] == "Ambiente Win64 válido", launch)
         if group in ("win64", "win64-abi", "win64-heap", "win64-ambiente"):
             for test in tests:

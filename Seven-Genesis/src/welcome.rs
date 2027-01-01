@@ -200,11 +200,7 @@ impl Desktop {
             option: 0,
             pin_field: 0,
             pin_lengths: [0; 2],
-            pin_notice: if self.user.blocked {
-                "Perfil indisponível. Verifique o disco."
-            } else {
-                ""
-            },
+            pin_notice: "",
             checking: false,
         });
         crate::log!(
@@ -294,6 +290,15 @@ impl Desktop {
                 return;
             }
             match key {
+                9 if stage == Unlock && !self.shell.fs.prepared && self.user.next_user() => {
+                    self.welcome = None;
+                    self.welcome_stage(Unlock);
+                    self.windows.top_dock(self.look().raised);
+                    self.reset_config();
+                    self.paint_background();
+                    crate::log!("PESSOAS selecao alterada");
+                    return;
+                }
                 9 if stage == Pin => wizard.pin_field ^= 1,
                 10 | 13 => return self.welcome_advance(),
                 _ if self.entry.edit(wizard.pin_field, key) => {
@@ -418,6 +423,7 @@ impl Desktop {
                     self.look().theme
                 );
                 self.welcome = None;
+                self.prepare_home();
                 self.reset_config();
                 self.paint_background();
             }
@@ -446,6 +452,7 @@ impl Desktop {
         self.entry.clear();
         if ok {
             self.welcome = None;
+            self.prepare_home();
             self.limit = Default::default();
             self.last_time = None;
             self.paint_background();
@@ -474,6 +481,15 @@ impl Desktop {
         }
         let r = card(w, h);
         let pos = self.position;
+        if wizard.step == Unlock
+            && wizard.menu.is_none()
+            && !self.shell.fs.prepared
+            && self.user.can_switch()
+            && Form::new(w, h).field(Field::Name).hit(pos)
+        {
+            self.welcome_key(9);
+            return;
+        }
         if let Some(menu) = wizard.menu {
             if let Some(index) = (0..menu.rows()).find(|&i| item(w, h, menu, i).hit(pos)) {
                 self.welcome_pick(menu, index);

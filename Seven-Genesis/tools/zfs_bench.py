@@ -39,7 +39,7 @@ def build(tmp, source):
     (src / "zfs").mkdir(parents=True)
     shutil.copyfile(ROOT / "Cargo.toml", tmp / "Cargo.toml")
     shutil.copyfile(ROOT / "Cargo.lock", tmp / "Cargo.lock")
-    for name in ("tests", "boot"):
+    for name in ("tests", "boot", "assets"):
         (tmp / name).symlink_to(ROOT / name, target_is_directory=True)
     shutil.copyfile(Path(__file__).with_suffix(".rs"), src / "main.rs")
     modules = [source / "zfs.rs", *sorted((source / "zfs").glob("*.rs"))]

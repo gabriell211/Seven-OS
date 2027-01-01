@@ -5,11 +5,17 @@ import hashlib
 import json
 from pathlib import Path
 import re
+import struct
+import zlib
 import subprocess
 import tempfile
 
 from check import OUT, ROOT, compare, require, run
 from seven_disk import build, SECTOR
+from first_run_checks import PIN, ITERATIONS, require_locked, type_pin, wait_pin
+from personal_disk import gpt_marker
+from console_checks import send_key
+from desktop_checks import settle
 
 DEST = OUT / 'zfs'
 ISO = OUT / 'seven-genesis.iso'
@@ -22,6 +28,36 @@ def digest(path):
         return hashlib.file_digest(stream, 'sha256').hexdigest()
 
 
+def test_account(disk, plan):
+    """Adicionar a conta apenas à cópia recém-gerada no diretório temporário."""
+    require(digest(disk) == plan['sha256'], 'Origem do ensaio divergente')
+    body = bytearray(1024)
+    body[:9] = b'S7PREF03\x04'
+    body[9:39] = bytes([0, 0, 0, 60, 0, 100]) * 5
+    body[39:45] = b'\xffSeven'
+    body[88:104] = b'GenesisTesteZFS!'
+    body[104:136] = hashlib.pbkdf2_hmac('sha256', PIN.encode(), body[88:104], ITERATIONS)
+    header = bytearray(SECTOR)
+    struct.pack_into('<16sQII', header, 0, b'GENESIS-SETUP-V1', 1, 136, zlib.crc32(body))
+    struct.pack_into('<I', header, 508, zlib.crc32(header[:508]))
+    with disk.open('r+b') as stream:
+        stream.seek(1024 * SECTOR)
+        require(stream.read(7 * SECTOR) == bytes(7 * SECTOR), 'Perfil preexistente')
+        stream.seek(1024 * SECTOR)
+        stream.write(gpt_marker(1024) + header + body)
+    plan['modelo_sha256'] = plan['sha256']
+    plan['sha256'] = digest(disk)
+
+
+def unlock(send, tty, record, path, png, initial):
+    require_locked(record)
+    type_pin(send)
+    offset = record.stat().st_size
+    send_key(send, 'ret')
+    wait_pin(record, offset, 'PRIMEIRO desbloqueado')
+    settle(send, path, png.with_stem(png.stem + '-mesa'))
+
+
 def exercise(disk, transport, firmware, scenario):
     folder = DEST / scenario / transport
     folder.mkdir(parents=True, exist_ok=True)
@@ -31,7 +67,7 @@ def exercise(disk, transport, firmware, scenario):
     desktop = scenario == 'disco'
     expected = [f'DUPLO {ext} retorno=42 texto=Ola do {ext.upper()}' for ext in FORMATS]
     result = run(ISO if scenario == 'midia' else None, case, folder, expected,
-                 'extra' if desktop else 'setup', disk=disk,
+                 'restored' if desktop else 'setup', disk=disk, gui=unlock if desktop else None,
                  disk_kind='zfs-virtio' if via else 'zfs',
                  script=None if desktop else lambda *_: None)
     name = result['caso']
@@ -69,6 +105,7 @@ def main():
         subprocess.run(['zstd', '-qd', FIXTURE / 'genesis.raw.zst', '-o', pool], check=True)
         require(digest(pool) == (FIXTURE / 'raw.sha256').read_text().split()[0], 'Pool divergente')
         plan = build(OUT / 'genesis.elf', pool, disk)
+        test_account(disk, plan)
         slot = plan['particoes'][3]
         rows = []
         with ThreadPoolExecutor(2) as jobs:

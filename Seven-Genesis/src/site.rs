@@ -107,6 +107,13 @@ impl Desktop {
         let Some(net) = self.network.as_mut() else {
             return false;
         };
+        if let Some(dirty) = net.device_tick(&mut self.office) {
+            return dirty;
+        }
+        if self.office.waiting {
+            self.office.waiting = false;
+            self.office.notice = "Operação interrompida";
+        }
         if !net.busy() {
             self.owner = self
                 .tools

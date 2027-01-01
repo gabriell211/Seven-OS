@@ -163,8 +163,19 @@ def capture(path, sock, png, tty, serial, extra, resolution, gui, script, *, ins
         command(sock, conn, 'quit')
         return digest(pixels), count
 
+NICS = {
+    "rtl8139": ("10ec:8139", "rtl8139"),
+    "e1000": ("8086:100e", "e1000"),
+    "e1000-82544gc": ("8086:100c", "e1000"),
+    "e1000-82545em": ("8086:100f", "e1000"),
+    "e1000e": ("8086:10d3", "e1000"),
+    "virtio-net-pci": ("1af4:1000", "virtio-net"),
+    "virtio-net-pci-non-transitional": ("1af4:1041", "virtio-net"),
+}
+
+
 def run(iso, case, output, extra, profile, disk=None, *, resolution=(1024,768), gui=None, script=None,
-        personal=None, attached=False, rtc="2026-12-30T10:07:00", audio=None, network=None,
+        personal=None, attached=False, rtc="2026-12-30T10:07:00", audio=None, network=None, nic="rtl8139", usb=None, printer=False,
         synthetic_alsa=None, disk_kind='fat16', zfs_files=3, sample_opening=False, second_target=None):
     """gui é executado antes da bateria interativa. script a substitui."""
     width,height = resolution
@@ -191,7 +202,7 @@ def run(iso, case, output, extra, profile, disk=None, *, resolution=(1024,768), 
                 'O primeiro acesso exige apenas a GPT anônima e nenhuma rede')
         extra_fds = (setup_fd(disk),)
     fw, machine, gpu, edu, ram = case
-    driver = 'framebuffer' if gpu == 'VGA' else 'virtio-gpu'
+    driver = {'VGA': 'framebuffer', 'ati-vga,model=rv100': 'rv100'}.get(gpu, 'virtio-gpu')
     name = f'{fw.lower()}-{driver}'
     print('Iniciando',name,mode,flush=True)
     with tempfile.TemporaryDirectory(prefix="genesis-") as t, ExitStack() as handles:
@@ -214,7 +225,14 @@ def run(iso, case, output, extra, profile, disk=None, *, resolution=(1024,768), 
             args[args.index("-cpu")+1] = "qemu64,+rdrand,vendor=GenuineIntel"
             off = args.index("-nic")
             del args[off:off+2]
-            args.extend(["-netdev", network, "-device", "rtl8139,netdev=eth0"])
+            pci_id, module = NICS[nic]
+            args.extend(["-netdev", network, "-device", f"{nic},netdev=eth0"])
+        if printer:
+            args.extend(["-parallel", "file:" + str(tmp / "job.pcl")])
+        if usb:
+            require(usb in ("piix3", "piix4"), "Controlador USB inválido")
+            args.extend(["-device", f"{usb}-usb-uhci,id=u", "-device", "usb-kbd,bus=u.0,port=1",
+                         "-device", "usb-mouse,bus=u.0,port=2"])
         if iso is None:
             require((personal and attached) or via_virtio or (disk and disk_kind == 'zfs'), "Inicialização sem CD exige o disco de testes")
             # bootindex mantém a ordem PCI e torna o Disco 1 o único candidato.
@@ -280,20 +298,24 @@ def run(iso, case, output, extra, profile, disk=None, *, resolution=(1024,768), 
                 inicio = 'INSTALADOR Menu' if profile == 'setup' else f'RELOGIO {rtc[11:16]}'
                 if clones:
                     inicio = 'INSTALADOR origem ambigua'
-                elif anonymous or dual_boot:
+                elif anonymous or dual_boot or profile in ('first-run', 'restored'):
                     inicio = 'PRIMEIRO etapa=boas-vindas' if profile == 'first-run' else 'PRIMEIRO restaurado '
-                devices = sum((edu, driver == 'virtio-gpu', attached, dual and not clones, via_virtio,
-                               has_audio, network is not None))
+                if profile == 'blocked':
+                    inicio = 'PRIMEIRO preferencias invalidas, entrada bloqueada'
+                devices = sum((edu, driver != 'framebuffer', attached, dual and not clones, via_virtio,
+                               has_audio, network is not None, bool(usb)))
                 tests = [inicio, f'BOOT x86_64 {fw}', 'MEM pool=', f'VIDEO {driver} {mode}',
                          f'vinculadas={devices}\n']
-                if anonymous and profile == 'restored':
+                if profile in ('restored', 'blocked'):
                     require(inicio in log and 'PRIMEIRO etapa=desbloqueio' in log
                             and log.index(inicio) < log.index('PRIMEIRO etapa=desbloqueio')
                             and not any(s in log for s in ('RELOGIO ', 'PRIMEIRO desbloqueado',
                                                           'JANELA ', 'DUPLO ', 'TERMINAL_')),
                             'O perfil deve ser restaurado e bloqueado antes da sessão')
                 if network is not None:
-                    tests += ["10ec:8139 rtl8139", "PROBE rtl8139 OK"]
+                    tests += [f"{pci_id} {module}", f"PROBE {module} OK"]
+                if usb:
+                    tests += ["PROBE uhci OK", "teclado=true mouse=true"]
                 if has_audio:
                     tests += ['8086:2415 ac97', 'PROBE ac97 OK']
                 if attached or via_virtio:
@@ -304,6 +326,8 @@ def run(iso, case, output, extra, profile, disk=None, *, resolution=(1024,768), 
                 if edu:
                     tests += ['1234:11e8 edu', 'EDU 12345678 -> edcba987',
                               'EDU a55a00ff -> 5aa5ff00', 'PROBE edu OK','KPI seven_edu OK 37525553 -> c8adaaac']
+                if driver == 'rv100':
+                    tests += ['1002:5159 rv100', 'PROBE rv100 OK']
                 if driver == 'virtio-gpu':
                     tests += ['1af4:1050 virtio-gpu', 'PROBE virtio-gpu OK']
                 if via_virtio or dual_boot or (disk and disk_kind == 'zfs'):
@@ -340,6 +364,8 @@ def run(iso, case, output, extra, profile, disk=None, *, resolution=(1024,768), 
                                         extra,resolution,gui,script,installer=installer,
                                         sample_opening=sample_opening)
                 vm.wait(timeout=4)
+                if printer:
+                    (output / "impressao.pcl").write_bytes((tmp / "job.pcl").read_bytes())
                 require(vm.returncode == 0, "QEMU falhou ao encerrar")
             finally:
                 if vm.poll() is None:

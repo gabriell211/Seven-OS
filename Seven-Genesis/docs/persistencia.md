@@ -1,5 +1,7 @@
 # Disco pessoal opcional do Genesis
 
+As instruções abaixo descrevem o volume legado. Para contas e pastas da instalação GPT, consulte [Seven Dados](usuarios.md).
+
 O Genesis pode manter as preferências e o bloco de notas entre sessões de uma mesma VM. A imagem é separada da ISO e do volume FAT16 de entrada. Sem o disco pessoal, os dados ficam em memória durante a sessão.
 
 ## Criar e usar uma imagem de teste
@@ -50,7 +52,11 @@ Cada cabeçalho de cópia usa estes campos.
 | 32 | 476 | Zeros |
 | 508 | 4 | CRC-32 dos primeiros 508 bytes do cabeçalho |
 
-### Dados do perfil
+### Conta da instalação FAT16
+
+Após o cadastro, a instalação usa `S7PREF03` com 136 bytes de preferências, nome, sal e verificador. O byte seguinte contém o número de sites e antecede a lista de URLs e a nota. Sem sites, sobram 887 bytes para o texto. Um perfil anterior que não caiba no novo formato permanece bloqueado, sem truncamento. A entrada exige o PIN mesmo com o perfil em modo somente leitura. O PIN não cifra o disco.
+
+### Formatos anteriores e perfil do laboratório
 
 O [perfil da interface](../src/personal.rs) começa com oito bytes de assinatura e um byte de preferências. Os bits 0 a 3 indicam tema claro, contraste, teclado BR e relógio oculto. Os demais bits devem ser zero. A nota em UTF-8 ocupa até 960 bytes no fim do registro.
 

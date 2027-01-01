@@ -8,11 +8,17 @@ A ISO padrão abre o **instalador em português do Brasil**, com teclado ABNT2. 
 
 O assistente reconhece até dois destinos de teste VirtIO do mesmo tipo. O perfil principal usa uma GPT de 500 MiB e lê os aplicativos da base [ZFS](docs/zfs.md) sob demanda. O perfil legado usa FAT16 em 8 MiB. **Reparar o sistema** abre um diagnóstico e permite retomar uma cópia GPT compatível.
 
-Após instalar, retire a ISO e reinicie pelo disco escolhido. No primeiro acesso à GPT gravável, informe um apelido, crie e confirme um PIN de quatro dígitos e escolha teclado, contraste e tema. O Genesis só grava as escolhas após **Concluir**. O apelido fica em texto simples. O PIN protege a entrada na sessão local. O disco continua sem criptografia.
+Após instalar, retire a ISO e reinicie pelo disco escolhido. No primeiro acesso em disco gravável, tanto GPT quanto FAT16, informe um apelido, crie e confirme um PIN de quatro dígitos e escolha teclado, contraste e tema. O Genesis só grava as escolhas após **Concluir**. O apelido fica em texto simples. O PIN protege a entrada na sessão local. O disco continua sem criptografia.
 
 **Super + L** bloqueia imediatamente e mantém as janelas. **Ctrl + Alt + Delete** pede a confirmação de saída e fecha os aplicativos se você confirmar. Também é possível usar **Configurações → Perfil local**. O PIN é pedido ao entrar, inclusive após encerrar a sessão.
 
 ## Depois de iniciar pelo disco
+
+- Em [Impressoras e scanners](docs/impressoras.md) (F6, 3, P), escolha uma linha para ajustar o papel, definir a impressora padrão ou abrir o scanner da multifuncional. O Notas imprime com Ctrl+P e confirmação. Os dispositivos de rede usam IP manual e ficam na memória da sessão.
+- Em **Configurações → Dispositivos → Relatório do sistema** (F6, 3, I), confira a saída de vídeo, a interface Ethernet e os dispositivos USB da inicialização. A [matriz de hardware](docs/hardware.md) detalha os modelos emulados e como repetir os ensaios.
+
+- Abra **Arquivos** com F2. Use **Início** para acessar a pasta pessoal, **Grade** ou **Lista** para mudar a visualização e **Nova pasta** para criar uma subpasta. Nas novas instalações GPT, o [catálogo de pastas](docs/usuarios.md) é salvo por conta em dois arquivos do pool Seven Dados. Convidados usam uma árvore temporária.
+- Em [Configurações](docs/configuracoes.md), use **F6 → U → G** para gerenciar as contas da GPT, **F6 → U → N** para editar o nome e **F6 → 2** para consultar IPv4, roteador e DNS ou renovar o endereço.
 
 - Dê dois cliques sobre um arquivo. O kernel identifica o tipo e encaminha a execução ao carregador x86-64 ou ao SevenDroid. O painel mostra a saída e o valor devolvido. Um clique ou **Esc** fecha o painel.
 - Pressione **Enter** para abrir o [terminal](docs/terminal.md). Use `help`, `apps`, `run elf`, `run exe` ou `run apk`. Pressione **Esc** para voltar.
@@ -36,7 +42,7 @@ A tela inicial lê nomes, formatos e tamanhos. A execução exige uma ação do 
 | Perfil | Operações já testadas | Limites principais |
 | --- | --- | --- |
 | [Linux ELF64](docs/elf-carga.md) | ET_EXEC e PIE estáticos, TLS, RELRO e [BusyBox com musl](docs/busybox.md) em CPL 3 | [Chamadas limitadas](docs/elf.md), uma thread e saída de texto. Sem bibliotecas compartilhadas nem interfaces gráficas de terceiros |
-| [Windows PE32+](docs/pe-carga.md) | [ABI Win64 no kernel](docs/windows.md), 33 funções com alcance limitado, ambiente de processo, argumentos, diálogos, console UTF-16, memória, relógios e identificadores | Sem carregamento dinâmico de DLLs, EXEs de 32 bits, janelas Win32 gerais, instaladores, .NET ou DirectX |
+| [Windows PE32+](docs/pe-carga.md) | [ABI Win64 no kernel](docs/windows.md), 39 funções com alcance limitado, ambiente de processo, argumentos, diálogos, console UTF-16, memória, relógios e identificadores | Sem carregamento dinâmico de DLLs, EXEs de 32 bits, janelas Win32 gerais, instaladores, .NET ou DirectX |
 | [Windows Native x64](drivers/windows/README.md) | Dois diagnósticos PCI em C e C++ com entrada DriverEntry isolada | Apenas os dois arquivos .sys incorporados. Sem drivers externos, WDM completo, WDF ou 3D |
 | [SevenDroid](tests/android/README.md) | APK armazenado ou [comprimido com DEFLATE](docs/android.md), manifesto, DEX 039, aritmética, registro de mensagem e retorno | Sem ART, Binder, Activity, serviços Google, aplicativos comuns, código ARM ou biblioteca nativa |
 

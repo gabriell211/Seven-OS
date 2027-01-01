@@ -1,6 +1,6 @@
 # Ethernet e transporte IPv4 do Seven Browser
 
-O Genesis usa o modelo PCI RTL8139 legado do QEMU em x86-64. A configuração
+O Genesis dispõe de [drivers Ethernet para Realtek, Intel e VirtIO](hardware.md). Este guia detalha o modelo PCI RTL8139 legado do QEMU em x86-64. A configuração
 prevista tem uma CPU, uma placa de rede e um barramento PCI raiz. O firmware
 precisa atribuir ao BAR0 uma faixa de 256 portas de E/S. O driver confere o ID
 `10ec:8139`, a faixa de portas e o endereço MAC antes de iniciar o tráfego.

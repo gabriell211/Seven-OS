@@ -9,7 +9,9 @@ from tempfile import TemporaryDirectory
 HERE = Path(__file__).resolve().parent
 build = run_path(str(HERE.parent / "abi/build.py"))["build"]
 IMPORTS = {
-    "api-ms-win-core-processenvironment-l1-1-0.dll": ("GetCommandLineA", "GetCommandLineW"),
+    "api-ms-win-core-processenvironment-l1-1-0.dll": ("GetCommandLineA", "GetCommandLineW",
+        "GetEnvironmentVariableA", "GetEnvironmentVariableW", "SetEnvironmentVariableA",
+        "SetEnvironmentVariableW", "ExpandEnvironmentStringsA", "ExpandEnvironmentStringsW"),
     "api-ms-win-core-libraryloader-l1-1-0.dll": (
         "GetModuleHandleA", "GetModuleHandleW", "GetModuleFileNameA", "GetModuleFileNameW"),
     "KERNEL32.dll": ("GetCurrentProcessId", "GetCurrentThreadId", "GetProcessHeap",

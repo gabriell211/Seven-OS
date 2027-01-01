@@ -1,4 +1,4 @@
-//! Duplo clique PS/2. A área clicável e o desenho usam a mesma geometria.
+//! Duplo clique PS/2 e USB. A área clicável e o desenho usam a mesma geometria.
 use crate::{
     apps::EXT,
     console::{Line, Shell, System},
@@ -70,6 +70,8 @@ use crate::{
         Calculator, Control, Windows, DOCK,
     },
 };
+#[path = "folders.rs"]
+mod folders;
 #[path = "settings.rs"]
 mod settings;
 #[path = "site.rs"]
@@ -78,6 +80,8 @@ mod site;
 mod spaces;
 #[path = "surface.rs"]
 mod surface;
+#[path = "user_panel.rs"]
+mod user_panel;
 #[path = "welcome.rs"]
 mod welcome;
 
@@ -89,6 +93,7 @@ struct TrashView {
 }
 #[derive(Default)]
 struct Utilities {
+    files: folders::View,
     sites: [Option<alloc::boxed::Box<site::Site>>; 4],
     web: crate::browser::Browser,
     orbit: crate::orbit::State,
@@ -104,7 +109,50 @@ struct Panel {
 }
 #[path = "orbit_listen.rs"]
 mod orbit_listen;
+#[path = "peripherals.rs"]
+mod peripherals;
+/// Inventário da inicialização. Não confundir enumeração com aceleração.
+#[derive(Default)]
+pub struct Hardware {
+    pub graphics: Option<crate::compat::PciId>,
+    pub radeon: bool,
+    pub usb: Option<&'static str>,
+    pub nic: Option<&'static str>,
+    pub keyboard: bool,
+    pub mouse: bool,
+    pub gamepad: bool,
+    pub ps2: bool,
+}
+impl Hardware {
+    fn graphics_name(&self) -> Line {
+        let Some(id) = self.graphics else {
+            return Line::from("Sem identificação");
+        };
+        let vendor = match id.vendor {
+            0x10de => "NVIDIA",
+            0x1002 => "AMD",
+            0x8086 => "Intel",
+            0x1af4 => "VirtIO",
+            0x1234 => "QEMU",
+            _ => "PCI",
+        };
+        Line::format(format_args!(
+            "{vendor}  {:04X}:{:04X}",
+            id.vendor, id.device
+        ))
+    }
+    fn mouse_name(&self) -> &'static str {
+        match (self.ps2, self.mouse) {
+            (true, true) => "USB e PS/2",
+            (true, false) => "PS/2",
+            (false, true) => "USB",
+            _ => "Não detectado",
+        }
+    }
+}
 pub struct Desktop {
+    pub hardware: Hardware,
+    pub(crate) office: crate::office::Office,
     voice: Option<orbit_listen::Take>,
     tools: Utilities,
     shell: Shell,
@@ -160,6 +208,8 @@ impl Desktop {
     pub fn new(w: usize, h: usize, interval: u64, user: Personal) -> Self {
         crate::log!("ORBIT atalhos={}", user.sites().len());
         let mut desk = Self {
+            hardware: Hardware::default(),
+            office: Default::default(),
             voice: None,
             tools: Utilities::default(),
             shell: Shell::default(),
@@ -214,10 +264,12 @@ impl Desktop {
         "Indisponível"
     }
     pub fn lock_screen(&mut self) {
+        self.office.confirm = false;
         self.cancel_voice();
         self.motion.cancel();
         self.windows.motion(0, 0, false);
         self.cfg.slider = None;
+        self.cfg.people = Default::default();
         self.click.previous = None;
         self.pointer = false;
         self.logout = false;
@@ -254,6 +306,10 @@ impl Desktop {
         self.shell = Default::default();
         self.search = Default::default();
         self.calc = Default::default();
+        self.office = crate::office::Office {
+            local: self.office.local,
+            ..Default::default()
+        };
         self.user.clear_session();
         self.showing = None;
         self.active = 0;
@@ -460,6 +516,7 @@ impl Desktop {
         items
     }
     fn open(&mut self, a: App, sys: &System) {
+        self.office.confirm = false;
         self.hidden = false;
         self.calendar = false;
         self.overview = false;
@@ -539,10 +596,17 @@ impl Desktop {
         self.motion.advance(ticks(), self.interval)
     }
     fn close(&mut self, a: App, sys: &System) {
+        if a == Ajustes {
+            self.cfg.people = Default::default();
+        }
+        if a == Arquivos {
+            self.tools.files = Default::default();
+        }
         if a == Terminal && self.shell.visible() {
             self.shell.key(27, sys);
         }
         if a == Notas {
+            self.office.confirm = false;
             self.user.save();
         }
         if a == Calculadora {
@@ -712,6 +776,29 @@ impl Desktop {
                 return self.site_key(i, key);
             }
         }
+        if key == crate::keyboard::PRINT || self.office.confirm {
+            if self.windows.top() == Some(Notas)
+                && self.showing.is_none()
+                && !self.hidden
+                && !self.overview
+                && !self.calendar
+                && self.setup.phase == crate::installer::Phase::Off
+            {
+                if key == crate::keyboard::PRINT {
+                    self.prepare_print();
+                } else if matches!(key, 10 | 13) {
+                    self.send_note();
+                } else if key == 27 {
+                    self.office.confirm = false;
+                    self.office.notice = "Cancelado";
+                }
+                return true;
+            }
+            self.office.confirm = false;
+            if key == crate::keyboard::PRINT {
+                return false;
+            }
+        }
         if (0x80..=0x98).contains(&key) {
             if !self.hidden
                 && !self.overview
@@ -787,6 +874,9 @@ impl Desktop {
             if a == Ajustes && self.config_key(key) {
                 return true;
             }
+            if a == Arquivos && self.folder_key(key, sys) {
+                return true;
+            }
             if key == 27 {
                 self.close(a, sys);
                 return true;
@@ -812,16 +902,15 @@ impl Desktop {
                     if key == 0x1c {
                         self.user.save();
                     } else if self.user.push_note(key) {
+                        if !self.office.waiting {
+                            self.office.notice = "";
+                        }
                         self.user.dirty = true;
                     }
                 }
                 Calculadora => self.calc.key(key),
                 Ajustes | Navegador | Lixeira | Site1 | Site2 | Site3 | Site4 => return false,
-                Arquivos => match key {
-                    b' ' => return sys.board.next(),
-                    b'1'..=b'3' => self.file((key - b'1') as usize, sys),
-                    _ => return false,
-                },
+                Arquivos => return false,
             }
         } else {
             match key {
@@ -865,6 +954,9 @@ impl Desktop {
         let (w, h) = self.size;
         let p = (x, y);
         // Uma confirmação anterior perde validade ao mudar de janela.
+        if self.windows.at(p) != Some(Notas) || !ws::print_button(self.windows.area(Notas)).hit(p) {
+            self.office.confirm = false;
+        }
         if self.windows.at(p) != Some(Lixeira) {
             self.tools.trash.confirm = false;
         }
@@ -908,6 +1000,8 @@ impl Desktop {
                     self.windows.command(a, op);
                     crate::log!("JANELA {} {:?}", a.name(), op);
                 }
+            } else if a == Arquivos && folders::toolbar(r, p) {
+                return self.folder_press(r, p, sys);
             } else if y < r.y + 45 && (a != Navegador || self.orbit_drag(r, p)) {
                 self.windows.start(a, x, y);
             } else {
@@ -923,21 +1017,20 @@ impl Desktop {
                             }
                         }
                     }
-                    Arquivos => {
-                        if ws::page_button(r).hit(p) {
-                            sys.board.next();
-                        }
-                        for i in 0..3 {
-                            if ws::file_row(r, i).hit(p) {
-                                self.pick(i, 3, sys);
-                                return;
-                            }
-                        }
-                    }
+                    Arquivos => return self.folder_press(r, p, sys),
                     Navegador | Lixeira => self.utility_press(a, r, p),
                     Ajustes => self.config_press(p, sys),
                     Notas => {
-                        if ws::save_button(r).hit(p) {
+                        if ws::print_button(r).hit(p) {
+                            if self.office.confirm {
+                                self.send_note();
+                            } else {
+                                self.prepare_print();
+                            }
+                        } else if self.office.confirm {
+                            self.office.confirm = false;
+                            self.office.notice = "Cancelado";
+                        } else if self.user.writable() && ws::save_button(r).hit(p) {
                             self.user.save();
                         }
                     }
@@ -973,6 +1066,26 @@ impl Desktop {
         self.click.previous = None;
     }
     pub fn input(&mut self, event: Input, sys: &System) -> bool {
+        let watch = self.user.has_homes()
+            && self.welcome.is_none()
+            && self.shell.fs.prepared
+            && matches!(event, Input::Key(_) | Input::Mouse { left: true, .. });
+        let before = watch.then(|| self.shell.fs.clone());
+        let changed = self.dispatch(event, sys);
+        if let Some(previous) = before.filter(|_| self.welcome.is_none()) {
+            let tree = self.shell.fs.snapshot();
+            if tree != previous.snapshot() && self.user.save_tree(tree).is_err() {
+                self.shell.fs = previous;
+                self.cfg.notice = "Não foi possível gravar";
+                self.tools.files.notice = "Não foi possível gravar";
+                self.tools.trash.notice = "Não foi possível gravar";
+                self.shell.storage_error();
+                crate::log!("PESSOAS gravacao recusada");
+            }
+        }
+        changed
+    }
+    fn dispatch(&mut self, event: Input, sys: &System) -> bool {
         match event {
             Input::Key(k) => self.key(k, sys),
             Input::Mouse { dx, dy, left } => {
@@ -1098,6 +1211,27 @@ mod tests {
             pool: 65536,
             virtio: true,
             edu: false,
+        }
+    }
+
+    #[test]
+    fn dois_cliques_abrem_apenas_a_pasta_escolhida() {
+        let board = crate::apps::Board::default();
+        let sys = environment(&board);
+        let mut d = Desktop::new(1024, 768, u64::MAX, Personal::default());
+        d.shell.fs.add_folder("Documentos").unwrap();
+        d.open(Arquivos, &sys);
+        d.key(b'h', &sys);
+        let r = d.windows.area(Arquivos);
+        for grid in [false, true] {
+            let b = folders::cell(r, 0, grid);
+            d.position = (b.cx(), b.y + 20);
+            d.press(&sys);
+            assert_eq!(d.tools.files.path, "/");
+            d.press(&sys);
+            assert_eq!(d.tools.files.path, "/Documentos");
+            d.key(8, &sys);
+            d.key(b'v', &sys);
         }
     }
 

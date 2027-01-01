@@ -29,6 +29,9 @@ estrutura: unit iso
 	python3 -B tools/first_run_checks.py
 	python3 -B tools/first_clicks.py --energia
 	python3 -B tools/session_checks.py
+	python3 -B tools/locked_checks.py
+	python3 -B tools/account_checks.py
+	python3 -B tools/folder_views.py
 	python3 -B tools/setup_checks.py
 	python3 -B tools/setup_sizes.py
 	python3 -B tools/install_reject.py

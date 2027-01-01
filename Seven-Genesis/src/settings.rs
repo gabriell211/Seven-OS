@@ -26,7 +26,14 @@ pub enum Adjustment {
 }
 #[derive(Default)]
 pub struct Config {
+    pub(super) people: super::user_panel::Manager,
     pub page: usize,
+    pub editing: bool,
+    pub rename: crate::personal::DisplayName,
+    pub caret: usize,
+    pub folder: Text<16>,
+    pub start: usize,
+    pub notice: &'static str,
     pub query: Text<18>,
     pub writing: bool,
     pub draft: Look,
@@ -110,6 +117,12 @@ impl Layout {
             95,
         )
     }
+    pub fn person(self, i: usize) -> Rect {
+        self.block(22, 99 + i as i32 * 57, 660, 57)
+    }
+    pub fn people_button(self, i: usize) -> Rect {
+        self.block(22 + i as i32 * 167, 480, 158, 45)
+    }
     pub fn row(self, i: usize) -> Rect {
         self.block(22, 95 + i as i32 * 67, 660, 59)
     }
@@ -139,6 +152,10 @@ impl Config {
         })
     }
     pub fn select(&mut self, index: usize) {
+        self.people = Default::default();
+        self.editing = false;
+        self.notice = "";
+        self.start = 0;
         self.page = index;
         self.query = Text::default();
         self.writing = false;
@@ -210,7 +227,95 @@ impl Desktop {
             self.cfg.draft.raised
         );
     }
+    pub fn network_details(&self) -> [Line; 3] {
+        #[cfg(not(test))]
+        if let Some(net) = &self.network {
+            return net.details();
+        }
+        core::array::from_fn(|_| Line::from("Indisponível"))
+    }
+    fn renew_address(&mut self) {
+        self.cfg.notice = "Sem adaptador";
+        #[cfg(not(test))]
+        if let Some(net) = self.network.as_mut() {
+            self.cfg.notice = if net.renew() {
+                ""
+            } else if net.busy() {
+                "Navegador em uso"
+            } else {
+                "Sem conexão"
+            };
+        }
+    }
+    fn begin_edit(&mut self) {
+        self.cfg.notice = "";
+        self.cfg.writing = false;
+        self.cfg.editing = true;
+        self.cfg.rename = self.user.name;
+        self.cfg.caret = self.cfg.rename.text().len();
+        self.cfg.folder = Text::default();
+    }
+    fn apply_edit(&mut self) {
+        if self.cfg.page == 11 {
+            match self.shell.fs.add_folder(self.cfg.folder.string()) {
+                Err(_) => {
+                    self.cfg.notice = "Nome inválido, repetido ou sem espaço";
+                    return;
+                }
+                Ok(()) => {
+                    self.cfg.start = (self.shell.fs.root_folders().count() - 1) / 3 * 3;
+                    self.cfg.notice = if self.user.has_homes() && !self.user.guest() {
+                        "Pasta criada"
+                    } else {
+                        "Pasta criada nesta sessão"
+                    };
+                    crate::log!("PASTA criada");
+                }
+            }
+        } else if self.cfg.page == 10 {
+            let next = self.cfg.rename.trimmed();
+            if !next.complete() {
+                self.cfg.notice = "Informe um nome";
+                return;
+            }
+            let old = self.user.name;
+            self.user.name = next;
+            if self.user.confirm_settings().is_err() {
+                self.user.name = old;
+                self.cfg.notice = "Não foi possível salvar";
+                return;
+            }
+            self.cfg.notice = "Nome salvo";
+            crate::log!("CONTA nome salvo");
+        }
+        self.cfg.editing = false;
+    }
     pub fn config_key(&mut self, key: u8) -> bool {
+        if matches!(self.cfg.page, 14..=16) && !self.cfg.writing && self.peripheral_key(key) {
+            return true;
+        }
+        if self.cfg.page == 12 && !self.cfg.writing {
+            self.people_key(key);
+            return true;
+        }
+        if self.cfg.editing {
+            match key {
+                10 | 13 => self.apply_edit(),
+                27 => {
+                    self.cfg.editing = false;
+                    self.cfg.notice = "";
+                }
+                _ => {
+                    self.cfg.notice = "";
+                    if self.cfg.page == 11 {
+                        self.cfg.folder.push(key);
+                    } else {
+                        self.cfg.rename.edit(&mut self.cfg.caret, key);
+                    }
+                }
+            }
+            return true;
+        }
         if self.cfg.writing {
             match key {
                 10 | 13 => {
@@ -256,6 +361,19 @@ impl Desktop {
             }
         }
         match key.to_ascii_lowercase() {
+            b'p' if self.cfg.page == 3 => {
+                self.office.editing = false;
+                self.cfg.select(14);
+            }
+            b'i' if self.cfg.page == 3 => self.cfg.select(13),
+            27 | 8 if self.cfg.page == 13 => self.cfg.select(3),
+            b'd' if self.cfg.page == 2 => self.renew_address(),
+            b'u' => self.cfg.select(10),
+            b'g' if self.cfg.page == 10 && self.user.has_homes() => self.open_people(),
+            b'p' if self.cfg.page == 10 => self.cfg.select(11),
+            b'n' if self.cfg.page == 11 || (self.cfg.page == 10 && self.user.pin.is_some()) => {
+                self.begin_edit()
+            }
             b't' => self.setting(0),
             b'c' => self.setting(1),
             b'b' => self.setting(2),
@@ -334,6 +452,15 @@ impl Desktop {
     pub fn config_press(&mut self, pt: (i32, i32), sys: &System) {
         let l = Layout(self.windows.area(Ajustes));
         let hit = |r: Rect| r.hit(pt);
+        if self.cfg.editing {
+            if hit(l.row(1)) {
+                self.apply_edit();
+            } else if !hit(l.row(0)) {
+                self.cfg.editing = false;
+                self.cfg.notice = "";
+            }
+            return;
+        }
         self.cfg.writing = hit(l.search());
         if self.cfg.writing {
             return;
@@ -373,6 +500,19 @@ impl Desktop {
             self.adjust(pt.0, false);
             return;
         }
+        if page == 12 && self.people_list() {
+            if let Some(i) = (0..self.visible_users()).find(|&i| hit(l.person(i))) {
+                self.cfg.people.selected = self.visible_user(i);
+                self.cfg.notice = "";
+            }
+            if let Some((_, key)) = (0..4)
+                .find(|&i| hit(l.people_button(i)))
+                .and_then(|i| self.account_action(i))
+            {
+                self.people_key(key);
+            }
+            return;
+        }
         let row = (0..6).find(|&i| hit(l.row(i)));
         match page {
             0 => {
@@ -386,8 +526,75 @@ impl Desktop {
                     self.cfg.select(3);
                 }
             }
+            2 if row == Some(5) => self.renew_address(),
+            10 if row == Some(0) && self.user.pin.is_some() => self.begin_edit(),
+            12 => {
+                if let Some(i) = row {
+                    self.people_click(i);
+                }
+            }
+            10 if row == Some(2) && self.user.has_homes() => self.open_people(),
+            10 if row == Some(5) => self.cfg.select(11),
+            11 if row == Some(0) => self.begin_edit(),
+            11 if row == Some(1) => self.cfg.select(10),
+            11 if row == Some(5) => {
+                self.cfg.start = if self.cfg.start + 3 < self.shell.fs.root_folders().count() {
+                    self.cfg.start + 3
+                } else {
+                    0
+                };
+            }
+            11 => {
+                if let Some(i @ 2..=4) = row {
+                    let folder = self
+                        .shell
+                        .fs
+                        .root_folders()
+                        .nth(self.cfg.start + i - 2)
+                        .map(|n| alloc::format!("/{n}"));
+                    if let Some(name) = folder {
+                        self.tools.files.visit(&name);
+                        self.open(Arquivos, sys);
+                    }
+                }
+            }
             10 if matches!(row, Some(3 | 4)) => self.session_action(row == Some(4)),
             1 if row == Some(2) => self.setting(3),
+            3 if row == Some(2) => {
+                self.office.editing = false;
+                self.cfg.select(14);
+            }
+            14..=16 => {
+                let key = if hit(l.block(22, 502, 290, 43)) {
+                    Some(27)
+                } else if page == 14 {
+                    match row {
+                        Some(0) if self.office.waiting => Some(b'x'),
+                        Some(0) if self.office.editing && pt.0 > l.row(0).right() - 114 => Some(13),
+                        Some(0) if self.office.editing => None,
+                        Some(0) => Some(b'a'),
+                        Some(i) if !self.office.editing => Some(b'0' + i as u8),
+                        _ => None,
+                    }
+                } else if page == 16 {
+                    if self.office.removing && row == Some(5) {
+                        Some(13)
+                    } else {
+                        row.map(|i| b"mptsxr"[i])
+                    }
+                } else if hit(l.block(425, 290, 246, 50)) {
+                    Some(b'd')
+                } else if hit(l.block(425, 356, 246, 50)) {
+                    Some(b'x')
+                } else {
+                    None
+                };
+                if let Some(k) = key {
+                    self.peripheral_key(k);
+                }
+            }
+            3 if row == Some(5) => self.cfg.select(13),
+            13 if hit(l.block(22, 502, 290, 43)) => self.cfg.select(3),
             3 if row == Some(0) => self.setting(2),
             3 if row == Some(4) && self.output.is_some() => self.set_volume(self.volume()),
             4 => {

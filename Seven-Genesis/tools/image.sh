@@ -51,13 +51,15 @@ if [[ ${GENESIS_INSTALLER:-1} == 1 ]]; then
         mkdir "$stage"
         zstd -dq tests/zfs/genesis.raw.zst -o "$stage/genesis.raw"
         (cd "$stage" && sha256sum --quiet -c "$OLDPWD/tests/zfs/raw.sha256")
-        python3 -B tools/seven_disk.py laboratorio --kernel "$dest/genesis.elf" \
+        zstd -dq assets/dados/pessoas.raw.zst -o "$stage/pessoas.raw"
+        (cd "$stage" && sha256sum --quiet -c "$OLDPWD/assets/dados/raw.sha256")
+        python3 -B tools/seven_disk.py laboratorio --dados "$stage/pessoas.raw" --kernel "$dest/genesis.elf" \
             --zfs "$stage/genesis.raw" --saida "$stage/sistema-gpt.raw" >"$stage/plano-gpt.json"
         module="$root/Seven/Instalacao/instalar.bin"
         python3 -B tools/pack_gpt.py "$module" "$stage/sistema-gpt.raw" "$dest/genesis.elf" "$stage/v3.bin"
         mv -- "$stage/v3.bin" "$module"
         mv -- "$stage/sistema-gpt.raw" "$stage/plano-gpt.json" "$dest/"
-        rm -- "$stage/genesis.raw"
+        rm -- "$stage/genesis.raw" "$stage/pessoas.raw"
         rmdir -- "$stage"
     fi
     printf '    module_path: boot():/Seven/Instalacao/instalar.bin\n' >> "$root/limine.conf"

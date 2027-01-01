@@ -4,12 +4,14 @@
 
 extern crate alloc;
 mod gecko_chars;
+mod office;
 mod orbit;
 mod orbit_download;
 mod orbit_icons;
 mod orbit_motion;
 mod orbit_tabs;
 mod orbit_voice;
+mod radeon;
 mod voice_features;
 
 #[cfg(not(test))]
@@ -37,6 +39,7 @@ mod elf_loader;
 mod fat;
 mod fs;
 mod gpu;
+mod hid;
 mod http;
 mod icons;
 mod image;
@@ -53,7 +56,6 @@ mod linux;
 mod linux_abi;
 mod machine;
 mod memory;
-#[cfg(not(test))]
 mod net_card;
 #[cfg(not(test))]
 mod net_device;
@@ -78,6 +80,7 @@ mod text;
 mod timer;
 #[cfg(not(test))]
 mod transport;
+mod usb;
 mod values;
 mod wallpaper;
 mod win_abi;
@@ -153,7 +156,7 @@ core::arch::global_asm!(
 pub extern "C" fn genesis_boot() -> ! {
     serial::init();
     log!("Seven Genesis");
-    let state = unsafe { boot::read() }.expect("protocolo de boot");
+    let mut state = unsafe { boot::read() }.expect("protocolo de boot");
     log!("BOOT x86_64 {}", state.firmware);
     unsafe { memory::init(state.region, state.offset) }.expect("memoria");
     const HEAP_SIZE: usize = 6 * 1024 * 1024;
@@ -186,18 +189,62 @@ pub extern "C" fn genesis_boot() -> ! {
     let mut gpt = None;
     let mut ambiguous = false;
     let mut ready = None;
+    let mut rv100 = None;
     let mut edu_ready = false;
     let mut output = None;
-    let mut card = None;
-    compat::register(&mut [
+    let interval = desktop::click_interval();
+    let mut usb = None;
+    let card = core::cell::RefCell::new(None);
+    let bind = |dev: &mut Device| {
+        let mut slot = card.borrow_mut();
+        if slot.is_some() {
+            return Err("segunda placa de rede");
+        }
+        *slot = Some(net_card::probe(dev)?);
+        Ok(())
+    };
+    let display = compat::register(&mut [
+        Driver {
+            name: "uhci",
+            ids: const { &[PciId::new(0x8086, 0x7020), PciId::new(0x8086, 0x7112)] },
+            probe: &mut |dev| {
+                if usb.is_some() {
+                    return Err("Segundo controlador UHCI");
+                }
+                usb = Some(usb::probe(dev, interval)?);
+                Ok(())
+            },
+        },
         Driver {
             name: "rtl8139",
             ids: const { &[PciId::new(0x10ec, 0x8139)] },
+            probe: &mut |dev| bind(dev),
+        },
+        Driver {
+            name: "e1000",
+            ids: const {
+                &[
+                    PciId::new(0x8086, 0x100e),
+                    PciId::new(0x8086, 0x100c),
+                    PciId::new(0x8086, 0x100f),
+                    PciId::new(0x8086, 0x10d3),
+                ]
+            },
+            probe: &mut |dev| bind(dev),
+        },
+        Driver {
+            name: "virtio-net",
+            ids: const { &[PciId::new(0x1af4, 0x1000), PciId::new(0x1af4, 0x1041)] },
+            probe: &mut |dev| bind(dev),
+        },
+        Driver {
+            name: "rv100",
+            ids: const { &[PciId::new(0x1002, 0x5159)] },
             probe: &mut |dev| {
-                if card.is_some() {
-                    return Err("segunda placa de rede");
+                if rv100.is_some() {
+                    return Err("Segunda Radeon");
                 }
-                card = Some(net_card::probe(dev)?);
+                rv100 = Some(radeon::init(dev, w, h)?);
                 Ok(())
             },
         },
@@ -274,8 +321,12 @@ pub extern "C" fn genesis_boot() -> ! {
             },
         },
     ]);
+    let radeon_active = ready.is_none() && rv100.is_some();
     if ready.is_none() {
-        if state.frame.is_some() {
+        if rv100.is_some() {
+            state.frame = rv100;
+            log!("VIDEO rv100 {w}x{h}");
+        } else if state.frame.is_some() {
             log!("VIDEO framebuffer {w}x{h}")
         } else {
             log!("VIDEO ausente")
@@ -305,7 +356,7 @@ pub extern "C" fn genesis_boot() -> ! {
     };
     let mut keys = keyboard::Keyboard::new();
     let mouse = keys.enable_mouse();
-    let interval = desktop::click_interval();
+
     log!("MOUSE ps2={mouse} intervalo={interval}");
     let target = personal.as_ref().is_some_and(store::Store::target);
     let legacy = personal.as_ref().is_some_and(store::Store::installed);
@@ -332,7 +383,9 @@ pub extern "C" fn genesis_boot() -> ! {
     user.add_target(alternate);
     let mut first = false;
     if installed && !cfg!(feature = "laboratorio") {
-        if let Some(boot::Installed::Gpt(id, _)) = source {
+        if legacy {
+            first = user.legacy_start();
+        } else if let Some(boot::Installed::Gpt(id, _)) = source {
             user.disk_id = id;
             if let Some((dev, intact)) = machine {
                 first = user.machine(dev, intact);
@@ -344,6 +397,22 @@ pub extern "C" fn genesis_boot() -> ! {
     }
     let locked = user.pin.is_some() || user.blocked;
     let mut desktop = desktop::Desktop::new(w, h, interval, user);
+    desktop.hardware.graphics = display;
+    desktop.hardware.radeon = radeon_active;
+    desktop.hardware.ps2 = mouse;
+    desktop.office.detect();
+    if let Some(host) = &usb {
+        desktop.hardware.usb = Some(host.model());
+        desktop.hardware.keyboard = host.has(hid::Kind::Keyboard);
+        desktop.hardware.mouse = host.has(hid::Kind::Mouse);
+        desktop.hardware.gamepad = host.has(hid::Kind::Xbox) || host.has(hid::Kind::DualShock);
+        log!(
+            "USB {} teclado={} mouse={}",
+            host.model(),
+            host.has(hid::Kind::Keyboard),
+            host.has(hid::Kind::Mouse)
+        );
+    }
     if locked {
         desktop.lock_screen();
     } else if first {
@@ -351,7 +420,12 @@ pub extern "C" fn genesis_boot() -> ! {
     }
     if cfg!(feature = "laboratorio") || installed {
         desktop.attach_audio(output);
-        desktop.attach_net(card);
+        let active = card.into_inner();
+        if let Some(n) = &active {
+            desktop.hardware.nic = Some(n.name());
+            log!("ETHERNET {}", n.name());
+        }
+        desktop.attach_net(active);
         if cfg!(feature = "laboratorio") {
             desktop.offer(template);
         }
@@ -396,6 +470,7 @@ pub extern "C" fn genesis_boot() -> ! {
             let Some(b) = serial::poll()
                 .map(keyboard::Input::Key)
                 .or_else(|| keys.poll())
+                .or_else(|| usb.as_mut()?.poll(desktop.br()))
             else {
                 break;
             };

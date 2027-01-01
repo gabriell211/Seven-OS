@@ -12,7 +12,7 @@ from check import OUT, ROOT, require, run
 from console_checks import click, expect, move, send_key
 from desktop_checks import settle
 from seven_disk import build
-from zfs_checks import digest
+from zfs_checks import digest, test_account, unlock
 
 DEST = OUT / 'carga'
 REF = ROOT / 'tests/zfs/carga'
@@ -80,7 +80,7 @@ def exercise(fw, disk):
         require(all(int(sectors)>0 and (not name.endswith('.elf') or int(size)==3*1024*1024)
                     for name,size,sectors in names), names)
 
-    case_info = run(None, case, DEST, [], 'extra', disk=disk, disk_kind='zfs-virtio',
+    case_info = run(None, case, DEST, [], 'restored', gui=unlock, disk=disk, disk_kind='zfs-virtio',
                     zfs_files=24, script=session)
     return dict(case_info, duplos_cliques=24, paginas=8, bytes_elf=8*3*1024*1024, leituras_qmp=io)
 
@@ -94,6 +94,7 @@ def main():
         subprocess.run(['zstd', '-qd', source, '-o', pool], check=True)
         require(digest(pool)==(REF/'raw.sha256').read_text().split()[0], 'Pool de carga divergente')
         plan = build(OUT / 'genesis.elf', pool, disk)
+        test_account(disk, plan)
         with ThreadPoolExecutor(2) as jobs:
             rows = list(jobs.map(lambda fw: exercise(fw, disk), ('BIOS','UEFI')))
         require(plan['sha256']==digest(disk), 'O disco mudou durante a prova')

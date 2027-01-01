@@ -415,6 +415,7 @@ impl Space {
                     // cópias da linha de comando são privados e graváveis.
                     self.map(TEB, PEB, true, false)?;
                     let offset = self.map(PEB, PEB + PAGE, false, false)?;
+                    self.map(env::VARS, env::VARS + PAGE, true, false)?;
                     let stack = STACK_END - STACK_PAGES as u64 * PAGE;
                     let strings = env::Strings::new(name, args)?;
                     strings.initialize(self, stack, STACK_END)?;
@@ -585,9 +586,11 @@ mod tests {
         assert_eq!(pte(&mut s, PEB) & !MASK, NX | 5);
         assert_eq!(pte(&mut s, TEB - PAGE), 0);
         assert_eq!(pte(&mut s, PEB + PAGE), 0);
+        let vars = crate::win_abi::env::VARS;
+        assert_eq!(pte(&mut s, vars) & !MASK, NX | 7);
         let elf = crate::elf_loader::parse(include_bytes!("../tests/linux/saida.elf")).unwrap();
         s.load(&elf).unwrap();
-        for va in (TEB..=PEB).step_by(SZ) {
+        for va in (TEB..=PEB).step_by(SZ).chain([vars]) {
             assert_eq!(pte(&mut s, va), 0);
             assert!(s.read(va, 1).is_err());
         }

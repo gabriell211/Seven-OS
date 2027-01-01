@@ -11,6 +11,8 @@ mod browser_ui;
 mod control_center;
 #[path = "drive_art.rs"]
 mod drive_art;
+#[path = "folders_ui.rs"]
+mod folders_ui;
 #[path = "format_ui.rs"]
 mod format_ui;
 #[path = "glacier.rs"]
@@ -488,6 +490,8 @@ impl Desktop {
             self.draw_site(c, p, r, active, a);
         } else if a == Navegador {
             self.draw_browser(c, p, r, active);
+        } else if a == Arquivos {
+            c.flat(r.inset(1), 18, p.pane);
         } else if a == Ajustes {
             self.control_center(c, p, r, sys);
         } else {
@@ -609,50 +613,7 @@ impl Desktop {
                     );
                 }
             }
-            Arquivos => {
-                let files = sys.board.lines();
-                c.text(
-                    r.x + 22,
-                    r.y + 56,
-                    Small,
-                    p.sub,
-                    "Aplicativos    /    Abra com dois cliques",
-                );
-                for (i, (name, len)) in files.items.iter().enumerate() {
-                    let row = ws::file_row(r, i);
-
-                    c.flat(
-                        row,
-                        12,
-                        if active && row.hit(self.position) {
-                            mix(p.tile, p.accent, 35)
-                        } else {
-                            p.tile
-                        },
-                    );
-                    paint(c, document(i), row.x + 14, row.y + 6, 36);
-                    c.text(row.x + 64, row.y + 17, Body, p.ink, name);
-                    c.text(
-                        row.right() - Small.width(len) - 16,
-                        row.y + 19,
-                        Small,
-                        p.sub,
-                        len,
-                    );
-                }
-                c.text(
-                    r.x + 23,
-                    r.bottom() - 45,
-                    Small,
-                    p.sub,
-                    Line::format(format_args!("{} / {}", files.page, files.count)).text(),
-                );
-                if files.count > 1 {
-                    let b = ws::page_button(r);
-                    c.flat(b, 12, p.accent);
-                    c.center(b, Bold, p.on, "Próxima página");
-                }
-            }
+            Arquivos => self.draw_files(c, p, r, active, sys),
             Busca => {
                 let q = self.search.string();
                 let area = rect(r.x + 18, r.y + 55, r.w - 36, 39);
@@ -763,18 +724,41 @@ impl Desktop {
             }
         }
         c.flat(rect(r.x + 20, r.bottom() - 66, r.w - 40, 1), 0, p.edge);
+        let print = ws::print_button(r);
+        c.flat(
+            print,
+            10,
+            if self.office.confirm {
+                p.accent
+            } else {
+                p.tile
+            },
+        );
+        c.center(
+            print,
+            Bold,
+            if self.office.confirm { p.on } else { p.ink },
+            if self.office.confirm {
+                "Confirmar"
+            } else {
+                "Imprimir"
+            },
+        );
+        let msg = if !self.office.notice.is_empty() {
+            self.office.notice
+        } else if text.len() == self.user.note_limit() {
+            "Limite da nota atingido"
+        } else {
+            self.user.status()
+        };
         c.text(
             r.x + 22,
             r.bottom() - 44,
             Small,
             p.sub,
-            if text.len() == 960 {
-                "Limite da nota atingido"
-            } else {
-                self.user.status()
-            },
+            browser_ui::fit(Small, msg, print.x - r.x - 28),
         );
-        if self.user.writable() {
+        if self.user.writable() && !self.office.confirm {
             let b = ws::save_button(r);
             c.flat(b, 10, if self.user.dirty { p.accent } else { p.tile });
             c.center(

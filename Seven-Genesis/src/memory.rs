@@ -12,6 +12,8 @@ const MAX_REGIONS: usize = 128;
 static POOL: Pool = Pool::new();
 static OFFSET: AtomicU64 = AtomicU64::new(0);
 static WINDOW: AtomicU64 = AtomicU64::new(0);
+// Uma janela de 10 MiB comporta um quadro de até 1920 × 1080 e os demais BARs.
+const MMIO_TABLES: u64 = 5;
 static LEAVES: AtomicU64 = AtomicU64::new(0);
 static MAPPED: AtomicU64 = AtomicU64::new(0);
 
@@ -205,8 +207,13 @@ pub unsafe fn init(region: Regions, offset: u64) -> Option<()> {
         .find(|s| ptr::read_volatile(root.add(*s)) == 0)?;
     let pdpt = dma_alloc(4096)?;
     let pd = dma_alloc(4096)?;
-    let pt = dma_alloc(4096)?;
-    ptr::write_volatile(pd.ptr().cast::<u64>(), pt.phys() | 3);
+    let pt = dma_alloc(MMIO_TABLES as usize * 4096)?;
+    for i in 0..MMIO_TABLES {
+        ptr::write_volatile(
+            pd.ptr().cast::<u64>().add(i as usize),
+            (pt.phys() + 4096 * i) | 3,
+        );
+    }
     ptr::write_volatile(pdpt.ptr().cast::<u64>(), pd.phys() | 3);
     ptr::write_volatile(root.add(slot), pdpt.phys() | 3);
     LEAVES.store(pt.ptr() as u64, Ordering::Relaxed);
@@ -233,7 +240,8 @@ pub unsafe fn map_mmio(physical: u64, len: u32) -> Option<*mut u8> {
     let count = up(skew + len as u64)? / PAGE;
     let base = MAPPED
         .try_update(Ordering::Relaxed, Ordering::Relaxed, |n| {
-            n.checked_add(count).filter(|last| *last <= 512)
+            n.checked_add(count)
+                .filter(|last| *last <= MMIO_TABLES * 512)
         })
         .ok()?;
     // PAT3 = UC pelo contrato do Limine. NX apenas quando EFER.NXE está ativo.

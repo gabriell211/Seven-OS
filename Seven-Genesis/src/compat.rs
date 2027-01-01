@@ -217,6 +217,55 @@ impl Device {
     }
 }
 
+pub(crate) fn virtio_map(
+    dev: &Device,
+    kind: u8,
+    notify_index: u16,
+    length: u32,
+) -> Result<IoMem, &'static str> {
+    const CAP_ERROR: &str = "Capacidade VirtIO invalida";
+    let mut pos = u16::from(dev.read8(0x34));
+    let mut visited = 0u64;
+    while pos != 0 {
+        let bit = 1u64 << (pos / 4);
+        if pos < 0x40 || pos % 4 != 0 || visited & bit != 0 {
+            return Err(CAP_ERROR);
+        }
+        visited |= bit;
+        if dev.read8(pos) == 9 && dev.read8(pos + 3) == kind {
+            let size = u16::from(dev.read8(pos + 2));
+            let minimum = if kind == 2 { 20 } else { 16 };
+            if size < minimum || pos + size > 256 {
+                return Err(CAP_ERROR);
+            }
+            let bar = dev.read8(pos + 4);
+            let rel = if kind == 2 {
+                let multiplier = dev.read32(pos + 16);
+                if multiplier != 0 && (!multiplier.is_power_of_two() || multiplier < 2) {
+                    return Err(CAP_ERROR);
+                }
+                u32::from(notify_index)
+                    .checked_mul(multiplier)
+                    .ok_or(CAP_ERROR)?
+            } else {
+                0
+            };
+            let off = dev.read32(pos + 8).checked_add(rel).ok_or(CAP_ERROR)?;
+            let align = if kind == 2 { 2 } else { 4 };
+            if bar > 5
+                || off % align != 0
+                || off.checked_add(length).is_none()
+                || dev.read32(pos + 12).saturating_sub(rel) < length
+            {
+                return Err(CAP_ERROR);
+            }
+            return dev.iomap(bar, off, length).ok_or(CAP_ERROR);
+        }
+        pos = u16::from(dev.read8(pos + 1));
+    }
+    Err(CAP_ERROR)
+}
+
 pub struct IoMem {
     ptr: *mut u8,
     len: u32,
@@ -241,7 +290,6 @@ macro_rules! io {
     };
 }
 impl IoMem {
-    #[cfg(not(test))]
     pub(crate) fn raw(&self) -> *mut u8 {
         self.ptr
     }
@@ -260,7 +308,8 @@ impl IoMem {
 }
 
 /// Despacha os dispositivos pelo ID. Um probe bem-sucedido assume a função.
-pub fn register(drivers: &mut [Driver<'_>]) -> usize {
+pub fn register(drivers: &mut [Driver<'_>]) -> Option<PciId> {
+    let mut display = None;
     let mut bound = 0;
     let mut found = 0;
     for slot in 0..32 {
@@ -277,6 +326,15 @@ pub fn register(drivers: &mut [Driver<'_>]) -> usize {
                 multiple = header & 0x80 != 0
             }
             if header & 0x7f != 0 {
+                continue;
+            }
+            // Só leitura. Um fabricante conhecido não autoriza mapear BARs ou ativar DMA.
+            if addr.read(8) >> 24 == 3 && display.is_none() {
+                display = Some(id);
+                crate::log!("GRAFICOS PCI {:04x}:{:04x}", id.vendor, id.device);
+            }
+            // O modelo de vídeo experimental só pode ser sondado no QEMU.
+            if id == PciId::new(0x1002, 0x5159) && addr.read(0x2c) != 0x1100_1af4 {
                 continue;
             }
             let Some(driver) = drivers.iter_mut().find(|d| d.matches(id)) else {
@@ -307,7 +365,7 @@ pub fn register(drivers: &mut [Driver<'_>]) -> usize {
         }
     }
     crate::log!("PCI barramento=0 funcoes={} vinculadas={}", found, bound);
-    bound
+    display
 }
 
 #[cfg(test)]

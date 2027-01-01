@@ -1,10 +1,12 @@
 //! Disco pessoal opcional de testes do Genesis. Exclusivo de uma VM x86-64.
 //! Cada confirmação publica uma nova geração após persistir os dois setores
 //! de conteúdo. Só uma mídia específica de laboratório autoriza a instalação.
-//! As partições GPT da instalação são somente leitura. O pequeno diário
+//! Seven A permanece somente para leitura. O pequeno diário
 //! de ajustes da máquina fica antes da primeira partição da VM marcada.
 
 mod deploy;
+mod homes;
+pub(crate) use homes::Snapshot;
 mod settings;
 pub(crate) use settings::read_session;
 
@@ -467,48 +469,7 @@ const WRITE: u32 = 1;
 const SYNC: u32 = 4;
 const LEN: usize = 4;
 
-fn map(dev: &Device, kind: u8, notify_index: u16, length: u32) -> Result<IoMem> {
-    let mut pos = u16::from(dev.read8(0x34));
-    let mut visited = 0u64;
-    while pos != 0 {
-        let bit = 1u64 << (pos / 4);
-        if pos < 0x40 || pos % 4 != 0 || visited & bit != 0 {
-            return Err(CAP_ERROR);
-        }
-        visited |= bit;
-        if dev.read8(pos) == 9 && dev.read8(pos + 3) == kind {
-            let size = u16::from(dev.read8(pos + 2));
-            let minimum = if kind == 2 { 20 } else { 16 };
-            if size < minimum || pos + size > 256 {
-                return Err(CAP_ERROR);
-            }
-            let bar = dev.read8(pos + 4);
-            let rel = if kind == 2 {
-                let multiplier = dev.read32(pos + 16);
-                if multiplier != 0 && (!multiplier.is_power_of_two() || multiplier < 2) {
-                    return Err(CAP_ERROR);
-                }
-                u32::from(notify_index)
-                    .checked_mul(multiplier)
-                    .ok_or(CAP_ERROR)?
-            } else {
-                0
-            };
-            let off = dev.read32(pos + 8).checked_add(rel).ok_or(CAP_ERROR)?;
-            let align = if kind == 2 { 2 } else { 4 };
-            if bar > 5
-                || off % align != 0
-                || off.checked_add(length).is_none()
-                || dev.read32(pos + 12).saturating_sub(rel) < length
-            {
-                return Err(CAP_ERROR);
-            }
-            return dev.iomap(bar, off, length).ok_or(CAP_ERROR);
-        }
-        pos = u16::from(dev.read8(pos + 1));
-    }
-    Err(CAP_ERROR)
-}
+use crate::compat::virtio_map as map;
 
 fn features(low: u32, high: u32) -> Result<u32> {
     if high & 1 == 0 {
@@ -525,6 +486,7 @@ enum Access {
     GptReadOnly,
     GptDestination(Stage),
     Settings(settings::Permit),
+    Homes(homes::Permit),
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -575,6 +537,9 @@ impl Access {
         if self == Self::GptReadOnly {
             return kind == READ && sector < GPT_SECTORS;
         }
+        if let Self::Homes(permit) = self {
+            return layout.is_none() && !installing && permit.allows(kind, sector);
+        }
         if let Self::Settings(permit) = self {
             return layout.is_none() && !installing && permit.allows(kind, sector);
         }
@@ -606,6 +571,9 @@ impl Access {
     // Só avançar na confirmação da placa. A última gravação é sempre um
     // único MBR, depois de persistir o corpo e antes do FLUSH final.
     fn completed(&mut self, kind: u32, sector: u64) {
+        if let Self::Homes(permit) = self {
+            permit.completed(kind, sector);
+        }
         if let Self::Settings(permit) = self {
             permit.completed(kind, sector);
         }
@@ -793,8 +761,11 @@ pub fn init(dev: &mut Device) -> Result<Store> {
         .inspect_err(|_| fail(&queue.common))?;
     // Um destino recém-instalado só é elegível no próximo boot.
     queue.setup_capable = settings::eligible(queue.access, selected);
-    // O perfil e a GPT publicada continuam com apenas uma página de DMA.
-    if matches!(queue.access, Access::GptDestination(_)) {
+    // A GPT instalada também transfere registros de 32 KiB em Seven Dados.
+    if matches!(
+        queue.access,
+        Access::GptDestination(_) | Access::GptReadOnly
+    ) {
         queue.batch = Some(
             dma_alloc(BATCH * size_of::<Sector>())
                 .ok_or("Sem memoria para instalacao GPT")
