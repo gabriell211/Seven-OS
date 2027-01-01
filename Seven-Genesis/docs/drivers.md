@@ -5,6 +5,9 @@ O [núcleo PCI em Rust](../src/compat.rs) percorre o barramento raiz 0 e compara
 | Operação | Implementação |
 | --- | --- |
 | Vídeo | [VirtIO GPU](../src/gpu.rs) PCI moderno, fila dividida, recursos 2D, envio e apresentação de pixels. O framebuffer do Limine fornece vídeo básico em VGA. |
+| Vídeo RV100 | [Radeon emulada](../src/radeon.rs) com programação do modo e quadro linear, restrita ao subsistema do QEMU |
+| Rede | [RTL8139](../src/net_card.rs), [Intel](../src/e1000.rs) e [VirtIO 1.x](../src/virtio_net.rs) com uma interface Ethernet ativa |
+| USB | [UHCI PIIX3 e PIIX4](../src/usb.rs), duas portas raiz, [teclado e mouse](../src/hid.rs) em protocolo de inicialização. Consulte a [matriz de testes](hardware.md) |
 | Porta serial | [COM1](../src/serial.rs), 115200 8N1 |
 | Entrada | [i8042 e PS/2](../src/keyboard.rs), teclado com mapa americano ou [ABNT2](teclado.md), mouse relativo e [duplo clique](../src/desktop.rs) com temporização por PIT e TSC |
 | Armazenamento | [IDE PIIX3](../src/disk.rs), leitura PIO LBA28 e [FAT16](../src/fat.rs) de 512 bytes por setor |

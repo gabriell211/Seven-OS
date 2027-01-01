@@ -353,8 +353,389 @@ impl Desktop {
         }
     }
 
+    fn device_icon(c: &mut Canvas, icon: Icon, x: i32, y: i32) {
+        let tile = rect(x - 15, y - 15, 30, 30);
+        match icon {
+            Icon::Keyboard => paint(c, icon, x - 16, y - 16, 32),
+            Icon::Desktop => paint(c, Icon::System, x - 14, y - 14, 28),
+            Icon::System => {
+                c.gradient(tile, 8, 0x63e7b1, 0x069789, 256);
+                for d in [-5, 0, 5] {
+                    c.flat(rect(x + d - 1, y - 10, 2, 20), 1, WHITE);
+                    c.flat(rect(x - 10, y + d - 1, 20, 2), 1, WHITE);
+                }
+                c.flat(rect(x - 8, y - 8, 16, 16), 4, WHITE);
+                c.flat(rect(x - 6, y - 6, 12, 12), 2, 0x139889);
+                c.flat(rect(x - 3, y - 3, 6, 6), 1, WHITE);
+            }
+            Icon::Network => {
+                c.gradient(tile, 8, 0x57b6ff, 0x1754e4, 256);
+                c.flat(rect(x - 10, y - 8, 20, 14), 3, WHITE);
+                c.flat(rect(x - 5, y + 4, 10, 5), 1, WHITE);
+                c.flat(rect(x - 8, y - 6, 16, 10), 1, 0x195fdb);
+                c.flat(rect(x - 3, y + 2, 6, 5), 1, 0x195fdb);
+                for d in [-5, -2, 1, 4] {
+                    c.flat(rect(x + d, y - 6, 2, 4), 1, WHITE);
+                }
+            }
+            Icon::Devices => {
+                c.gradient(tile, 8, 0xc187ff, 0x7238d8, 256);
+                lines(c, x, y, &[(0, 9), (0, -8)], 2, WHITE);
+                lines(c, x, y, &[(-3, -6), (0, -10), (3, -6)], 2, WHITE);
+                lines(c, x, y, &[(0, 5), (-6, 0), (-6, -3)], 2, WHITE);
+                lines(c, x, y, &[(0, 2), (6, -2), (6, -5)], 2, WHITE);
+                circle(c, x - 6, y - 3, 2, WHITE);
+                circle(c, x, y + 8, 3, WHITE);
+                c.flat(rect(x + 4, y - 7, 5, 5), 1, WHITE);
+            }
+            Icon::Racing => {
+                c.gradient(tile, 8, 0xff9861, 0xe93963, 256);
+                c.flat(rect(x - 10, y - 6, 20, 11), 5, WHITE);
+                for d in [-1, 1] {
+                    lines(c, x, y, &[(d * 6, -1), (d * 8, 5)], 6, WHITE);
+                }
+                c.flat(rect(x - 8, y - 2, 6, 2), 1, 0xc73959);
+                c.flat(rect(x - 6, y - 4, 2, 6), 1, 0xc73959);
+                circle(c, x + 4, y, 2, 0xc73959);
+                circle(c, x + 7, y - 3, 2, 0xc73959);
+            }
+            _ => {}
+        }
+    }
+
+    fn printer_icon(c: &mut Canvas, x: i32, y: i32, scanner: bool) {
+        let body = rect(x - 17, y - 9, 34, 19);
+        c.gradient(body, 5, 0x9daecb, 0x334768, 256);
+        c.flat(rect(x - 14, y - 3, 28, 10), 3, 0x132443);
+        if scanner {
+            c.gradient(rect(x - 16, y - 8, 32, 12), 4, 0xe1f4ff, 0x6cafce, 256);
+            c.flat(rect(x - 13, y, 26, 2), 1, 0x00fbef);
+        } else {
+            c.gradient(rect(x - 11, y - 16, 22, 10), 2, 0xffffff, 0xbad2fa, 256);
+            c.flat(rect(x - 13, y - 7, 26, 2), 1, 0x324576);
+            c.gradient(rect(x - 11, y + 2, 22, 13), 2, 0x99bedf, 0xffffff, 256);
+            for k in 0..3 {
+                c.flat(rect(x - 7, y + 5 + k * 3, 13 - 2 * k, 1), 0, 0x567db1);
+            }
+            c.flat(rect(x + 10, y - 1, 3, 2), 1, 0x73dcff);
+        }
+    }
+    fn office_panel(&self, c: &mut Canvas, p: &Palette, l: Layout) {
+        let d = &self.office;
+        let ip = d.devices[d.selected].connection();
+        let scan = self.cfg.page == 15;
+        if scan {
+            let paper = l.block(22, 95, 380, 392);
+            boxy(c, p, paper);
+            if let Some(im) = &d.preview {
+                let scale =
+                    ((paper.w - 22) * 1024 / im.w as i32).min((paper.h - 22) * 1024 / im.h as i32);
+                let (w, h) = (im.w as i32 * scale / 1024, im.h as i32 * scale / 1024);
+                for y in 0..h {
+                    for x in 0..w {
+                        let v = im.pixels
+                            [y as usize * im.h / h as usize * im.w + x as usize * im.w / w as usize]
+                            as u32;
+                        c.dot(
+                            paper.cx() - w / 2 + x,
+                            paper.y + (paper.h - h) / 2 + y,
+                            v * 0x010101,
+                            256,
+                        );
+                    }
+                }
+            } else {
+                c.center(paper, Body, p.sub, "Prévia");
+            }
+            for (i, msg) in [ip.text(), "Mesa · 75 ppp", "Cinza · Sem TLS", d.notice]
+                .into_iter()
+                .enumerate()
+            {
+                let r = l.block(418, 97 + i as i32 * 43, 260, 40);
+                c.center(r, Small, p.ink, browser_ui::fit(Small, msg, r.w - 4));
+            }
+            for (i, msg) in [
+                "Digitalizar",
+                if d.waiting { "Interromper" } else { "Limpar" },
+            ]
+            .into_iter()
+            .enumerate()
+            {
+                let r = l.block(425, 290 + i as i32 * 66, 246, 50);
+                let active = i == 0 && !d.waiting;
+                c.flat(r, 10, if active { p.accent } else { p.tile });
+                c.center(r, Bold, if active { p.on } else { p.ink }, msg);
+            }
+        } else if self.cfg.page == 14 {
+            let r = l.row(0);
+            let y = r.y + r.h / 2;
+            let a = if d.waiting {
+                "Interromper"
+            } else if d.editing {
+                "Adicionar"
+            } else {
+                "+ Adicionar"
+            };
+            let button = rect(r.right() - 114, y - 16, 114, 32);
+            c.flat(button, 10, p.accent);
+            c.center(button, Bold, p.on, a);
+            if d.editing {
+                let f = rect(r.x, y - 17, r.w - 126, 34);
+                c.flat(f, 10, p.accent);
+                c.flat(f.inset(2), 8, p.pane);
+                let v = d.address.string();
+                c.text(
+                    f.x + 12,
+                    y - 9,
+                    Body,
+                    if v.is_empty() { p.sub } else { p.ink },
+                    if v.is_empty() { "Endereço IPv4" } else { v },
+                );
+            } else {
+                let label = Line::format(format_args!("Dispositivos ({})", d.list().count()));
+                c.text(r.x, y - 9, Bold, p.ink, label.text());
+            }
+            let n = d.list().count();
+            if n == 0 {
+                let empty = l.block(22, 170, 660, 308);
+                boxy(c, p, empty);
+                Self::printer_icon(c, empty.cx(), empty.y + empty.h / 2 - 35, false);
+                c.center(empty, Body, p.ink, "Nenhuma impressora ou scanner");
+                c.center(
+                    empty.offset(0, 26),
+                    Small,
+                    p.sub,
+                    "Adicione um dispositivo pelo IP",
+                );
+            } else {
+                let first = l.row(1);
+                boxy(
+                    c,
+                    p,
+                    rect(first.x, first.y, first.w, l.row(n).bottom() - first.y),
+                );
+            }
+            for (index, id) in d.list().enumerate() {
+                let dev = &d.devices[id];
+                let row = l.row(index + 1);
+                let cy = row.y + row.h / 2;
+                if index > 0 {
+                    c.glass(
+                        rect(
+                            row.x + 59,
+                            (l.row(index).bottom() + row.y) / 2,
+                            row.w - 78,
+                            1,
+                        ),
+                        0,
+                        p.sub,
+                        55,
+                    );
+                }
+                Self::printer_icon(c, row.x + 30, cy, !dev.prints());
+                let label = dev.connection();
+                c.text(row.x + 59, cy - 18, Bold, p.ink, dev.name());
+                c.text(row.x + 59, cy + 1, Small, p.sub, label.text());
+                if dev.prints() && d.primary == id {
+                    let tag = rect(row.right() - 115, cy - 13, 74, 26);
+                    c.glass(tag, 13, p.accent, 46);
+                    c.center(tag, Small, p.ink, "Padrão");
+                }
+                lines(
+                    c,
+                    row.right() - 22,
+                    cy,
+                    &[(-2, -5), (3, 0), (-2, 5)],
+                    2,
+                    p.sub,
+                );
+            }
+        } else {
+            let dev = &d.devices[d.selected];
+            let is_local = d.selected == 0;
+            let rows = [
+                ("Conexão", ip.text(), ""),
+                (
+                    "Impressora padrão",
+                    if d.selected == d.primary {
+                        "Selecionada"
+                    } else {
+                        "Definir como padrão"
+                    },
+                    "P",
+                ),
+                ("Papel", dev.paper(), "T"),
+                ("Abrir scanner", "eSCL", "S"),
+                (
+                    "Última tarefa",
+                    if dev.status.is_empty() {
+                        "Nenhuma"
+                    } else {
+                        dev.status
+                    },
+                    "",
+                ),
+                (
+                    if d.removing {
+                        "Confirmar remoção"
+                    } else {
+                        "Remover da lista"
+                    },
+                    "",
+                    if d.removing { "Enter" } else { "R" },
+                ),
+            ];
+            for (i, (name, value, key)) in rows.into_iter().enumerate() {
+                if (!dev.prints() && matches!(i, 1 | 2))
+                    || (!dev.scans() && i == 3)
+                    || (is_local && i == 5)
+                {
+                    continue;
+                }
+                let r = l.row(i);
+                let y = r.y + r.h / 2;
+                boxy(c, p, r);
+                if i == 0 {
+                    Self::printer_icon(c, r.x + 28, y, !dev.prints());
+                    c.text(r.x + 56, y - 9, Bold, p.ink, value);
+                    if !is_local {
+                        let s = if r.w >= 450 {
+                            "Alterar tipo   M"
+                        } else {
+                            "Tipo  M"
+                        };
+                        c.text(r.right() - 18 - Small.width(s), y - 9, Small, p.sub, s);
+                    }
+                    continue;
+                }
+                let edge = r.right() - 16 - Small.width(key);
+                c.text(
+                    r.x + 16,
+                    y - 9,
+                    Bold,
+                    if i == 5 {
+                        if self.light() {
+                            0xb71a38
+                        } else {
+                            0xff97aa
+                        }
+                    } else {
+                        p.ink
+                    },
+                    name,
+                );
+                c.text(edge, y - 9, Small, p.ink, key);
+                let v = browser_ui::fit(Small, value, edge - r.x - Bold.width(name) - 42);
+                c.text(edge - 14 - Small.width(v), y - 9, Small, p.sub, v);
+            }
+        }
+        if !scan {
+            let r = l.block(258, 502, 422, 43);
+            let value = browser_ui::fit(Small, d.notice, r.w);
+            c.text(
+                r.right() - Small.width(value),
+                r.y + r.h / 2 - 9,
+                Small,
+                p.sub,
+                value,
+            );
+        }
+        let back = l.block(22, 502, 290, 43);
+        let cy = back.y + back.h / 2;
+        lines(c, back.x + 12, cy, &[(3, -5), (-2, 0), (3, 5)], 2, p.ink);
+        c.text(
+            back.x + 26,
+            cy - 9,
+            Bold,
+            p.ink,
+            if self.cfg.page == 14 {
+                "Dispositivos"
+            } else {
+                "Voltar"
+            },
+        );
+    }
+    fn system_report(&self, c: &mut Canvas, p: &Palette, l: Layout, sys: &System) {
+        let hw = &self.hardware;
+        let graphics = hw.graphics_name();
+        let rows = [
+            (Icon::System, "Gráficos PCI", graphics.text()),
+            (
+                Icon::Desktop,
+                "Saída de vídeo",
+                if self.hardware.radeon {
+                    "Radeon RV100 · 2D"
+                } else if sys.virtio {
+                    "VirtIO GPU · 2D"
+                } else {
+                    "Firmware · 2D"
+                },
+            ),
+            (
+                Icon::Network,
+                "Ethernet",
+                hw.nic.unwrap_or("Sem driver ativo"),
+            ),
+            (
+                Icon::Devices,
+                "Controlador USB",
+                hw.usb.unwrap_or("Sem driver ativo"),
+            ),
+            (
+                Icon::Keyboard,
+                "Teclado USB",
+                if hw.keyboard {
+                    "Detectado"
+                } else {
+                    "Não detectado"
+                },
+            ),
+            (
+                Icon::Racing,
+                "Controle USB",
+                if hw.gamepad {
+                    "Detectado"
+                } else {
+                    "Não detectado"
+                },
+            ),
+        ];
+        for (i, (icon, key, value)) in rows.into_iter().enumerate() {
+            let r = l.row(i);
+            let cy = r.y + r.h / 2;
+            if i % 2 == 0 {
+                let last = l.row(i + 1);
+                boxy(c, p, rect(r.x, r.y, r.w, last.bottom() - r.y));
+                c.glass(
+                    rect(r.x + 54, (r.bottom() + last.y) / 2, r.w - 70, 1),
+                    0,
+                    p.sub,
+                    56,
+                );
+            }
+            let start = if r.h >= 34 && r.w >= 402 {
+                Self::device_icon(c, icon, r.x + 29, cy);
+                r.x + 56
+            } else {
+                r.x + 12
+            };
+            let v = browser_ui::fit(Small, value, r.right() - start - Bold.width(key) - 28);
+            c.text(start, cy - 9, Bold, p.ink, key);
+            c.text(r.right() - Small.width(v) - 15, cy - 9, Small, p.sub, v);
+        }
+        let back = l.block(22, 502, 290, 43);
+        let cy = back.y + back.h / 2;
+        lines(c, back.x + 12, cy, &[(3, -5), (-2, 0), (3, 5)], 2, p.ink);
+        c.text(back.x + 26, cy - 9, Bold, p.ink, "Dispositivos");
+    }
     pub(super) fn details(&self, c: &mut Canvas, p: &Palette, l: Layout, sys: &System) {
         let page = self.cfg.page;
+        if matches!(page, 14..=16) {
+            return self.office_panel(c, p, l);
+        }
+        if page == 13 {
+            return self.system_report(c, p, l, sys);
+        }
         if page == 12 && self.people_list() {
             return self.people_view(c, p, l);
         }
@@ -413,7 +794,7 @@ impl Desktop {
                 ("IPv4", net[0].text()),
                 ("Roteador", net[1].text()),
                 ("DNS", net[2].text()),
-                ("Wi-Fi e Bluetooth", "Indisponíveis"),
+                ("Ethernet", self.hardware.nic.unwrap_or("Sem driver ativo")),
                 (
                     "Renovar DHCP",
                     if cfg.notice.is_empty() {
@@ -425,8 +806,8 @@ impl Desktop {
             ],
             3 => [
                 ("Teclado ABNT2", "B"),
-                ("Mouse", "PS/2"),
-                ("Vídeo", if sys.virtio { "VirtIO GPU" } else { "VGA" }),
+                ("Mouse", self.hardware.mouse_name()),
+                ("Impressoras e scanners", "P   >"),
                 ("Armazenamento", self.user.status()),
                 (
                     "Áudio",
@@ -436,7 +817,7 @@ impl Desktop {
                         "Sem saída"
                     },
                 ),
-                ("Idioma", "Português (Brasil)"),
+                ("Relatório do sistema", "I   >"),
             ],
             7 => [
                 ("Alto contraste", "C"),

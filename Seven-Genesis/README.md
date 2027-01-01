@@ -14,6 +14,9 @@ Após instalar, retire a ISO e reinicie pelo disco escolhido. No primeiro acesso
 
 ## Depois de iniciar pelo disco
 
+- Em [Impressoras e scanners](docs/impressoras.md) (F6, 3, P), escolha uma linha para ajustar o papel, definir a impressora padrão ou abrir o scanner da multifuncional. O Notas imprime com Ctrl+P e confirmação. Os dispositivos de rede usam IP manual e ficam na memória da sessão.
+- Em **Configurações → Dispositivos → Relatório do sistema** (F6, 3, I), confira a saída de vídeo, a interface Ethernet e os dispositivos USB da inicialização. A [matriz de hardware](docs/hardware.md) detalha os modelos emulados e como repetir os ensaios.
+
 - Abra **Arquivos** com F2. Use **Início** para acessar a pasta pessoal, **Grade** ou **Lista** para mudar a visualização e **Nova pasta** para criar uma subpasta. Nas novas instalações GPT, o [catálogo de pastas](docs/usuarios.md) é salvo por conta em dois arquivos do pool Seven Dados. Convidados usam uma árvore temporária.
 - Em [Configurações](docs/configuracoes.md), use **F6 → U → G** para gerenciar as contas da GPT, **F6 → U → N** para editar o nome e **F6 → 2** para consultar IPv4, roteador e DNS ou renovar o endereço.
 

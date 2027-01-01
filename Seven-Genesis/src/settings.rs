@@ -291,6 +291,9 @@ impl Desktop {
         self.cfg.editing = false;
     }
     pub fn config_key(&mut self, key: u8) -> bool {
+        if matches!(self.cfg.page, 14..=16) && !self.cfg.writing && self.peripheral_key(key) {
+            return true;
+        }
         if self.cfg.page == 12 && !self.cfg.writing {
             self.people_key(key);
             return true;
@@ -358,6 +361,12 @@ impl Desktop {
             }
         }
         match key.to_ascii_lowercase() {
+            b'p' if self.cfg.page == 3 => {
+                self.office.editing = false;
+                self.cfg.select(14);
+            }
+            b'i' if self.cfg.page == 3 => self.cfg.select(13),
+            27 | 8 if self.cfg.page == 13 => self.cfg.select(3),
             b'd' if self.cfg.page == 2 => self.renew_address(),
             b'u' => self.cfg.select(10),
             b'g' if self.cfg.page == 10 && self.user.has_homes() => self.open_people(),
@@ -551,6 +560,41 @@ impl Desktop {
             }
             10 if matches!(row, Some(3 | 4)) => self.session_action(row == Some(4)),
             1 if row == Some(2) => self.setting(3),
+            3 if row == Some(2) => {
+                self.office.editing = false;
+                self.cfg.select(14);
+            }
+            14..=16 => {
+                let key = if hit(l.block(22, 502, 290, 43)) {
+                    Some(27)
+                } else if page == 14 {
+                    match row {
+                        Some(0) if self.office.waiting => Some(b'x'),
+                        Some(0) if self.office.editing && pt.0 > l.row(0).right() - 114 => Some(13),
+                        Some(0) if self.office.editing => None,
+                        Some(0) => Some(b'a'),
+                        Some(i) if !self.office.editing => Some(b'0' + i as u8),
+                        _ => None,
+                    }
+                } else if page == 16 {
+                    if self.office.removing && row == Some(5) {
+                        Some(13)
+                    } else {
+                        row.map(|i| b"mptsxr"[i])
+                    }
+                } else if hit(l.block(425, 290, 246, 50)) {
+                    Some(b'd')
+                } else if hit(l.block(425, 356, 246, 50)) {
+                    Some(b'x')
+                } else {
+                    None
+                };
+                if let Some(k) = key {
+                    self.peripheral_key(k);
+                }
+            }
+            3 if row == Some(5) => self.cfg.select(13),
+            13 if hit(l.block(22, 502, 290, 43)) => self.cfg.select(3),
             3 if row == Some(0) => self.setting(2),
             3 if row == Some(4) && self.output.is_some() => self.set_volume(self.volume()),
             4 => {

@@ -12,8 +12,8 @@ Clique em **Buscar ajustes** ou pressione a tecla de barra, digite parte do tít
 | --- | --- |
 | Visão geral | Abrir informações do sistema, ajustar o brilho da imagem, testar o [volume de saída](audio.md) com AC'97 e consultar o uso do espaço reservado à nota. A imagem é escurecida no compositor. Não há controle físico de retroiluminação. |
 | Sistema | Versão do protótipo, firmware, relógio, resolução, bloco de notas e estado do perfil. |
-| Rede e Bluetooth | Exibe o endereço IPv4, o roteador e o DNS da RTL8139. A tecla D solicita a renovação por DHCP se a rede estiver livre. Bluetooth ainda indisponível. |
-| Dispositivos | Português do Brasil e teclado ABNT2 por padrão, com opção de teclado US. Identificação do mouse, vídeo, disco pessoal e saída de áudio. Clique na linha Áudio para testar o som quando houver placa compatível. |
+| Rede e Bluetooth | Exibe o endereço IPv4, o roteador e o DNS e a placa Ethernet. A tecla D solicita a renovação por DHCP se a rede estiver livre. Bluetooth ainda indisponível. |
+| Dispositivos | Português do Brasil e teclado ABNT2 por padrão, com opção de teclado US. Identificação do mouse, vídeo, disco pessoal e saída de áudio. Clique na linha Áudio para testar o som quando houver placa compatível. A tecla P abre [Impressoras e scanners](impressoras.md) com uma ficha de opções por equipamento. Abra o [Relatório do sistema](hardware.md) pela última linha ou pela tecla I. Volte pela seta ou com Esc. |
 | Aparência | Escolher o espaço, o tema, uma das sete cores, um dos quatro fundos, a transparência das barras e a posição do Dock. |
 | Espaços | Alternar entre os espaços já criados na sessão. |
 | Aplicativos | Abrir as oito ferramentas da mesa. |

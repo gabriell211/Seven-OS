@@ -321,6 +321,9 @@ pub fn file_row(r: Rect, i: usize) -> Rect {
 pub fn page_button(r: Rect) -> Rect {
     rect(r.right() - 155, r.bottom() - 54, 135, 35)
 }
+pub fn print_button(r: Rect) -> Rect {
+    rect(r.right() - 216, r.bottom() - 51, 102, 33)
+}
 pub fn save_button(r: Rect) -> Rect {
     rect(r.right() - 106, r.bottom() - 51, 86, 33)
 }

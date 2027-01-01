@@ -133,7 +133,7 @@ def verify_page(picture, text, font, y):
     return verify_text(picture, text, font, y, x=AREA[0] + 10)
 
 
-def exercise(iso, case, dest, public, rtc):
+def exercise(iso, case, dest, public, rtc, nic="rtl8139"):
     stage = case[0].lower()
     folder = dest / stage
     folder.mkdir(parents=True, exist_ok=True)
@@ -211,7 +211,7 @@ def exercise(iso, case, dest, public, rtc):
 
     with network(public) as (netdev, visits):
         row = run(iso, case, folder, [], "normal", resolution=MODE, script=script,
-                  network=netdev, rtc=rtc)
+                  network=netdev, rtc=rtc, nic=nic)
     if not public:
         require(len(visits) == 1, f"Número inesperado de requisições {len(visits)}")
     require(shots["fim"] == row["pixels_rgb_sha256"], "A mesa final diverge")

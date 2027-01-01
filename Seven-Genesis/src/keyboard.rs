@@ -8,6 +8,7 @@ const AUX: u8 = 0x20;
 const LIMIT: usize = 40_000;
 
 // Eventos C1 após os atalhos do navegador (0x80..=0x98).
+pub const PRINT: u8 = 0x9b;
 pub const LOCK_SESSION: u8 = 0x99;
 pub const CONFIRM_LOGOUT: u8 = 0x9a;
 const CTRL: u8 = 0b000011;
@@ -138,7 +139,7 @@ impl Keyboard {
         None
     }
 
-    fn defer(&mut self, data: u8) {
+    pub(crate) fn defer(&mut self, data: u8) {
         if let Some(key) = self.decode(data) {
             self.enqueue(key);
         }
@@ -182,13 +183,18 @@ impl Keyboard {
         ok
     }
 
-    /// Lê no máximo um byte por consulta, inclusive quando há teclas soltas.
-    pub fn poll(&mut self) -> Option<Input> {
+    pub(crate) fn pending(&mut self) -> Option<Input> {
         if self.count != 0 {
             let key = self.pending[0];
             self.pending.copy_within(1..self.count, 0);
             self.count -= 1;
             return Some(Input::Key(key));
+        }
+        None
+    }
+    pub fn poll(&mut self) -> Option<Input> {
+        if let Some(key) = self.pending() {
+            return Some(key);
         }
         let status = unsafe { in8(STATUS) };
         if status == 0xff || status & 1 == 0 {
@@ -308,12 +314,13 @@ impl Keyboard {
         }
         if !extended && matches!(self.modifiers, 1..=3) {
             match (code, self.shift != 0) {
-                (0x1e, false) => return Some(0x8c),                   // Ctrl+A
-                (0x13, false) => return Some(0x8d),                   // Ctrl+R
+                (0x19, false) => return Some(PRINT),
+                (0x1e, false) => return Some(0x8c), // Ctrl+A
+                (0x13, false) => return Some(0x8d), // Ctrl+R
                 (0x02..=0x0a, false) => return Some(0x90 + code - 2), // Ctrl+1 a Ctrl+9
-                (0x23, false) => return Some(0x81),                   // Ctrl+H
-                (0x24, false) => return Some(0x82),                   // Ctrl+J
-                (0x18, true) => return Some(0x83),                    // Ctrl+Shift+O
+                (0x23, false) => return Some(0x81), // Ctrl+H
+                (0x24, false) => return Some(0x82), // Ctrl+J
+                (0x18, true) => return Some(0x83),  // Ctrl+Shift+O
                 _ => (),
             }
         }

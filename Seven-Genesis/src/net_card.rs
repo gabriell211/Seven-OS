@@ -1,4 +1,4 @@
-//! RTL8139 PCI do QEMU em modo legado. Uma CPU, E/S por portas, sem IRQ.
+//! Ethernet PCI do QEMU. RTL8139 em modo legado. Uma CPU, E/S por portas, sem IRQ.
 //! A placa recebe os endereços físicos de uma alocação exclusiva de DMA.
 use crate::{
     compat::{dma_alloc, Device, Dma},
@@ -38,7 +38,7 @@ const FCS: usize = 4;
 const FRAME: core::ops::RangeInclusive<usize> = 14..=1514;
 const POLLS: usize = 4096;
 
-pub struct Card {
+pub struct Realtek {
     io: u16,
     mac: [u8; 6],
     dma: Dma,
@@ -75,7 +75,7 @@ fn reset(io: u16) -> bool {
     false
 }
 
-pub fn probe(dev: &mut Device) -> Result<Card, &'static str> {
+fn realtek(dev: &mut Device) -> Result<Realtek, &'static str> {
     if dev.read32(0) != 0x8139_10ec {
         return Err("PCI nao e RTL8139");
     }
@@ -96,7 +96,7 @@ pub fn probe(dev: &mut Device) -> Result<Card, &'static str> {
     if !valid_dma(dma.phys()) {
         return Err("RTL8139 DMA invalido");
     }
-    let mut card = Card {
+    let mut card = Realtek {
         io,
         mac,
         dma,
@@ -139,12 +139,12 @@ fn stage(slot: &mut [u8], packet: &[u8]) -> usize {
     len
 }
 
-impl Card {
-    pub fn mac(&self) -> [u8; 6] {
+impl Realtek {
+    fn mac(&self) -> [u8; 6] {
         self.mac
     }
 
-    pub fn link(&self) -> bool {
+    fn link(&self) -> bool {
         if !self.ready {
             return false;
         }
@@ -192,7 +192,7 @@ impl Card {
 
     /// Entrega no máximo um quadro por consulta, sem o FCS. Uma saída
     /// pequena descarta o quadro inteiro, sem entregar um prefixo truncado.
-    pub fn receive(&mut self, packet: &mut [u8]) -> Option<usize> {
+    fn receive(&mut self, packet: &mut [u8]) -> Option<usize> {
         if !self.ready || unsafe { in8(self.io + CMD) } & EMPTY != 0 {
             return None;
         }
@@ -236,7 +236,7 @@ impl Card {
     }
 
     /// Envia um quadro sem FCS. Retorna o resultado local do descritor TX.
-    pub fn send(&mut self, packet: &[u8]) -> bool {
+    fn send(&mut self, packet: &[u8]) -> bool {
         if !FRAME.contains(&packet.len()) || !self.link() {
             return false;
         }
@@ -272,7 +272,7 @@ impl Card {
     }
 }
 
-impl Drop for Card {
+impl Drop for Realtek {
     fn drop(&mut self) {
         // As páginas são permanentes no alocador atual.
         unsafe {
@@ -282,6 +282,44 @@ impl Drop for Card {
     }
 }
 
+#[path = "e1000.rs"]
+mod intel;
+#[path = "virtio_net.rs"]
+mod virtio;
+pub trait Ethernet {
+    fn name(&self) -> &'static str;
+    fn mac(&self) -> [u8; 6];
+    fn link(&self) -> bool;
+    fn receive(&mut self, packet: &mut [u8]) -> Option<usize>;
+    fn send(&mut self, packet: &[u8]) -> bool;
+}
+impl Ethernet for Realtek {
+    fn name(&self) -> &'static str {
+        "Realtek RTL8139"
+    }
+    fn mac(&self) -> [u8; 6] {
+        self.mac()
+    }
+    fn link(&self) -> bool {
+        self.link()
+    }
+    fn send(&mut self, packet: &[u8]) -> bool {
+        self.send(packet)
+    }
+    fn receive(&mut self, packet: &mut [u8]) -> Option<usize> {
+        self.receive(packet)
+    }
+}
+pub type Card = alloc::boxed::Box<dyn Ethernet>;
+pub fn probe(dev: &mut Device) -> Result<Card, &'static str> {
+    use alloc::boxed::Box;
+    match dev.read16(0) {
+        0x10ec => Ok(Box::new(realtek(dev)?)),
+        0x8086 => Ok(Box::new(intel::probe(dev)?)),
+        0x1af4 => Ok(Box::new(virtio::probe(dev)?)),
+        _ => Err("Ethernet desconhecida"),
+    }
+}
 #[cfg(test)]
 mod tests {
     use super::*;

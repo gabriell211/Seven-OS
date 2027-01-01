@@ -469,48 +469,7 @@ const WRITE: u32 = 1;
 const SYNC: u32 = 4;
 const LEN: usize = 4;
 
-fn map(dev: &Device, kind: u8, notify_index: u16, length: u32) -> Result<IoMem> {
-    let mut pos = u16::from(dev.read8(0x34));
-    let mut visited = 0u64;
-    while pos != 0 {
-        let bit = 1u64 << (pos / 4);
-        if pos < 0x40 || pos % 4 != 0 || visited & bit != 0 {
-            return Err(CAP_ERROR);
-        }
-        visited |= bit;
-        if dev.read8(pos) == 9 && dev.read8(pos + 3) == kind {
-            let size = u16::from(dev.read8(pos + 2));
-            let minimum = if kind == 2 { 20 } else { 16 };
-            if size < minimum || pos + size > 256 {
-                return Err(CAP_ERROR);
-            }
-            let bar = dev.read8(pos + 4);
-            let rel = if kind == 2 {
-                let multiplier = dev.read32(pos + 16);
-                if multiplier != 0 && (!multiplier.is_power_of_two() || multiplier < 2) {
-                    return Err(CAP_ERROR);
-                }
-                u32::from(notify_index)
-                    .checked_mul(multiplier)
-                    .ok_or(CAP_ERROR)?
-            } else {
-                0
-            };
-            let off = dev.read32(pos + 8).checked_add(rel).ok_or(CAP_ERROR)?;
-            let align = if kind == 2 { 2 } else { 4 };
-            if bar > 5
-                || off % align != 0
-                || off.checked_add(length).is_none()
-                || dev.read32(pos + 12).saturating_sub(rel) < length
-            {
-                return Err(CAP_ERROR);
-            }
-            return dev.iomap(bar, off, length).ok_or(CAP_ERROR);
-        }
-        pos = u16::from(dev.read8(pos + 1));
-    }
-    Err(CAP_ERROR)
-}
+use crate::compat::virtio_map as map;
 
 fn features(low: u32, high: u32) -> Result<u32> {
     if high & 1 == 0 {

@@ -724,18 +724,41 @@ impl Desktop {
             }
         }
         c.flat(rect(r.x + 20, r.bottom() - 66, r.w - 40, 1), 0, p.edge);
+        let print = ws::print_button(r);
+        c.flat(
+            print,
+            10,
+            if self.office.confirm {
+                p.accent
+            } else {
+                p.tile
+            },
+        );
+        c.center(
+            print,
+            Bold,
+            if self.office.confirm { p.on } else { p.ink },
+            if self.office.confirm {
+                "Confirmar"
+            } else {
+                "Imprimir"
+            },
+        );
+        let msg = if !self.office.notice.is_empty() {
+            self.office.notice
+        } else if text.len() == self.user.note_limit() {
+            "Limite da nota atingido"
+        } else {
+            self.user.status()
+        };
         c.text(
             r.x + 22,
             r.bottom() - 44,
             Small,
             p.sub,
-            if text.len() == self.user.note_limit() {
-                "Limite da nota atingido"
-            } else {
-                self.user.status()
-            },
+            browser_ui::fit(Small, msg, print.x - r.x - 28),
         );
-        if self.user.writable() {
+        if self.user.writable() && !self.office.confirm {
             let b = ws::save_button(r);
             c.flat(b, 10, if self.user.dirty { p.accent } else { p.tile });
             c.center(

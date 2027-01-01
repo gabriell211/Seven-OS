@@ -1,4 +1,4 @@
-//! Duplo clique PS/2. A área clicável e o desenho usam a mesma geometria.
+//! Duplo clique PS/2 e USB. A área clicável e o desenho usam a mesma geometria.
 use crate::{
     apps::EXT,
     console::{Line, Shell, System},
@@ -109,7 +109,50 @@ struct Panel {
 }
 #[path = "orbit_listen.rs"]
 mod orbit_listen;
+#[path = "peripherals.rs"]
+mod peripherals;
+/// Inventário da inicialização. Não confundir enumeração com aceleração.
+#[derive(Default)]
+pub struct Hardware {
+    pub graphics: Option<crate::compat::PciId>,
+    pub radeon: bool,
+    pub usb: Option<&'static str>,
+    pub nic: Option<&'static str>,
+    pub keyboard: bool,
+    pub mouse: bool,
+    pub gamepad: bool,
+    pub ps2: bool,
+}
+impl Hardware {
+    fn graphics_name(&self) -> Line {
+        let Some(id) = self.graphics else {
+            return Line::from("Sem identificação");
+        };
+        let vendor = match id.vendor {
+            0x10de => "NVIDIA",
+            0x1002 => "AMD",
+            0x8086 => "Intel",
+            0x1af4 => "VirtIO",
+            0x1234 => "QEMU",
+            _ => "PCI",
+        };
+        Line::format(format_args!(
+            "{vendor}  {:04X}:{:04X}",
+            id.vendor, id.device
+        ))
+    }
+    fn mouse_name(&self) -> &'static str {
+        match (self.ps2, self.mouse) {
+            (true, true) => "USB e PS/2",
+            (true, false) => "PS/2",
+            (false, true) => "USB",
+            _ => "Não detectado",
+        }
+    }
+}
 pub struct Desktop {
+    pub hardware: Hardware,
+    pub(crate) office: crate::office::Office,
     voice: Option<orbit_listen::Take>,
     tools: Utilities,
     shell: Shell,
@@ -165,6 +208,8 @@ impl Desktop {
     pub fn new(w: usize, h: usize, interval: u64, user: Personal) -> Self {
         crate::log!("ORBIT atalhos={}", user.sites().len());
         let mut desk = Self {
+            hardware: Hardware::default(),
+            office: Default::default(),
             voice: None,
             tools: Utilities::default(),
             shell: Shell::default(),
@@ -219,6 +264,7 @@ impl Desktop {
         "Indisponível"
     }
     pub fn lock_screen(&mut self) {
+        self.office.confirm = false;
         self.cancel_voice();
         self.motion.cancel();
         self.windows.motion(0, 0, false);
@@ -260,6 +306,10 @@ impl Desktop {
         self.shell = Default::default();
         self.search = Default::default();
         self.calc = Default::default();
+        self.office = crate::office::Office {
+            local: self.office.local,
+            ..Default::default()
+        };
         self.user.clear_session();
         self.showing = None;
         self.active = 0;
@@ -466,6 +516,7 @@ impl Desktop {
         items
     }
     fn open(&mut self, a: App, sys: &System) {
+        self.office.confirm = false;
         self.hidden = false;
         self.calendar = false;
         self.overview = false;
@@ -555,6 +606,7 @@ impl Desktop {
             self.shell.key(27, sys);
         }
         if a == Notas {
+            self.office.confirm = false;
             self.user.save();
         }
         if a == Calculadora {
@@ -724,6 +776,29 @@ impl Desktop {
                 return self.site_key(i, key);
             }
         }
+        if key == crate::keyboard::PRINT || self.office.confirm {
+            if self.windows.top() == Some(Notas)
+                && self.showing.is_none()
+                && !self.hidden
+                && !self.overview
+                && !self.calendar
+                && self.setup.phase == crate::installer::Phase::Off
+            {
+                if key == crate::keyboard::PRINT {
+                    self.prepare_print();
+                } else if matches!(key, 10 | 13) {
+                    self.send_note();
+                } else if key == 27 {
+                    self.office.confirm = false;
+                    self.office.notice = "Cancelado";
+                }
+                return true;
+            }
+            self.office.confirm = false;
+            if key == crate::keyboard::PRINT {
+                return false;
+            }
+        }
         if (0x80..=0x98).contains(&key) {
             if !self.hidden
                 && !self.overview
@@ -827,6 +902,9 @@ impl Desktop {
                     if key == 0x1c {
                         self.user.save();
                     } else if self.user.push_note(key) {
+                        if !self.office.waiting {
+                            self.office.notice = "";
+                        }
                         self.user.dirty = true;
                     }
                 }
@@ -876,6 +954,9 @@ impl Desktop {
         let (w, h) = self.size;
         let p = (x, y);
         // Uma confirmação anterior perde validade ao mudar de janela.
+        if self.windows.at(p) != Some(Notas) || !ws::print_button(self.windows.area(Notas)).hit(p) {
+            self.office.confirm = false;
+        }
         if self.windows.at(p) != Some(Lixeira) {
             self.tools.trash.confirm = false;
         }
@@ -940,7 +1021,16 @@ impl Desktop {
                     Navegador | Lixeira => self.utility_press(a, r, p),
                     Ajustes => self.config_press(p, sys),
                     Notas => {
-                        if self.user.writable() && ws::save_button(r).hit(p) {
+                        if ws::print_button(r).hit(p) {
+                            if self.office.confirm {
+                                self.send_note();
+                            } else {
+                                self.prepare_print();
+                            }
+                        } else if self.office.confirm {
+                            self.office.confirm = false;
+                            self.office.notice = "Cancelado";
+                        } else if self.user.writable() && ws::save_button(r).hit(p) {
                             self.user.save();
                         }
                     }
