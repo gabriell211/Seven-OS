@@ -21,7 +21,7 @@ Clique em **Buscar ajustes** ou pressione a tecla de barra, digite parte do tít
 | Privacidade e segurança | Consultar os limites de proteção do protótipo. |
 | Atualizações | Conferir a versão local. Não há serviço de atualizações nem confirmação de que esta seja a versão mais recente. |
 
-Em **F6 → U**, pressione **N** para alterar o nome da conta local. Enter salva e Esc cancela. O nome pode ser lido no disco e a alteração mantém o PIN. Há uma única conta. A tecla **P** mostra as pastas da raiz pessoal do espaço. Selecione uma linha para abrir a pasta em Arquivos.
+Em **F6 → U**, pressione **N** para alterar o nome da conta local. Enter salva e Esc cancela. O nome pode ser lido no disco e a alteração mantém o PIN. Em instalações GPT com Seven Dados, pressione **G** para [gerenciar usuários](usuarios.md). A tecla **P** mostra as pastas da raiz pessoal. Selecione uma linha para abrir a pasta em Arquivos.
 
 ## Arquivos
 
@@ -30,7 +30,7 @@ Abra **F2**. A seção Aplicativos mostra a base somente para leitura. A barra l
 - **Lista** ou **Grade** (V) muda a visualização. Espaço percorre as páginas.
 - Dentro da pasta pessoal, use **Nova pasta** (N), digite o nome e confirme com Enter ou cancele com Esc. O limite é de 16 bytes, sem espaços ou barras.
 - Um clique seleciona um item pessoal. Dois cliques ou Enter abrem a pasta ou uma prévia de texto. A seta de retorno ou Backspace sobe um nível.
-- O Terminal e Arquivos veem os mesmos itens no espaço atual e navegam independentemente. A árvore cabe em 15 itens, incluindo as seis pastas iniciais. Bloquear mantém a árvore. Sair da conta ou reiniciar descarta seu conteúdo. Ainda não existe sincronização entre espaços, pasta pública nem escrita dessas pastas em ZFS.
+- O Terminal e Arquivos veem a mesma árvore pessoal e navegam independentemente. A árvore cabe em 15 itens, incluindo as seis pastas iniciais. Bloquear mantém a árvore. Nas novas instalações GPT, os espaços compartilham as pastas da conta. As alterações persistem em Seven Dados. As pastas de convidados, do modo legado e de sessões sem esse pool ficam na memória. Ainda não há pastas públicas.
 
 As referências de interação são os guias da Apple sobre [pastas pessoais](https://support.apple.com/pt-br/guide/mac-help/mchlp1143/mac), [barra lateral](https://support.apple.com/pt-br/guide/mac-help/mchl83c9e8b8/mac) e [criação de pastas](https://support.apple.com/pt-br/guide/mac-help/mh26885/mac). A implementação e os controles visuais são do Genesis.
 

@@ -100,12 +100,20 @@ impl Desktop {
         let hot = |b: Rect| active && b.hit(self.position);
         let apps = v.path.is_empty();
         c.gradient(
-            rect(r.x + 4, r.y + 4, 160, r.h - 8),
+            rect(r.x + 1, r.y + 1, 163, r.h - 2),
             16,
             mix(p.tile, p.accent, 20),
             p.tile,
             230,
         );
+        c.gradient(
+            rect(r.x + 143, r.y + 1, 21, r.h - 2),
+            0,
+            mix(p.tile, p.accent, 20),
+            p.tile,
+            230,
+        );
+        c.glass(rect(r.x + 164, r.y + 1, 1, r.h - 2), 0, p.edge, 100);
         paint(c, Icon::Files, r.x + 18, r.y + 14, 20);
         c.text(r.x + 46, r.y + 16, Bold, p.ink, "Arquivos");
         c.text(r.x + 21, r.y + 50, Small, p.sub, "Locais");
@@ -390,7 +398,17 @@ impl Desktop {
         let hint = if apps {
             "Abra com dois cliques"
         } else {
-            "Nesta sessão"
+            if !v.notice.is_empty() {
+                v.notice
+            } else if self.user.guest() {
+                "Convidado"
+            } else if self.user.writable_home() {
+                "Seven Dados"
+            } else if self.user.has_homes() {
+                "Só leitura"
+            } else {
+                "Nesta sessão"
+            }
         };
         c.text(
             r.x + 184,

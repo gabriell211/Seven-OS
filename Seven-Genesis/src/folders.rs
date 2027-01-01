@@ -134,7 +134,14 @@ pub(super) fn cell(r: Rect, i: usize, grid: bool) -> Rect {
 impl Desktop {
     pub(super) fn prepare_home(&mut self) {
         let fs = &mut self.shell.fs;
-        if self.user.pin.is_none() || fs.prepared {
+        if fs.prepared {
+            return;
+        }
+        if let Some(home) = self.user.home() {
+            *fs = home;
+            return;
+        }
+        if self.user.pin.is_none() {
             return;
         }
         for name in &LABELS[2..] {

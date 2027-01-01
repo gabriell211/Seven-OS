@@ -41,6 +41,22 @@ class CapsuleTest(unittest.TestCase):
     def pack(self):
         return pack(self.v2, self.gpt, self.elf, self.dest)
 
+    def test_v5_so_compacta_mapa_e_indice(self):
+        self.pack()
+        original = self.dest.read_bytes()
+        new = self.dest.with_suffix(".v5")
+        size = pack(self.v2, self.gpt, self.elf, new, compact=True)
+        packet = new.read_bytes()
+        self.assertEqual(packet[:16], b"GENESIS-IMAGE-V5")
+        self.assertEqual(len(packet), size)
+        self.assertLess(size, len(original))
+        start = SECTOR + self.v2.stat().st_size
+        n, = struct.unpack_from("<I", packet, start)
+        tables = zlib.decompress(packet[start + 4:start + 4 + n], -15)
+        end = (start + 4 + n + SECTOR - 1) // SECTOR * SECTOR
+        self.assertEqual(packet[SECTOR:start] + tables + packet[end:], original[SECTOR:])
+        self.assertEqual(packet[32:64], hashlib.sha256(packet[:32] + packet[64:] + self.kernel).digest())
+
     def test_reutiliza_elf_e_preserva_cauda(self):
         size = self.pack()
         data = self.dest.read_bytes()

@@ -8,6 +8,8 @@ use dmu::Node;
 mod block;
 mod dmu;
 mod gpt;
+mod homes;
+pub(crate) use homes::personal_files;
 mod label;
 pub(crate) use gpt::system;
 mod zap;

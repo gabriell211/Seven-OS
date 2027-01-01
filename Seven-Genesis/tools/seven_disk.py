@@ -210,7 +210,7 @@ def copy_partition(image, part, source):
     part["sha256"] = checksum.hexdigest()
 
 
-def build(kernel, zfs, output):
+def build(kernel, zfs, output, homes=None):
     """Publica o arquivo completo por link exclusivo. Nunca abre o destino para escrita."""
     output = Path(output)
     parent = output.parent.resolve(strict=True)
@@ -240,6 +240,11 @@ def build(kernel, zfs, output):
                 stream.write(data)
             copy_partition(stream, parts[1], fat)
             copy_partition(stream, parts[3], pool)
+            if homes is not None:
+                with regular(homes) as data:
+                    if os.fstat(data.fileno()).st_size != parts[5]["tamanho_mib"] * MIB:
+                        raise ValueError("Tamanho inválido para Seven Dados.")
+                    copy_partition(stream, parts[5], data)
             stream.flush()
             os.fsync(stream.fileno())
             for lba, data in metadata:
@@ -261,10 +266,11 @@ def main():
     lab = actions.add_parser("laboratorio", help="Criar uma imagem RAW de 500 MiB com dados de teste")
     for name in ("kernel", "zfs", "saida"):
         lab.add_argument("--" + name, type=Path, required=True)
+    lab.add_argument("--dados", type=Path)
     args = parser.parse_args()
     try:
         result = (layout(args.gib * 1024) if args.acao == "plano"
-                  else build(args.kernel, args.zfs, args.saida))
+                  else build(args.kernel, args.zfs, args.saida, args.dados))
     except FileExistsError:
         parser.error("O destino já existe. Escolha um nome novo.")
     except (OSError, ValueError, subprocess.CalledProcessError) as exc:

@@ -200,7 +200,7 @@ def install(case, disk, folder, scenario, timeout):
             progress['arco_percentual_aproximado'][step] = percent
             return True
 
-        expect(record, 0, 'MIDIA v4 ')
+        expect(record, 0, 'MIDIA v5 ')
         expect(record, 0, 'MIDIA instalador=true')
         expect(record, 0, 'INICIO disco=false sistema=false instalado=false laboratorio=false')
         expect(record, 0, 'INSTALADOR Menu')

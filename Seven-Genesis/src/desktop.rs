@@ -80,6 +80,8 @@ mod site;
 mod spaces;
 #[path = "surface.rs"]
 mod surface;
+#[path = "user_panel.rs"]
+mod user_panel;
 #[path = "welcome.rs"]
 mod welcome;
 
@@ -221,6 +223,7 @@ impl Desktop {
         self.motion.cancel();
         self.windows.motion(0, 0, false);
         self.cfg.slider = None;
+        self.cfg.people = Default::default();
         self.click.previous = None;
         self.pointer = false;
         self.logout = false;
@@ -542,6 +545,9 @@ impl Desktop {
         self.motion.advance(ticks(), self.interval)
     }
     fn close(&mut self, a: App, sys: &System) {
+        if a == Ajustes {
+            self.cfg.people = Default::default();
+        }
         if a == Arquivos {
             self.tools.files = Default::default();
         }
@@ -934,7 +940,7 @@ impl Desktop {
                     Navegador | Lixeira => self.utility_press(a, r, p),
                     Ajustes => self.config_press(p, sys),
                     Notas => {
-                        if ws::save_button(r).hit(p) {
+                        if self.user.writable() && ws::save_button(r).hit(p) {
                             self.user.save();
                         }
                     }
@@ -970,6 +976,26 @@ impl Desktop {
         self.click.previous = None;
     }
     pub fn input(&mut self, event: Input, sys: &System) -> bool {
+        let watch = self.user.has_homes()
+            && self.welcome.is_none()
+            && self.shell.fs.prepared
+            && matches!(event, Input::Key(_) | Input::Mouse { left: true, .. });
+        let before = watch.then(|| self.shell.fs.clone());
+        let changed = self.dispatch(event, sys);
+        if let Some(previous) = before.filter(|_| self.welcome.is_none()) {
+            let tree = self.shell.fs.snapshot();
+            if tree != previous.snapshot() && self.user.save_tree(tree).is_err() {
+                self.shell.fs = previous;
+                self.cfg.notice = "Não foi possível gravar";
+                self.tools.files.notice = "Não foi possível gravar";
+                self.tools.trash.notice = "Não foi possível gravar";
+                self.shell.storage_error();
+                crate::log!("PESSOAS gravacao recusada");
+            }
+        }
+        changed
+    }
+    fn dispatch(&mut self, event: Input, sys: &System) -> bool {
         match event {
             Input::Key(k) => self.key(k, sys),
             Input::Mouse { dx, dy, left } => {

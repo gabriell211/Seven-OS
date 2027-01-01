@@ -47,6 +47,9 @@ impl Session {
     ) {
         use core::mem::swap;
         swap(&mut self.shell, shell);
+        if self.shell.fs.prepared {
+            swap(&mut self.shell.fs, &mut shell.fs);
+        }
         swap(&mut self.windows, windows);
         swap(&mut self.search, search);
         swap(&mut self.calc, calc);

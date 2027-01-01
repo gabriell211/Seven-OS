@@ -45,6 +45,21 @@ fn pointer(data: &[u8], kind: u8, level: usize) -> Result<()> {
 }
 
 impl Node {
+    pub(super) fn home_pointer(&self) -> Result<&[u8; 128]> {
+        if self.kind != FILE
+            || self.file_size()? != 32768
+            || self.block_size != 32768
+            || self.max_block != 0
+            || self.levels != 1
+            || self.count != 1
+        {
+            return Err(BAD_NODE);
+        }
+        Ok(&self.pointers[0])
+    }
+}
+
+impl Node {
     fn parse(data: &[u8]) -> Result<Self> {
         if data.len() != SLOT || data[0] == 0 || data[12] != 0 || data[7] & !0x0f != 0 {
             return Err(BAD_NODE);

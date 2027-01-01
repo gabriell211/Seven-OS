@@ -1,0 +1,23 @@
+#!/usr/bin/env bash
+# Rodar a partir da raiz do Genesis sobre a pasta de trabalho do producer/create.py.
+set -euo pipefail
+export ROOT="$PWD"
+[[ $# == 1 && -f "$1/env" && -d "$1/zroot" && ! -e "$1/pessoas.raw" ]]
+cd "$1"
+export TMPDIR="$PWD"
+src="$ROOT/tests/zfs/producer"
+cmp env "$src/env"
+cmp vm "$src/vm"
+cmp mkinit "$src/mkinit"
+mkdir homes-oracle dados
+sed '/^zpool create/,$d' "$src/init.guest" >init
+cat "$src/contas.guest" >>init
+bash mkinit
+bash vm pessoas
+. ./env
+ln pessoas.raw homes-oracle/pessoas.raw
+zdb -e -p "$PWD/homes-oracle" -bcc pessoas >homes-blocks.txt 2>&1
+for f in A B; do
+    zdb -e -p "$PWD/homes-oracle" -r pessoas "Contas/$f.s7" "$f.s7"
+done
+python3 -B "$src/pin_model.py" . dados

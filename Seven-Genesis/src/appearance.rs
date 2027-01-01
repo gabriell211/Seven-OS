@@ -2,6 +2,118 @@
 #![forbid(unsafe_code)]
 use super::*;
 impl Desktop {
+    fn people_view(&self, c: &mut Canvas, p: &Palette, l: Layout) {
+        let count = self.visible_users();
+        let first = l.person(0);
+        let last = l.person(count - 1);
+        let block = rect(first.x, first.y, first.w, last.bottom() - first.y);
+        let accent = COLORS[self.look().accent as usize];
+        boxy(c, p, block);
+        for i in 0..count {
+            let id = self.visible_user(i);
+            let (name, role) = self.user.account(id);
+            let r = l.person(i);
+            let cy = r.y + r.h / 2;
+            let selected = id == self.cfg.people.selected;
+            if selected
+                || (self.pointer && r.hit(self.position) && self.windows.top() == Some(Ajustes))
+            {
+                c.glass(r.inset(3), 9, accent, if selected { 60 } else { 29 });
+            }
+            if i > 0 {
+                c.glass(rect(r.x + 55, r.y, r.w - 69, 1), 0, p.sub, 47);
+            }
+            let h = (r.h - 10).min(36);
+            let avatar = rect(r.x + 12, cy - h / 2, h, h);
+            let shade = COLORS[id % COLORS.len()];
+            c.gradient(
+                avatar,
+                h / 2,
+                mix(shade, WHITE, 76),
+                mix(shade, 0x141e58, 103),
+                256,
+            );
+            let mut buf = [0; 4];
+            c.center(
+                avatar,
+                Bold,
+                WHITE,
+                name.chars()
+                    .next()
+                    .unwrap_or('?')
+                    .to_uppercase()
+                    .next()
+                    .unwrap_or('?')
+                    .encode_utf8(&mut buf),
+            );
+            let x = avatar.right() + 12;
+            let wide = r.w > 440 && r.h >= 46;
+            let current = id == self.user.current_user();
+            let end = r.right() - if selected { 43 } else { 18 };
+            let label = if current && wide {
+                "Sessão atual"
+            } else {
+                role
+            };
+            c.text(
+                x,
+                cy - if wide { 18 } else { 9 },
+                Bold,
+                p.ink,
+                browser_ui::fit(Bold, name, end - x - Small.width(label) - 14),
+            );
+            if wide {
+                c.text(x, cy + 1, Small, p.sub, role);
+            }
+            if !wide || current {
+                c.text(end - Small.width(label), cy - 9, Small, p.sub, label);
+            }
+            if selected {
+                lines(
+                    c,
+                    r.right() - 22,
+                    cy,
+                    &[(-5, 0), (-1, 4), (6, -4)],
+                    2,
+                    p.ink,
+                );
+            }
+        }
+        let note = if !self.cfg.notice.is_empty() {
+            self.cfg.notice
+        } else if self.user.guest() {
+            "Seus arquivos serão descartados ao sair."
+        } else if self.user.admin() {
+            "Selecione uma conta para gerenciar o acesso."
+        } else {
+            "Você pode alterar seu PIN."
+        };
+        c.text(
+            first.x + 6,
+            last.bottom() + 8,
+            Small,
+            p.sub,
+            browser_ui::fit(Small, note, first.w - 12),
+        );
+        for i in 0..4 {
+            if let Some((label, _)) = self.account_action(i) {
+                let r = l.people_button(i);
+                let active = i == 3;
+                let bg = if active { 0x0967ce } else { p.tile };
+                c.flat(r, r.h / 2, bg);
+                if self.pointer && r.hit(self.position) {
+                    c.glass(r, r.h / 2, accent, 59);
+                }
+                let font = if Bold.width(label) + 10 <= r.w {
+                    Bold
+                } else {
+                    Small
+                };
+                c.center(r, font, if active { WHITE } else { p.ink }, label);
+            }
+        }
+    }
+
     pub(super) fn appearance(&self, c: &mut Canvas, p: &Palette, l: Layout) {
         let cfg = &self.cfg;
         let wide = l.0.w > 885;
@@ -243,6 +355,9 @@ impl Desktop {
 
     pub(super) fn details(&self, c: &mut Canvas, p: &Palette, l: Layout, sys: &System) {
         let page = self.cfg.page;
+        if page == 12 && self.people_list() {
+            return self.people_view(c, p, l);
+        }
         let (w, h) = self.bounds();
         let res = Line::format(format_args!("{w} × {h}"));
         let profile = Line::format(format_args!(
@@ -272,6 +387,7 @@ impl Desktop {
                 ("", ""),
                 (cfg.notice, ""),
             ],
+            12 => self.user_rows(),
             11 => [
                 ("Nova pasta", "N"),
                 ("Voltar ao perfil", "<"),
@@ -281,7 +397,7 @@ impl Desktop {
                 if self.shell.fs.root_folders().count() > 3 {
                     ("Mais pastas", ">")
                 } else {
-                    ("Temporárias", cfg.notice)
+                    (self.folder_title(), cfg.notice)
                 },
             ],
             1 => [
@@ -349,10 +465,14 @@ impl Desktop {
             10 if self.user.pin.is_some() => [
                 ("Editar nome · N", self.user.profile_name()),
                 ("Notas", self.user.status()),
-                ("Autenticação", "PIN de 4 dígitos"),
+                if self.user.has_homes() {
+                    ("Gerenciar usuários", "G")
+                } else {
+                    ("Autenticação", "PIN de 4 dígitos")
+                },
                 ("Bloquear tela", "Super + L"),
                 ("Encerrar sessão", "Ctrl + Alt + Del"),
-                ("Pastas da sessão", "P"),
+                (self.folder_title(), "P"),
             ],
             10 => [
                 ("Perfil local", self.user.profile_name()),
@@ -416,7 +536,7 @@ impl Desktop {
                     r.x + 17
                 };
                 c.text(x, y - 9, Bold, p.ink, name);
-                let value = if matches!(page, 2 | 10 | 11) {
+                let value = if matches!(page, 2 | 10..=12) {
                     browser_ui::fit(Small, value, r.right() - x - Bold.width(name) - 32)
                 } else {
                     value

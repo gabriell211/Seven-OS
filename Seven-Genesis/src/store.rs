@@ -1,10 +1,12 @@
 //! Disco pessoal opcional de testes do Genesis. Exclusivo de uma VM x86-64.
 //! Cada confirmação publica uma nova geração após persistir os dois setores
 //! de conteúdo. Só uma mídia específica de laboratório autoriza a instalação.
-//! As partições GPT da instalação são somente leitura. O pequeno diário
+//! Seven A permanece somente para leitura. O pequeno diário
 //! de ajustes da máquina fica antes da primeira partição da VM marcada.
 
 mod deploy;
+mod homes;
+pub(crate) use homes::Snapshot;
 mod settings;
 pub(crate) use settings::read_session;
 
@@ -525,6 +527,7 @@ enum Access {
     GptReadOnly,
     GptDestination(Stage),
     Settings(settings::Permit),
+    Homes(homes::Permit),
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -575,6 +578,9 @@ impl Access {
         if self == Self::GptReadOnly {
             return kind == READ && sector < GPT_SECTORS;
         }
+        if let Self::Homes(permit) = self {
+            return layout.is_none() && !installing && permit.allows(kind, sector);
+        }
         if let Self::Settings(permit) = self {
             return layout.is_none() && !installing && permit.allows(kind, sector);
         }
@@ -606,6 +612,9 @@ impl Access {
     // Só avançar na confirmação da placa. A última gravação é sempre um
     // único MBR, depois de persistir o corpo e antes do FLUSH final.
     fn completed(&mut self, kind: u32, sector: u64) {
+        if let Self::Homes(permit) = self {
+            permit.completed(kind, sector);
+        }
         if let Self::Settings(permit) = self {
             permit.completed(kind, sector);
         }
@@ -793,8 +802,11 @@ pub fn init(dev: &mut Device) -> Result<Store> {
         .inspect_err(|_| fail(&queue.common))?;
     // Um destino recém-instalado só é elegível no próximo boot.
     queue.setup_capable = settings::eligible(queue.access, selected);
-    // O perfil e a GPT publicada continuam com apenas uma página de DMA.
-    if matches!(queue.access, Access::GptDestination(_)) {
+    // A GPT instalada também transfere registros de 32 KiB em Seven Dados.
+    if matches!(
+        queue.access,
+        Access::GptDestination(_) | Access::GptReadOnly
+    ) {
         queue.batch = Some(
             dma_alloc(BATCH * size_of::<Sector>())
                 .ok_or("Sem memoria para instalacao GPT")

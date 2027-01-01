@@ -112,4 +112,4 @@ if __name__ == '__main__':
     report = dict(sistema_sha256=original, iso_sha256=sha(ISO), rede=False,
                   testes=[item for pair in rows for item in pair])
     (DEST / 'resultados.json').write_text(json.dumps(report, indent=2) + '\n')
-    print('Edição do nome, pasta de sessão e retorno com o PIN verificados em BIOS e UEFI.')
+    print('Edição do nome, pasta pessoal e retorno com o PIN verificados em BIOS e UEFI.')

@@ -123,6 +123,9 @@ fn split(s: &str) -> (Line, &str) {
 }
 
 impl Shell {
+    pub fn storage_error(&mut self) {
+        self.emit("Falha no disco. Alteração desfeita.");
+    }
     pub fn read_local(&self, path: &str) -> Option<&str> {
         self.fs.read_local(path)
     }

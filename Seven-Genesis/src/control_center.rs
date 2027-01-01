@@ -329,8 +329,10 @@ impl Desktop {
         if cfg.entries().next().is_none() {
             c.text(first.x + 9, first.y + 7, Small, p.sub, "Nenhum ajuste");
         }
-        let title = if cfg.page == 11 {
-            "Pastas da sessão"
+        let title = if cfg.page == 12 {
+            "Usuários"
+        } else if cfg.page == 11 {
+            self.folder_title()
         } else if cfg.page == 10 {
             "Perfil local"
         } else if cfg.gallery {

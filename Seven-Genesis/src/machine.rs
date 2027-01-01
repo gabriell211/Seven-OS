@@ -21,6 +21,12 @@ impl Device {
     pub fn available(&self) -> bool {
         self.exclusive().is_ok_and(|mut dev| dev.setup_available())
     }
+    pub fn homes(&self) -> Result<Option<crate::store::Snapshot>> {
+        self.exclusive()?.homes_read()
+    }
+    pub fn save_homes(&self, generation: u64, data: &[u8]) -> Result<u64> {
+        self.exclusive()?.homes_write(generation, data)
+    }
     pub fn read_preferences(
         &self,
         bytes: &mut [u8; crate::personal::PREFS_SIZE],

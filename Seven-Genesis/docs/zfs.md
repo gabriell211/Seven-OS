@@ -4,7 +4,7 @@
 
 O núcleo do Genesis lê um pool ZFS exportado e abre programas de `Seven/Aplicativos` por duplo clique. O ensaio usa um disco GPT descartável de 500 MiB. O núcleo lê a partição Seven A diretamente, através de IDE no i440FX ou VirtIO Block no Q35. Só o carregador precisa do FAT32 da partição de firmware.
 
-O [instalador gráfico](instalacao.md) aceita destinos de teste identificados previamente. Além do modelo de 8 MiB com FAT16, há um disco virtual de 500 MiB para GPT. O gerador prepara a imagem de referência e a incorpora à mídia de instalação. Após confirmação, o núcleo verifica o destino e grava os setores necessários para reproduzir essa imagem. O pool vem pronto e o leitor ZFS do Genesis só abre o volume para leitura.
+O [instalador gráfico](instalacao.md) aceita destinos de teste identificados previamente. Além do modelo de 8 MiB com FAT16, há um disco virtual de 500 MiB para GPT. O gerador prepara a imagem de referência e a incorpora à mídia de instalação. Após confirmação, o núcleo verifica o destino e grava os setores necessários para reproduzir essa imagem. O pool de aplicativos permanece somente para leitura. [Seven Dados](usuarios.md) contém um segundo pool com dois arquivos pré-alocados para o catálogo pessoal.
 
 ## Organização do disco
 
@@ -17,7 +17,7 @@ O comando `python3 -B tools/seven_disk.py plano --gib 128` calcula o layout, sem
 | Seven Resgate | 1 GiB | 16 MiB | Reservada |
 | Seven A | 12% do disco, de 12 a 32 GiB | 128 MiB | ZFS exportado, leitor nativo |
 | Seven B | Mesmo tamanho de A | 128 MiB | Reservada para a próxima base |
-| Seven Dados | Restante | 128 MiB | Reservada para os perfis |
+| Seven Dados | Restante | 128 MiB | Pool pessoas, catálogo local em dois arquivos |
 
 O caminho de firmware `EFI/BOOT/BOOTX64.EFI` permite o início sem cadastrar a VM previamente. As pastas próprias são `Seven/Nucleo`, `Seven/Servicos`, `Seven/Drivers`, `Seven/Recursos`, `Seven/Ajustes` e `Seven/Aplicativos`. O exemplo de documento está em `Pessoas/Gabriel/Documentos/nota.txt`. Na massa de teste, o documento e os aplicativos dividem Seven A. As pastas de componentes ainda vazias constam do [inventário](../tests/zfs/README.md).
 

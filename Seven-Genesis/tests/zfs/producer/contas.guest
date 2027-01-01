@@ -1,0 +1,20 @@
+# Executado apenas na VM de produção do modelo Seven Dados.
+[ "$$" = 1 ] && [ "${GENESIS_PRODUCER}" = 1 ] || exit 2
+zpool create -o version=28 -o ashift=9 -o cachefile=none -O mountpoint=legacy -O compression=off -O checksum=fletcher4 -O atime=off -O xattr=off pessoas /vdev/genesis.raw
+mount.zfs -n pessoas /mnt
+mkdir /mnt/Contas
+# Apenas os dois blocos de conteúdo têm soma externa, no próprio registro.
+zfs set checksum=off pessoas
+for name in A B; do
+  dd if=/dev/zero bs=32768 count=1 | tr '\000' "$name" >"/mnt/Contas/$name.s7"
+done
+sync
+zpool sync pessoas
+zfs set checksum=fletcher4 pessoas
+sync
+umount /mnt
+zpool export pessoas
+dd if=/vdev/genesis.raw of=/dev/vda bs=1M
+sync
+sha256sum /vdev/genesis.raw /dev/vda
+echo ZFS_FIXTURE_OK

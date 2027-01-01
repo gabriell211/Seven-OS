@@ -26,6 +26,7 @@ pub enum Adjustment {
 }
 #[derive(Default)]
 pub struct Config {
+    pub(super) people: super::user_panel::Manager,
     pub page: usize,
     pub editing: bool,
     pub rename: crate::personal::DisplayName,
@@ -116,6 +117,12 @@ impl Layout {
             95,
         )
     }
+    pub fn person(self, i: usize) -> Rect {
+        self.block(22, 99 + i as i32 * 57, 660, 57)
+    }
+    pub fn people_button(self, i: usize) -> Rect {
+        self.block(22 + i as i32 * 167, 480, 158, 45)
+    }
     pub fn row(self, i: usize) -> Rect {
         self.block(22, 95 + i as i32 * 67, 660, 59)
     }
@@ -145,6 +152,7 @@ impl Config {
         })
     }
     pub fn select(&mut self, index: usize) {
+        self.people = Default::default();
         self.editing = false;
         self.notice = "";
         self.start = 0;
@@ -256,7 +264,11 @@ impl Desktop {
                 }
                 Ok(()) => {
                     self.cfg.start = (self.shell.fs.root_folders().count() - 1) / 3 * 3;
-                    self.cfg.notice = "Pasta criada nesta sessão";
+                    self.cfg.notice = if self.user.has_homes() && !self.user.guest() {
+                        "Pasta criada"
+                    } else {
+                        "Pasta criada nesta sessão"
+                    };
                     crate::log!("PASTA criada");
                 }
             }
@@ -279,6 +291,10 @@ impl Desktop {
         self.cfg.editing = false;
     }
     pub fn config_key(&mut self, key: u8) -> bool {
+        if self.cfg.page == 12 && !self.cfg.writing {
+            self.people_key(key);
+            return true;
+        }
         if self.cfg.editing {
             match key {
                 10 | 13 => self.apply_edit(),
@@ -344,6 +360,7 @@ impl Desktop {
         match key.to_ascii_lowercase() {
             b'd' if self.cfg.page == 2 => self.renew_address(),
             b'u' => self.cfg.select(10),
+            b'g' if self.cfg.page == 10 && self.user.has_homes() => self.open_people(),
             b'p' if self.cfg.page == 10 => self.cfg.select(11),
             b'n' if self.cfg.page == 11 || (self.cfg.page == 10 && self.user.pin.is_some()) => {
                 self.begin_edit()
@@ -474,6 +491,19 @@ impl Desktop {
             self.adjust(pt.0, false);
             return;
         }
+        if page == 12 && self.people_list() {
+            if let Some(i) = (0..self.visible_users()).find(|&i| hit(l.person(i))) {
+                self.cfg.people.selected = self.visible_user(i);
+                self.cfg.notice = "";
+            }
+            if let Some((_, key)) = (0..4)
+                .find(|&i| hit(l.people_button(i)))
+                .and_then(|i| self.account_action(i))
+            {
+                self.people_key(key);
+            }
+            return;
+        }
         let row = (0..6).find(|&i| hit(l.row(i)));
         match page {
             0 => {
@@ -489,6 +519,12 @@ impl Desktop {
             }
             2 if row == Some(5) => self.renew_address(),
             10 if row == Some(0) && self.user.pin.is_some() => self.begin_edit(),
+            12 => {
+                if let Some(i) = row {
+                    self.people_click(i);
+                }
+            }
+            10 if row == Some(2) && self.user.has_homes() => self.open_people(),
             10 if row == Some(5) => self.cfg.select(11),
             11 if row == Some(0) => self.begin_edit(),
             11 if row == Some(1) => self.cfg.select(10),

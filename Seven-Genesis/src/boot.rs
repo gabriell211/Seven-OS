@@ -255,7 +255,10 @@ pub unsafe fn read_modules(
     let module = (*list.items.add(3)).as_ref()?.bytes(3 * 1024 * 1024)?;
     let executable = response::<Answer>(addr_of!(EXECUTABLE))?.value as *const Module;
     let kernel = executable.as_ref()?.bytes(7 * 1024 * 1024)?;
-    let image = crate::install_media::Image::open(module, kernel)?;
+    use crate::install_media::Image;
+    // Única leitura na inicialização. O mapa vive enquanto a mídia estiver acessível.
+    let table = alloc::vec![0;Image::workspace(module)].leak();
+    let image = Image::open_in(module, kernel, table)?;
     crate::log!(
         "MIDIA v{} modulo={} kernel={}",
         module[15] - b'0',

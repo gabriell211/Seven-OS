@@ -120,7 +120,7 @@ def main():
     require(plan['kernel_sha256'] == kernel and plan['sha256'] == hashes['sistema-gpt.raw']
             and module['gpt_sha256'] == plan['sha256'] and module['iso_sha256'] == iso
             and module['kernel_sha256'] == kernel and module['setores_por_metodo'] == 1024000
-            and module['sequencial'] and module['aleatorio'] and module['versao'] == 4
+            and module['sequencial'] and module['aleatorio'] and module['versao'] == 5
             and module['v2_sha256'] == hashes['sistema.raw'] and module['setores_v2'] == 16384
             and module['modulo_bytes'] <= 940 * 1024
             and module['referencias'] == sum(module[key] for key in ('reuso_v2', 'reuso_gpt', 'setores_novos')), 'Divergência na cápsula')

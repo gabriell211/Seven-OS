@@ -199,6 +199,11 @@ impl Desktop {
         let hot = |b: Rect| self.pointer && b.hit(self.position);
         let back = form.back();
         if unlock {
+            if self.user.can_switch() && !self.shell.fs.prepared {
+                let switch = form.field(Field::Name);
+                c.glass(switch, 12, WHITE, if hot(switch) { 54 } else { 26 });
+                c.center(switch, Bold, WHITE, "Trocar usuário   ·   Tab");
+            }
             let area = rect(
                 form.0.x + 12,
                 back.y,

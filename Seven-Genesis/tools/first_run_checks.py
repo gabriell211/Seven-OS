@@ -288,7 +288,21 @@ def boot(case, disk, output, phase):
             desktop = shot('mesa')
             require(changed(desktop, initial.tobytes()) > 10000, 'Faltou a área de trabalho')
             key('f4', 'JANELA Notas')
-            require(changed(shot('notas'), desktop.tobytes()) > 10000, 'F4 não abriu Notas')
+            note = shot('notas').convert('RGB')
+            require(changed(note, desktop.tobytes()) > 10000, 'F4 não abriu Notas')
+            # O rodapé identifica Seven Dados ou Só leitura. O botão Salvar
+            # só aparece no disco gravável. Conferir o rótulo pixel a pixel.
+            status = (218, 512, 307, 532)
+            labels = {
+                False: '4287017fae254754e48920fe46f27d39ac8cc74dcfb75ac6a69b2a96fa51b5f8',
+                True: '65172da802b20ceb997b82fb535bdaa5a119f8d810dc5954402ef0fc993f8cea',
+            }
+            require(digest(note.crop(status).tobytes()) == labels[locked], 'Estado do disco incorreto')
+            note.paste((0, 0, 0), status)
+            button = (557, 507, 643, 540)
+            system['salvar'] = digest(note.crop(button).tobytes())
+            note.paste((0, 0, 0), button)
+            system['notas_sem_controles'] = digest(note.tobytes())
             key('esc', 'FECHAR Notas')
             key('f6', 'JANELA Ajustes')
             shot('perfil-local')
@@ -375,7 +389,12 @@ def exercise(case, output):
         require(interrupted == recovered['disco'], 'Reescrita indevida da cópia incompleta')
         require(first['ajustes'] == second['ajustes'] == ro['ajustes'] == recovered['ajustes'],
                 'Perfil ou verificador diferentes no mesmo disco após reiniciar')
-        for shot in ('mesa', 'notas', 'perfil-local'):
+        require(first['capturas']['notas'] == second['capturas']['notas']
+                and first['salvar'] != ro['salvar']
+                and ro['capturas']['notas'] == recovered['capturas']['notas']
+                and all(first['notas_sem_controles'] == row['notas_sem_controles']
+                        for row in (second, ro, recovered)), 'A aparência de notas não persistiu')
+        for shot in ('mesa', 'perfil-local'):
             require(all(first['capturas'][shot] == row['capturas'][shot]
                         for row in (second, ro, recovered)), f'A aparência de {shot} não persistiu')
     return dict(instalacao=setup, antes=before, primeiro=first, reinicio=second, leitura=ro,

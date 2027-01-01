@@ -1,5 +1,7 @@
 # Disco pessoal opcional do Genesis
 
+As instruções abaixo descrevem o volume legado. Para contas e pastas da instalação GPT, consulte [Seven Dados](usuarios.md).
+
 O Genesis pode manter as preferências e o bloco de notas entre sessões de uma mesma VM. A imagem é separada da ISO e do volume FAT16 de entrada. Sem o disco pessoal, os dados ficam em memória durante a sessão.
 
 ## Criar e usar uma imagem de teste

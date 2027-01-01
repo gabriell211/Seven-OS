@@ -14,8 +14,8 @@ Após instalar, retire a ISO e reinicie pelo disco escolhido. No primeiro acesso
 
 ## Depois de iniciar pelo disco
 
-- Abra **Arquivos** com F2. Use **Início** para acessar a pasta pessoal, **Grade** ou **Lista** para mudar a visualização e **Nova pasta** para criar uma subpasta. Os arquivos pessoais desse painel são temporários e pertencem ao espaço em uso.
-- Em [Configurações](docs/configuracoes.md), use **F6 → U** para editar o nome da conta e **F6 → 2** para consultar IPv4, roteador e DNS ou renovar o endereço.
+- Abra **Arquivos** com F2. Use **Início** para acessar a pasta pessoal, **Grade** ou **Lista** para mudar a visualização e **Nova pasta** para criar uma subpasta. Nas novas instalações GPT, o [catálogo de pastas](docs/usuarios.md) é salvo por conta em dois arquivos do pool Seven Dados. Convidados usam uma árvore temporária.
+- Em [Configurações](docs/configuracoes.md), use **F6 → U → G** para gerenciar as contas da GPT, **F6 → U → N** para editar o nome e **F6 → 2** para consultar IPv4, roteador e DNS ou renovar o endereço.
 
 - Dê dois cliques sobre um arquivo. O kernel identifica o tipo e encaminha a execução ao carregador x86-64 ou ao SevenDroid. O painel mostra a saída e o valor devolvido. Um clique ou **Esc** fecha o painel.
 - Pressione **Enter** para abrir o [terminal](docs/terminal.md). Use `help`, `apps`, `run elf`, `run exe` ou `run apk`. Pressione **Esc** para voltar.

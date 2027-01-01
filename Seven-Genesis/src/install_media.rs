@@ -1,6 +1,7 @@
-//! Mídia V2 e cápsulas V3/V4. As duas FAT reutilizam o ELF carregado pelo Limine.
+//! Mídia V2 e cápsulas V3/V4/V5. As duas FAT reutilizam o ELF carregado pelo Limine.
 //! A V3 envolve a V2 sem modificá-la e acrescenta a GPT esparsa de laboratório.
 //! A V4 aponta para setores iguais na V2 ou na própria GPT, sem heap nem cópia.
+//! A V5 compacta o mapa e o índice. Descompactamos apenas esses 129 KiB.
 //! SHA-256 e CRC detectam corrupção, mas não autenticam o autor da mídia.
 #![forbid(unsafe_code)]
 use crate::store::extend_crc32;
@@ -56,11 +57,25 @@ fn checksum(module: &[u8], elf: &[u8]) -> digest::Digest {
 impl<'a> Image<'a> {
     // Os dados pertencem ao carregador até a máquina ser desligada. A V2
     // interna é analisada diretamente, sem aceitar cápsulas aninhadas.
+    #[cfg(test)]
     pub fn open(module: &'a [u8], elf: &'a [u8]) -> Option<Self> {
+        Self::open_in(module, elf, &mut [])
+    }
+
+    pub fn workspace(module: &[u8]) -> usize {
+        if module.starts_with(b"GENESIS-IMAGE-V5") {
+            GPT_BITMAP + INDEX
+        } else {
+            0
+        }
+    }
+
+    pub fn open_in(module: &'a [u8], elf: &'a [u8], scratch: &'a mut [u8]) -> Option<Self> {
         if module.len() > LIMIT || elf.len() > COUNT * 512 || !elf.starts_with(b"\x7fELF") {
             return None;
         }
-        let v4 = module.starts_with(b"GENESIS-IMAGE-V4");
+        let compact = Self::workspace(module) > 0;
+        let v4 = compact || module.starts_with(b"GENESIS-IMAGE-V4");
         let (v2, packed) = if v4 || module.starts_with(b"GENESIS-IMAGE-V3") {
             let (header, payload) = module.split_first_chunk::<512>()?;
             if field(header, 20) != GPT_COUNT
@@ -87,7 +102,30 @@ impl<'a> Image<'a> {
         let sparse = Sparse::open(mask, data, field(header, 24), elf, 2048..COUNT, None)?;
         let gpt = match packed {
             Some((extra, first)) => {
-                Some(Gpt::open(extra, first, elf, v4.then_some(sparse.blocks))?)
+                let (tables, data) = if compact {
+                    let size = u32::from_le_bytes(*extra.first_chunk()?) as usize;
+                    if size == 0
+                        || size > GPT_BITMAP + INDEX - 4
+                        || scratch.len() != GPT_BITMAP + INDEX
+                    {
+                        return None;
+                    }
+                    let (span, data) = extra.split_at_checked((size + 4).next_multiple_of(512))?;
+                    if span[size + 4..].iter().any(|&x| x != 0) {
+                        return None;
+                    }
+                    crate::deflate::inflate(&span[4..4 + size], scratch).ok()?;
+                    (&*scratch, data)
+                } else {
+                    extra.split_at_checked(GPT_BITMAP + INDEX)?
+                };
+                Some(Gpt::open(
+                    tables,
+                    data,
+                    first,
+                    elf,
+                    v4.then_some(sparse.blocks),
+                )?)
             }
             None => None,
         };
@@ -210,13 +248,13 @@ impl<'a> Sparse<'a> {
 
 impl<'a> Gpt<'a> {
     fn open(
-        extra: &'a [u8],
+        tables: &'a [u8],
+        data: &'a [u8],
         first: usize,
         elf: &'a [u8],
         previous: Option<&'a [Sector]>,
     ) -> Option<Self> {
-        let (mask, rest) = extra.split_at_checked(GPT_BITMAP)?;
-        let (table, data) = rest.split_at_checked(INDEX)?;
+        let (mask, table) = tables.split_at_checked(GPT_BITMAP)?;
         if present(mask, 1024) || table[COUNTS..].iter().any(|&b| b != 0) {
             return None;
         }
@@ -560,7 +598,8 @@ pub(crate) mod tests {
         let elf = std::fs::read(std::env::var_os("GENESIS_GPT_ELF").unwrap()).unwrap();
         let source = std::fs::File::open(std::env::var_os("GENESIS_GPT_RAW").unwrap()).unwrap();
         let mut raw = BufReader::new(source);
-        let image = Image::open(&module, &elf).unwrap();
+        let mut scratch = alloc::vec![0;Image::workspace(&module)];
+        let image = Image::open_in(&module, &elf, &mut scratch).unwrap();
         let mut disk = image.gpt().unwrap();
         let mut expected = ZERO;
         let mut actual = ZERO;

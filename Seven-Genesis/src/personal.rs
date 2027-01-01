@@ -194,7 +194,11 @@ impl DisplayName {
     }
 }
 
+#[path = "accounts.rs"]
+mod accounts;
+pub(crate) use accounts::Change;
 pub struct Personal {
+    people: accounts::Registry,
     disk: Option<Store>,
     alternate: Option<Store>,
     machine: Option<crate::machine::Device>,
@@ -221,6 +225,7 @@ pub struct Personal {
 impl Default for Personal {
     fn default() -> Self {
         Self {
+            people: Default::default(),
             disk: None,
             alternate: None,
             machine: None,
@@ -251,6 +256,12 @@ impl Personal {
         self.note.len = 0;
         self.sites.clear();
         self.dirty = false;
+        if self.has_homes() {
+            if self.activate(0).is_err() {
+                self.block_session();
+            }
+            return;
+        }
         if let Some(disk) = self.disk.as_mut().filter(|d| d.installed()) {
             let mut buf = [0; PROFILE_SIZE];
             let saved = disk
@@ -319,7 +330,7 @@ impl Personal {
     }
 
     pub fn note_limit(&self) -> usize {
-        if self.pin.is_some() && self.disk.is_some() {
+        if self.pin.is_some() && (self.disk.is_some() || self.has_homes()) {
             return self.account_limit();
         }
         if self.sites.is_empty() {
@@ -677,7 +688,16 @@ impl Personal {
         true
     }
 
-    pub fn machine(&mut self, mut dev: crate::machine::Device, intact: bool) -> bool {
+    pub fn machine(&mut self, dev: crate::machine::Device, intact: bool) -> bool {
+        let first = self.read_machine(dev.clone(), intact);
+        if !self.blocked && self.bind_accounts(&dev).is_err() {
+            crate::log!("PESSOAS falha de leitura");
+            self.block_session();
+            return false;
+        }
+        first
+    }
+    fn read_machine(&mut self, mut dev: crate::machine::Device, intact: bool) -> bool {
         let mut buf = [0; PREFS_SIZE];
         if !intact || !dev.available() {
             let result = crate::store::read_session(&mut dev, &mut buf);
@@ -751,6 +771,11 @@ impl Personal {
             self.error = result.is_err();
             return result;
         }
+        if self.has_homes() {
+            let result = self.save_local();
+            self.settings_error = result.is_err();
+            return result;
+        }
         let dev = self.machine.as_ref().ok_or("Ajustes indisponíveis")?;
         let data = self.machine_data();
         if !self.settings_error && self.confirmed == Some(data) {
@@ -760,6 +785,7 @@ impl Personal {
         self.settings_error = result.is_err();
         if result.is_ok() {
             self.confirmed = Some(data);
+            self.attach_owner()?;
         }
         result
     }
@@ -817,6 +843,14 @@ impl Personal {
     pub fn status(&self) -> &'static str {
         if self.error {
             "Falha no disco. Dados só na memória."
+        } else if self.has_homes() && !self.guest() {
+            if self.dirty {
+                "Alterações por salvar"
+            } else if self.writable_home() {
+                "Seven Dados"
+            } else {
+                "Só leitura"
+            }
         } else if self.disk.is_none() {
             "Somente nesta sessão"
         } else if self.dirty {
@@ -858,7 +892,7 @@ impl Personal {
             .install(data, paint)
     }
     pub fn writable(&self) -> bool {
-        self.disk.is_some() && !self.large_disk()
+        (self.disk.is_some() && !self.large_disk()) || (self.writable_home() && !self.guest())
     }
 }
 

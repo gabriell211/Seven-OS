@@ -109,6 +109,26 @@ class ImageTest(unittest.TestCase):
         self.assertEqual(zlib.crc32(table), struct.unpack_from("<I", raw, 88)[0])
         return table
 
+    def test_seven_dados(self):
+        homes = self.root / "pessoas.raw"
+        with homes.open("xb") as f:
+            f.write(b"contas")
+        with self.assertRaises(ValueError):
+            build(self.kernel, self.disk, self.dest, homes)
+        self.assertFalse(self.dest.exists())
+        with homes.open("r+b") as f:
+            f.seek(128 * MIB - 4)
+            f.write(b"fim!")
+        result = build(self.kernel, self.disk, self.dest, homes)
+        part = result["particoes"][5]
+        self.assertEqual(part["inicio_lba"], 371 * 2048)
+        with self.dest.open("rb") as f, homes.open("rb") as source:
+            f.seek(371 * MIB)
+            for _ in range(128):
+                self.assertEqual(f.read(MIB), source.read(MIB))
+            source.seek(0)
+            self.assertEqual(hashlib.file_digest(source, "sha256").hexdigest(), part["sha256"])
+
     def test_gpt_esp_e_copia(self):
         data = build(self.kernel, self.disk, self.dest)
         self.assertEqual(self.dest.stat().st_size, LAB_MIB * MIB)

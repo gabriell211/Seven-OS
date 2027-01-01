@@ -1,6 +1,9 @@
-//! Árvore efêmera de Arquivos e Terminal, privada de cada espaço. A raiz ocupa o índice zero.
+//! Árvore de Arquivos e Terminal da sessão, serializável em Seven Dados. A raiz ocupa o índice zero.
 //! Cada nó ativo tem um único pai, sem referências para fora da tabela.
 #![forbid(unsafe_code)]
+
+#[path = "home_tree.rs"]
+mod home_tree;
 
 const NODES: usize = 16;
 const NAME: usize = 16;
@@ -54,6 +57,7 @@ struct Removed {
     path_len: u8,
 }
 
+#[derive(Clone)]
 pub struct RamFs {
     pub(crate) prepared: bool,
     nodes: [Node; NODES],

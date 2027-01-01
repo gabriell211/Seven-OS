@@ -97,11 +97,13 @@ Cada alteração efetiva alterna a posição do registro. A rotina confere a GPT
 
 O acesso ao diário depende de uma base íntegra com as duas tabelas GPT e quatro etiquetas válidas, da marca do setor 1.024 e do transporte VirtIO. Uma inicialização com leitura degradada da própria base não habilita o diário. Os CRCs ajudam a detectar corrupção acidental e não autenticam a mídia.
 
-## Cápsula de instalação V4
+## Cápsula de instalação V5
 
 O [gerador da ISO](imagem.md) fornece o núcleo em `Seven/Instalacao/Genesis.elf` e a cápsula em `Seven/Instalacao/instalar.bin`. O [carregamento](../src/boot.rs) exige quatro módulos e reserva o quarto à instalação. O Limine também entrega o arquivo executável do núcleo para que os setores inteiros do ELF sejam reutilizados.
 
-O [empacotador V4](../tools/pack_gpt.py) combina o módulo legado V2, um mapa dos setores da GPT, um índice por grupos de 512 setores, referências de 16 bits e um dicionário de setores novos. Os setores iguais aos da V2 ou a outros já inseridos são referenciados. Os setores nulos podem ser reconstruídos sem ocupar um bloco no dicionário. O [leitor](../src/install_media.rs) verifica limites e SHA-256 sobre o cabeçalho sem o campo de resumo, a carga e o ELF. Reconstrói os setores sem manter uma segunda imagem de 500 MiB em RAM. Essa conferência não equivale a uma assinatura de origem ou a Secure Boot.
+O [empacotador V5](../tools/pack_gpt.py) combina o módulo legado V2, um mapa dos setores da GPT, um índice por grupos de 512 setores, referências de 16 bits e um dicionário de setores novos. Os setores iguais aos da V2 ou a outros já inseridos são referenciados. Os setores nulos podem ser reconstruídos sem ocupar um bloco no dicionário. O [leitor](../src/install_media.rs) verifica limites e SHA-256 sobre o cabeçalho sem o campo de resumo, a carga e o ELF. Reconstrói os setores sem manter uma segunda imagem de 500 MiB em RAM. Essa conferência não equivale a uma assinatura de origem ou a Secure Boot.
+
+A V5 mantém a leitura de setores da V4 e compacta apenas o mapa e o índice com DEFLATE cru. O comprimento de 32 bits em ordem little-endian precede o fluxo, seguido por zeros até o limite de setor. O núcleo reserva 129 KiB uma vez na abertura da mídia para reconstruir essas duas tabelas. Os setores de dados não passam por essa alocação.
 
 O formato admite até 3 MiB para o módulo combinado. O [teste da cápsula](../tools/check_capsule.py) aplica também um orçamento de 940 KiB para a VM com 128 MiB. Extrai o módulo e o ELF da ISO e compara com as imagens de referência os 1.024.000 setores GPT por acesso sequencial e direto, além dos 16.384 setores da V2. O arquivo `capsula.json` registra tamanho, reúso e hashes daquela montagem.
 
@@ -115,7 +117,7 @@ python3 -B tools/personal_disk.py --instalacao "$pasta/destino.raw"
 
 Use os mesmos comandos QEMU e selecione **Instalar o Seven OS**. Na tela **Onde instalar o Seven OS?**, escolha o disco de 8 MiB e clique em **Revisar instalação**. Marque a autorização, clique em **Formatar e instalar**, aguarde a conclusão e desligue. Inicie de novo sem CD. O modelo legado exige o mesmo assistente com PIN. Guarda o sal e o verificador do PIN em um [perfil próprio](persistencia.md). A nota em texto simples admite até 887 bytes em UTF-8 e divide espaço com as demais preferências e sites. Arquivos do terminal permanecem temporários.
 
-O [módulo V2](../tools/load_image.py) embutido na V4 guarda um cabeçalho de 512 bytes com identificador `GENESIS-IMAGE-V2`, tamanho, CRC-32 da imagem completa e posição e comprimento do ELF. Um mapa de 2.048 bytes identifica os setores armazenados em ordem de endereço. A reconstrução combina esses setores, os setores inteiros do ELF e zeros. O instalador exclui a região do perfil da gravação e publica o MBR por último.
+O [módulo V2](../tools/load_image.py) embutido na V5 guarda um cabeçalho de 512 bytes com identificador `GENESIS-IMAGE-V2`, tamanho, CRC-32 da imagem completa e posição e comprimento do ELF. Um mapa de 2.048 bytes identifica os setores armazenados em ordem de endereço. A reconstrução combina esses setores, os setores inteiros do ELF e zeros. O instalador exclui a região do perfil da gravação e publica o MBR por último.
 
 ## Verificações automáticas
 
